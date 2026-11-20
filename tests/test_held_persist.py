@@ -57,6 +57,38 @@ def test_a_stale_held_file_is_discarded(monkeypatch, tmp_path):
     assert not os.path.exists(server._held_path("dev"))   # and cleaned up
 
 
+def test_a_corrupt_held_file_is_set_aside_once_and_logged(monkeypatch, tmp_path):
+    """A held file that won't unpickle (a torn write, a crash mid-dump) used to stay in place, so
+    every boot hit the same error until a graceful restart happened to overwrite it (vela, 2026-11-09).
+    Now the first boot moves it aside, keeps it for a look, stamps the timing log, and the next boot
+    is clean. The boot itself never fails on it."""
+    monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
+    stamps = []
+    monkeypatch.setattr(server.timing, "stamp",
+                        lambda session, event, **kw: stamps.append((session, event, kw)))
+    os.makedirs(server.config.session_dir(), exist_ok=True)
+    path = server._held_path("dev")
+    with open(path, "wb") as fh:
+        fh.write(pickle.dumps({"saved_at": time.time(), "lane_held": {}})[:7])   # torn mid-write
+
+    fresh = server.TunnelState("dev", "tok", True)
+    asyncio.run(server._restore_held_on_startup({"state": fresh}))   # must not raise
+    assert not fresh.lane_held
+    assert not os.path.exists(path)                                  # out of the boot's way
+    aside = [n for n in os.listdir(server.config.session_dir()) if n.startswith("dev.held.pkl.corrupt-")]
+    assert len(aside) == 1                                           # kept, not deleted
+    assert [e for _, e, _ in stamps] == ["held_file_set_aside"]
+    assert stamps[0][2]["path"].endswith(aside[0])
+    assert "set aside" in fresh.errors["transport"]
+
+    # The next boot finds nothing and records nothing.
+    stamps.clear()
+    again = server.TunnelState("dev", "tok", True)
+    asyncio.run(server._restore_held_on_startup({"state": again}))
+    assert "transport" not in again.errors
+    assert stamps == []
+
+
 def test_no_held_file_is_a_noop(monkeypatch, tmp_path):
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
     fresh = server.TunnelState("dev", "tok", True)

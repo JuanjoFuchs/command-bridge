@@ -200,6 +200,105 @@ def test_speaking_to_another_lane_returns_the_clip_instead_of_eating_it(state, s
     assert hands and hands[-1]["waiting"] == 1, "and the hand goes back up so he can find it"
 
 
+def _cut_receipt(state, sock, clip_id, cut="barge_in"):
+    """The page's `onended` receipt for a clip `stop_playback` stopped (~8 ms behind it): it marks every
+    barge stop `barge_in`, cross-lane or not (shell.html), with how far in he got."""
+    asyncio.run(server._on_control(state, json.dumps(
+        {"type": "played", "id": clip_id, "cut": cut, "heard_s": 1.2, "duration_s": 4.0}), sock))
+
+
+def test_the_receipt_of_a_cross_lane_barge_keeps_the_clip_on_its_hold(state, sock, his_voice):
+    """Spec 014 FR5 / spec 026 FR3, found by the 2026-11-13 spec audit. The barge put magnus's clip back on
+    its hold, then the page's receipt for that very stop arrived and `_clip_played` ("heard anywhere is
+    heard", spec 032) retired every copy — so the reply that was meant to come back was DELETED, and magnus
+    was told he had cut it off. He had not: he was talking to atlas over it.
+
+    Mutation: drop the cross-lane check in the receipt handler and this goes red."""
+    clip = say_on(state, "magnus", "from magnus")
+    asyncio.run(server._set_lane(state, "atlas", why="tap"))
+    state.user_speaking = True
+    asyncio.run(server._maybe_barge(state, _loud()))
+    _cut_receipt(state, sock, clip["id"])
+
+    held = [c["header"].get("text") for c in state.lane_held.get("magnus", [])]
+    assert held == ["from magnus"], f"the stop's own receipt must not retire the clip it returned, got {held}"
+    cut = [r for r in state.lane_played.get("magnus", []) if r.get("cut")]
+    assert not cut, f"FR5: no 'he cut you off' record for a clip he was not answering, got {cut}"
+
+
+def test_two_devices_stopping_a_cross_lane_clip_still_leave_it_held(state, sock, his_voice):
+    """Two pages play every clip (spec 032), so a stop yields two cut receipts; neither may retire it."""
+    clip = say_on(state, "magnus", "from magnus")
+    asyncio.run(server._set_lane(state, "atlas", why="tap"))
+    state.user_speaking = True
+    asyncio.run(server._maybe_barge(state, _loud()))
+    _cut_receipt(state, sock, clip["id"])
+    _cut_receipt(state, sock, clip["id"])
+    assert [c["header"].get("text") for c in state.lane_held.get("magnus", [])] == ["from magnus"]
+
+
+def test_the_returned_clip_replayed_and_then_really_interrupted_is_a_real_cut(state, sock, his_voice):
+    """Once the returned clip is SENT again (he came back to magnus), a barge on it is a real one: retired,
+    and magnus is told. The cross-lane exemption covers only the earlier stop's receipt."""
+    clip = say_on(state, "magnus", "from magnus")
+    asyncio.run(server._set_lane(state, "atlas", why="tap"))
+    state.user_speaking = True
+    asyncio.run(server._maybe_barge(state, _loud()))
+    _cut_receipt(state, sock, clip["id"])
+    state.user_speaking = False
+    asyncio.run(server._set_lane(state, "magnus", why="tap"))        # the flush sends it again
+    assert not state.lane_held.get("magnus"), "the precondition: it went out again"
+    state.user_speaking = True
+    asyncio.run(server._maybe_barge(state, _loud()))                  # he interrupts magnus itself
+    _cut_receipt(state, sock, clip["id"])
+
+    assert not state.lane_held.get("magnus"), "a real barge on its own lane: not returned"
+    cut = [r for r in state.lane_played.get("magnus", []) if r.get("cut")]
+    assert cut and cut[-1]["clip"] == clip["id"], "and magnus learns he cut it off"
+
+
+def test_the_cap_on_returned_clips_drops_the_oldest_not_the_last_by_name(state, sock, his_voice):
+    """The memory of returned clips is capped at 64. Trimmed by NAME, a full set of older ids that sort
+    after this one would push out the clip just returned, and its receipt would then delete it after all.
+    Mutation: trim by sorted id again and this goes red."""
+    for i in range(64):
+        state.cross_lane_returned[f"zzz-older-{i:02d}"] = float(i)      # older, and later by name
+    clip = say_on(state, "magnus", "from magnus")
+    asyncio.run(server._set_lane(state, "atlas", why="tap"))
+    state.user_speaking = True
+    asyncio.run(server._maybe_barge(state, _loud()))
+
+    assert len(state.cross_lane_returned) == 64
+    assert clip["id"] in state.cross_lane_returned, "the newest return must survive the cap"
+    assert "zzz-older-00" not in state.cross_lane_returned, "the oldest is the one dropped"
+
+
+def test_a_real_barge_still_retires_the_clip_and_tells_the_agent(state, sock, his_voice):
+    """The other half: interrupting the agent he is talking to is a real barge (spec 025): the clip is
+    retired and the agent learns how far he got. Without this the fix could pass by ignoring every cut."""
+    clip = say_on(state, "magnus", "from magnus")
+    state.user_speaking = True
+    asyncio.run(server._maybe_barge(state, _loud()))
+    _cut_receipt(state, sock, clip["id"])
+
+    assert not state.lane_held.get("magnus"), "a clip he talked over on its own lane does not come back"
+    cut = [r for r in state.lane_played.get("magnus", []) if r.get("cut")]
+    assert cut and cut[-1]["cut"] == "barge_in" and cut[-1]["heard_s"] == 1.2
+
+
+def test_a_returned_clip_played_in_full_later_is_retired_as_usual(state, sock, his_voice):
+    """When he comes back to magnus and hears the returned clip through, that receipt retires it."""
+    clip = say_on(state, "magnus", "from magnus")
+    asyncio.run(server._set_lane(state, "atlas", why="tap"))
+    state.user_speaking = True
+    asyncio.run(server._maybe_barge(state, _loud()))
+    _cut_receipt(state, sock, clip["id"])
+    asyncio.run(server._on_control(state, json.dumps({"type": "played", "id": clip["id"]}), sock))
+
+    assert not state.lane_held.get("magnus"), "heard in full later: retired"
+    assert any(r.get("clip") == clip["id"] and not r.get("cut") for r in state.lane_played.get("magnus", []))
+
+
 # ---------------------------------------------------------------- AC-4: TC2
 
 

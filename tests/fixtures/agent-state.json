@@ -1,0 +1,25 @@
+{
+  "t": 1800000000.0,
+  "agents": [
+    { "lane": "magnus", "up": true, "lead": null, "leads": true,
+      "activity": "idle", "since": 1799999700.0, "doing": null,
+      "voice": "listening", "briefing": null, "jobs": [] },
+    { "lane": "kepler", "up": true, "lead": "magnus", "leads": false,
+      "activity": "working", "since": 1799999990.0,
+      "doing": { "tool": "Edit", "target": "D:/repo/src/app.ts", "repo": "repo", "note": null, "command": null, "sub": null, "op": "write", "t": 1799999995.0 },
+      "voice": null, "briefing": null, "jobs": [] },
+    { "lane": "vela", "up": true, "lead": null, "leads": false,
+      "activity": "delegating", "since": 1799999950.0, "doing": null,
+      "voice": null, "briefing": null,
+      "jobs": [ { "tool": "Agent", "command": null, "sub": null, "t": 1799999940.0 } ] },
+    { "lane": "deneb", "up": true, "lead": "magnus", "leads": false,
+      "activity": "waiting", "since": 1799999880.0, "doing": null,
+      "voice": null, "briefing": null, "jobs": [] },
+    { "lane": "phoenix", "up": true, "lead": null, "leads": true,
+      "activity": "idle", "since": 1799999687.4, "doing": null,
+      "voice": "held", "briefing": null, "jobs": [] },
+    { "lane": "mira", "up": false, "lead": "magnus", "leads": false,
+      "activity": "idle", "since": 1799990000.0, "doing": null,
+      "voice": null, "briefing": null, "jobs": [] }
+  ]
+}

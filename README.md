@@ -9,6 +9,14 @@
 [![GitHub downloads](https://img.shields.io/github/downloads/JuanjoFuchs/command-bridge/total?label=github%20downloads)](https://github.com/JuanjoFuchs/command-bridge/releases)
 [![License](https://img.shields.io/github/license/JuanjoFuchs/command-bridge)](LICENSE)
 
+**Website: [command-bridge.juanjofuchs.com](https://command-bridge.juanjofuchs.com)** shows what it does and how it came about.
+
+Or tell your agent to install it:
+
+```text
+Read https://command-bridge.juanjofuchs.com/install.md and follow it to install and start Command Bridge for me.
+```
+
 **Talk to your coding agent from your phone.** One command opens a page any phone browser can
 load — no app, no App Store — and carries audio both ways.
 
@@ -217,10 +225,13 @@ COMMAND_BRIDGE_PUBLIC_URL <https url>`.
 Then, from the agent's side, this is the whole loop:
 
 ```bash
-command-bridge watch --session dev --since -1   # BLOCKS until you speak; returns turns + a cursor
-command-bridge say   --session dev "All green." # speaks back
-command-bridge watch --session dev --since 7    # always resume from the cursor you were given
+command-bridge watch --since -1   # BLOCKS until you speak; returns turns + a cursor
+command-bridge say   "All green." # speaks back
+command-bridge watch --since 7    # always resume from the cursor you were given
 ```
+
+With no `--session` every call goes to the default session, `main` (`dev`, its name before, is still
+accepted as an alias; the first `serve` renames `sessions/dev.*` to `main.*` once).
 
 ### Saying its name
 

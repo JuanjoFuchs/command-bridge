@@ -47,9 +47,7 @@ class VoiceService : Service() {
         const val ACTION_START = "dev.commandbridge.companion.START"
         const val ACTION_STOP = "dev.commandbridge.companion.STOP"
         const val EXTRA_URL = "url"
-        const val EXTRA_BASE = "base"
-        /** The home-Wi-Fi address (spec 034), tried before the tunnel on every (re)connect. */
-        const val EXTRA_LAN = "lan"
+        /** Paired: the device key. The paths themselves are read from storage (spec 049). */
         const val EXTRA_KEY = "device_key"
         private const val TAG = "CBVoice"
         private const val CH_SESSION = "session"
@@ -59,6 +57,8 @@ class VoiceService : Service() {
         /** Spec 040: ONE notification for "heard you", updated per turn, so a burst never stacks. */
         private const val NOTIF_HEARD = 4
         private const val CH_HEARD = "heard"
+        /** Spec 047: the per-lane unread counts the launcher badge is built from. */
+        private const val CH_UNREAD = "unread"
 
         /** Read by the activity to paint status; written only by the service. */
         @Volatile var status: String = "stopped"
@@ -149,14 +149,14 @@ class VoiceService : Service() {
                 // Spec 044: the page's socket was down, so its tap came here. Say it to the server on
                 // ours; the server's `audio` directive does the rest. Nothing is decided here.
                 val next = !session.channelOpen
-                session.apply("channel", next)
+                session.tapped(next, delivered = connected.get())
                 if (!next) cutPlayback("channel_off")
                 control("channel", next)
                 publishState()
             } else if (running) {
                 // The frozen 0.7.1 fallback for an older server (spec 044 FR8).
                 val next = !session.channelOpen
-                session.apply("channel", next)
+                session.tapped(next, delivered = connected.get())
                 if (!next) cutPlayback("channel_off")
                 syncAudio()
                 // The page's order on its own tap: the mic's state, then the channel.
@@ -179,22 +179,22 @@ class VoiceService : Service() {
         }
         // NOT sticky (review SHOULD 5): a system restart arrives with a null intent and no Start tap,
         // and Android 14 forbids a microphone service started from the background anyway.
-        // Paired (spec 031): base + device key. Fallback (spec 030): a pasted page URL with its token.
-        val base = intent?.getStringExtra(EXTRA_BASE)
-        val lan = intent?.getStringExtra(EXTRA_LAN)?.let { Protocol.lanOrigin(it) }
+        // Paired (spec 031): the device key, and every stored path (spec 049). Fallback (spec 030): a
+        // pasted page URL with its token.
         val key = intent?.getStringExtra(EXTRA_KEY)
         val url = intent?.getStringExtra(EXTRA_URL)
-        val paired = key != null && (base != null || lan != null)
+        val stored = Paths.load(prefs)
+        val paired = key != null && stored.isNotEmpty()
         val ep = when {
-            // Paired: the path is picked on every connect (spec 034), so only a placeholder here.
-            paired -> Protocol.pairedEndpoint((base ?: lan)!!, key!!)
+            // Paired: the path is picked on every connect (specs 034/049), so only a placeholder here.
+            paired -> Protocol.pairedEndpoint(stored.first().url, key!!)
             url != null -> Protocol.parse(url)
             else -> { if (!running) stopSelf(); return START_NOT_STICKY }
         }
         if (ep == null) { status = "bad URL"; stopSelf(); return START_NOT_STICKY }
         if (running) return START_NOT_STICKY
         endpoint = ep
-        if (paired) { tunnelBase = base; lanBase = lan; deviceKey = key } else { tunnelBase = null; lanBase = null; deviceKey = null }
+        deviceKey = if (paired) key else null
         createChannels()
         val notif = sessionNotification("connecting…")
         // Android 14+: a microphone FGS must be started while the app is visible (the Start tap).
@@ -212,7 +212,11 @@ class VoiceService : Service() {
         // Outputs coming and going are REPORTED (spec 044), with the orb off too, so the server's
         // route choice and the page's caret always see what the phone has.
         try { audioManager.registerAudioDeviceCallback(reportCallback, main) } catch (_: Exception) {}
-        session.apply("channel", true)   // his Start tap opens the channel, as the page's first tap does
+        if (!transportRegistered) {
+            try { connectivity.registerDefaultNetworkCallback(transportCallback); transportRegistered = true }
+            catch (e: Exception) { Log.w(TAG, "transport", e) }
+        }
+        session.tapped(true, delivered = false)   // his Start tap opens the channel, as the page's first tap does
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cb:voice").apply { acquire() }
         startPlayer()
@@ -226,9 +230,8 @@ class VoiceService : Service() {
         return START_NOT_STICKY
     }
 
-    // --- the path: home Wi-Fi or the tunnel (spec 034) --------------------------------------------
-    private var tunnelBase: String? = null
-    private var lanBase: String? = null
+    // --- the path: home Wi-Fi, ngrok, another tunnel, Tailscale (specs 034, 049) -----------------
+    private val prefs by lazy { getSharedPreferences("cb", MODE_PRIVATE) }
     private var deviceKey: String? = null
     private var lastNetwork: android.net.Network? = null
     private var networkSeen = false
@@ -241,7 +244,8 @@ class VoiceService : Service() {
     }
 
     private fun watchNetwork() {
-        if (lanBase == null || networkRegistered) return   // one path only: nothing to move between
+        // One path only: nothing to move between. A later `paths` directive calls this again.
+        if (deviceKey == null || networkRegistered || Paths.load(prefs).size < 2) return
         try {
             connectivity.registerDefaultNetworkCallback(networkCallback)
             networkRegistered = true
@@ -267,15 +271,15 @@ class VoiceService : Service() {
     // --- the socket -------------------------------------------------------------------------------
     private fun connect() {
         val key = deviceKey
-        if (key != null && (lanBase != null || tunnelBase != null)) {
-            // Probing blocks (up to ~1.5 s), so pick off the main thread, then connect on it.
+        if (key != null) {
+            // Probing blocks (up to a tunnel's timeout), so pick off the main thread, then connect on it.
             setStatus("connecting…")
             Thread({
-                val pick = Paths.pick(lanBase, tunnelBase, key)
+                val pick = Paths.pick(Paths.load(prefs), key)
                 main.post {
                     if (stopping) return@post
                     if (pick == null) { dropped("no path"); return@post }
-                    endpoint = Protocol.pairedEndpoint(pick.first, key)
+                    endpoint = Protocol.pairedEndpoint(pick.url, key)
                     open()
                 }
             }, "cb-path").start()
@@ -338,6 +342,19 @@ class VoiceService : Service() {
         when (msg.optString("type")) {
             "hello_ack" -> {
                 driven = Primitives.driven(msg)
+                // ADOPT THE SERVER'S CHANNEL (the orb-off-but-listening fix): our own flag can be
+                // stale if a close was broadcast while this socket was down. See SessionFlags.onAck.
+                val wasOpen = session.channelOpen
+                val serverChannel = if (msg.has("channel")) msg.optBoolean("channel") else null
+                for ((type, value) in session.onAck(serverChannel)) control(type, value)
+                if (session.channelOpen != wasOpen) {
+                    if (!session.channelOpen) cutPlayback("channel_off")
+                    if (!driven) main.post {
+                        syncAudio()
+                        if (!session.channelOpen && speaking.speaking) speaking.reset()
+                    }
+                    setStatus(if (session.channelOpen) "connected" else "channel off")
+                }
                 if (driven) main.post { report() }
             }
             "native" -> {
@@ -461,9 +478,11 @@ class VoiceService : Service() {
                     n += r
                 }
                 if (n <= 0) continue
-                // Muted or a closed channel sends nothing; the page's onChunk does the same, and its
-                // meter drops to zero.
+                // A closed channel sends nothing; the page's onChunk does the same, and its meter drops to
+                // zero. MUTED sends the audio for "hey <lane> unmute" only (spec 064), with no level and
+                // no speaking signal, exactly as the page does.
                 if (!session.shouldSend(connected.get())) { showLevel(0.0); continue }
+                if (session.muted) { showLevel(0.0); socket?.send(Protocol.shortsToBytes(buf, n).toByteString()); continue }
                 val level = Protocol.rms(buf, n)
                 speaking.update(level, SystemClock.elapsedRealtime())?.let { control("speaking", it) }
                 showLevel(Protocol.pageLevel(level))
@@ -622,6 +641,10 @@ class VoiceService : Service() {
         // another app, but makes no sound or buzz — he just spoke, and he will hear the answer.
         nm.createNotificationChannel(NotificationChannel(CH_HEARD, "What you said", NotificationManager.IMPORTANCE_HIGH)
             .apply { setSound(null, null); enableVibration(false) })
+        // Spec 047: the per-lane unread counts. Silent (the ringing is CH_SPEAK's, when the server
+        // says `alert`), and badged, so the launcher icon carries the number.
+        nm.createNotificationChannel(NotificationChannel(CH_UNREAD, "Waiting messages", NotificationManager.IMPORTANCE_LOW)
+            .apply { setShowBadge(true) })
     }
 
     private fun notifyHeard(lane: String, text: String) {
@@ -629,7 +652,7 @@ class VoiceService : Service() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val to = lane.replaceFirstChar { it.uppercase() }
         val n = Notification.Builder(this, CH_HEARD)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentTitle(if (to.isNotEmpty()) "Heard you → $to" else "Heard you")
             .setContentText(text)
@@ -648,7 +671,7 @@ class VoiceService : Service() {
         val stop = PendingIntent.getService(this, 1,
             Intent(this, VoiceService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CH_SESSION)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentTitle("Command Bridge")
             .setContentText(text)
@@ -678,7 +701,7 @@ class VoiceService : Service() {
         // PRIVATE (review NICE 6): what an agent said is his work; the lock screen shows only that
         // something arrived.
         val n = Notification.Builder(this, CH_SPEAK)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentTitle(title)
             .setContentText(text)
@@ -772,6 +795,26 @@ class VoiceService : Service() {
         else (listOf(AudioRoute.TYPE_BUILTIN_SPEAKER, AudioRoute.TYPE_BUILTIN_EARPIECE) +
             audioManager.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).map { it.type }).distinct()
 
+    /** The default network's transport, as Android reports it now (heard_via); null when it reports none. */
+    private fun transport(): String? = try {
+        val caps = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+        if (caps == null) null else Primitives.transportName(
+            wifi = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI),
+            cellular = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR),
+            ethernet = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
+    } catch (_: Exception) { null }
+
+    // A change of default network is REPORTED (heard_via), always, apart from the path watcher above, which
+    // registers only when there are two paths to move between.
+    private var transportRegistered = false
+    private val transportCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) { main.post { report() } }
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+            main.post { report() }
+        }
+        override fun onLost(network: android.net.Network) { main.post { report() } }
+    }
+
     /** FR2: what the app holds now, to the server, only when it changed. Main thread. */
     private fun report() {
         // Mid-directive the state is half-applied (call up, mic not yet): report once, at the end.
@@ -779,7 +822,7 @@ class VoiceService : Service() {
         val device = if (!routed) null
             else if (Build.VERSION.SDK_INT >= 31) audioManager.communicationDevice?.type ?: currentRoute
             else currentRoute
-        val r = Primitives.Report(appInFront, deviceTypes(), record != null, routed, device, micError)
+        val r = Primitives.Report(appInFront, deviceTypes(), record != null, routed, device, micError, transport())
         if (r == lastReport) return
         lastReport = r
         send(r.toJson())
@@ -809,7 +852,7 @@ class VoiceService : Service() {
                 if (Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
                 val n = Notification.Builder(this, if (d.quiet) CH_HEARD else CH_SPEAK)
-                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setSmallIcon(R.drawable.ic_stat_bridge)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .setContentTitle(d.title)
                     .setContentText(d.text)
@@ -822,7 +865,44 @@ class VoiceService : Service() {
             is Primitives.Directive.NotifyCancel ->
                 getSystemService(NotificationManager::class.java).cancel(Primitives.notificationId(d.key))
             is Primitives.Directive.Awake -> { awakeWanted = d.on; publishState() }
+            is Primitives.Directive.Unread -> showUnread(d)
+            is Primitives.Directive.PathsUpdate -> {
+                // Spec 049: the server's current addresses, kept per kind. The next (re)connect and
+                // the page pick from them; nothing else changes now.
+                if (d.paths.isNotEmpty()) Paths.learn(prefs, d.paths)
+                watchNetwork()
+            }
         }
+    }
+
+    /**
+     * Spec 047: one lane's unread count, as the server worded it. `setNumber` is what the launcher
+     * badge shows; an update to the same lane replaces it (tag + id) and rings only when `alert`.
+     */
+    private fun showUnread(d: Primitives.Directive.Unread) {
+        val nm = getSystemService(NotificationManager::class.java)
+        val tag = Primitives.unreadTag(d.lane)
+        if (d.count <= 0) { nm.cancel(tag, Primitives.UNREAD_ID); return }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        // Tapping it opens the app ON that lane (spec 036's hand-off), so turning the orb on plays it.
+        val open = PendingIntent.getActivity(this, tag.hashCode(),
+            Intent(this, MainActivity::class.java).putExtra(NotifyService.EXTRA_LANE, d.lane)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val b = Notification.Builder(this, if (d.alert) CH_SPEAK else CH_UNREAD)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentTitle(d.title)
+            .setContentText(d.text)
+            .setStyle(Notification.BigTextStyle().bigText(d.text))
+            .setNumber(d.count)
+            .setOnlyAlertOnce(!d.alert)
+            .setGroup("unread")
+            .setAutoCancel(true)
+            .setContentIntent(open)
+        Notices.argb(d.color)?.let { b.setColor(it) }
+        nm.notify(tag, Primitives.UNREAD_ID, b.build())
     }
 
     private fun stopRouting() {
@@ -849,6 +929,10 @@ class VoiceService : Service() {
         wakeLock?.let { if (it.isHeld) it.release() }
         try { stopRouting() } catch (_: Exception) {}
         try { audioManager.unregisterAudioDeviceCallback(reportCallback) } catch (_: Exception) {}
+        if (transportRegistered) {
+            try { connectivity.unregisterNetworkCallback(transportCallback) } catch (_: Exception) {}
+            transportRegistered = false
+        }
         instance = null
         driven = false
         awakeWanted = false

@@ -67,21 +67,26 @@ class NotifyService : Service() {
 
     private fun run() {
         var backoff = 0L
-        var pick: Pair<String, String>? = null   // kept while it works; re-picked only after a failure
+        var pick: AppPath? = null   // kept while it works; re-picked only after a failure
         while (running) {
             val key = prefs.getString("device_key", null)
-            if (pick == null) pick = Paths.pick(prefs.getString("lan", null)?.let { Protocol.lanOrigin(it) },
-                                                prefs.getString("base", null), key)
+            if (pick == null) pick = Paths.pick(Paths.load(prefs), key)
             if (key == null || pick == null) { stopSelf(); running = false; return }
             val since = prefs.getInt(PREF_SEQ, 0)
             val ok = try {
                 poll.newCall(Request.Builder()
-                    .url("${pick.first}/notify/wait?since=$since&wait=${Notices.WAIT_S}")
+                    .url("${pick.url}/notify/wait?since=$since&wait=${Notices.WAIT_S}")
                     .header(Protocol.DEVICE_HEADER, key).build()).execute().use { r ->
                     if (r.code != 200) false else {
-                        val (items, seq) = Notices.parse(r.body?.string() ?: "{}")
+                        val body = r.body?.string() ?: "{}"
+                        val (items, seq) = Notices.parse(body)
                         for (n in items) show(n)
                         prefs.edit().putInt(PREF_SEQ, seq).apply()
+                        // Spec 049: the server's current addresses ride every answer, so a new tunnel
+                        // URL is learnt with the orb off too.
+                        val paths = try { PathSet.parse(org.json.JSONObject(body).optJSONArray("paths")) }
+                                    catch (_: Exception) { emptyList() }
+                        if (paths.isNotEmpty()) Paths.learn(prefs, paths)
                         true
                     }
                 }
@@ -105,7 +110,7 @@ class NotifyService : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val b = Notification.Builder(this, CH_NOTICES)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentTitle(n.lane.replaceFirstChar { it.uppercase() })
             .setContentText(n.text)
@@ -128,7 +133,7 @@ class NotifyService : Service() {
         val stop = PendingIntent.getService(this, 0,
             Intent(this, NotifyService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CH_WATCH)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle("Command Bridge")
             .setContentText("Watching for important messages")
             .setOngoing(true)

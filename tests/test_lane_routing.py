@@ -134,9 +134,10 @@ def test_an_ambiguous_summons_reaches_nobody(state):
     """AC-6, TC2. `cloud` is 0.73 against `claude` and 0.60 against `codex` — close to both,
     exactly nobody. The safe answer is to route it to NO ONE: delivering it to the live lane is
     the mis-route the refusal exists to prevent, since a summons is only ambiguous when it looks
-    like an attempt to LEAVE that lane."""
+    like an attempt to LEAVE that lane. BARE since 2026-10-28: with a sentence after it the turn is
+    kept for the live lane (tests/test_utterance_lane.py), because a refusal threw his words away."""
     state.lanes.switch("codex")
-    turn = speak(state, "hey cloud run the tests")
+    turn = speak(state, "hey cloud")
 
     assert turn["lane"] is None
     assert turn["addressed"] is False
@@ -154,7 +155,7 @@ def test_an_ambiguous_summons_wakes_the_live_lane_to_ask(state):
     wait is watching, and that agent can ask which he meant."""
     before = state.ambiguous
     state.lanes.switch("codex")
-    speak(state, "hey cloud run the tests")
+    speak(state, "hey cloud")
 
     assert state.ambiguous == before + 1
     assert "claude" in state.last_ambiguous
@@ -426,7 +427,7 @@ def test_a_newer_watch_on_the_same_lane_takes_it_over(monkeypatch):
     out = cli.cmd_watch(_watch_args(lane="claude", timeout=5.0))
 
     assert out["reason"] == "superseded"
-    assert "newer watch" in out["next"]
+    assert "newer watch" in out["hint"] and "next" not in out, "nothing to run: the newer one has it"
 
 
 def test_two_waits_on_different_lanes_both_run(monkeypatch):
@@ -491,7 +492,7 @@ def test_a_lane_switch_ends_the_wait_of_a_holding_agent_that_lost_it(monkeypatch
     assert out["event"] == "lane"
     assert out["live_lane"] == "codex"
     assert out["on_lane"] is False, "he is talking to somebody else"
-    assert out["listening"] is True, (
+    assert "listening" not in out, (  # absent = true (spec 061 FR7)
         "`listening` is about the MICROPHONE and it is still fine — losing the lane must not be "
         "reported as him being unhearable, or the agent tells him to check his orb"
     )

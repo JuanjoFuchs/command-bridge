@@ -72,52 +72,9 @@ def script() -> str:
     return _first_script(SHELL.read_text(encoding="utf-8")) + "\n" + _first_script(page())
 
 
-def blanked(js: str) -> str:
-    """Comments and string bodies replaced with spaces, so brace counting sees only code.
-
-    Comments have to go because they quote the report verbatim and name every function they
-    discuss — an assertion that a call site exists would match the paragraph explaining why it
-    exists. Strings have to go for the same reason, and they have to go in the SAME pass rather
-    than after: the socket URL is a template literal containing `//`, so a comment-first stripper
-    eats the rest of that line, braces included, and every function extracted afterwards comes
-    back unbalanced. `test_the_extractor_is_reading_balanced_code` is the tripwire for that.
-
-    Newlines survive so reported line numbers still mean something.
-    """
-    out = list(js)
-    i, n = 0, len(js)
-
-    def blank(lo: int, hi: int) -> None:
-        for k in range(lo, min(hi, n)):
-            if out[k] != "\n":
-                out[k] = " "
-
-    while i < n:
-        c = js[i]
-        if c == "/" and i + 1 < n and js[i + 1] == "*":
-            end = js.find("*/", i + 2)
-            end = n if end < 0 else end + 2
-            blank(i, end)
-            i = end
-        elif c == "/" and i + 1 < n and js[i + 1] == "/":
-            end = js.find("\n", i)
-            end = n if end < 0 else end
-            blank(i, end)
-            i = end
-        elif c in "\"'`":
-            j = i + 1
-            while j < n:
-                if js[j] == "\\":
-                    j += 2
-                    continue
-                if js[j] == c:
-                    break
-                j += 1
-            blank(i + 1, j)
-            i = min(j, n) + 1
-        else:
-            i += 1
-    return "".join(out)
+# Comments, string bodies and regex literals blanked, so brace counting sees only code (tests/js_blank.py).
+# `test_the_extractor_is_reading_balanced_code` is the tripwire for a quoting shape it doesn't know.
+from tests.js_blank import blanked  # noqa: E402
 
 
 def span_of(code: str, name: str) -> tuple[int, int]:

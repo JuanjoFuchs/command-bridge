@@ -156,18 +156,14 @@ def _gone(page, sel):
         "         return !e || e.getBoundingClientRect().height === 0; }", sel)
 
 
-def _shown(page, sel):
-    return page.evaluate(
-        "(s) => { const e = document.querySelector(s);"
-        "         return Boolean(e) && e.getBoundingClientRect().height > 0; }", sel)
-
-
 def solo(page):
-    """One agent: the page must look exactly as it did before lanes existed."""
+    """One agent: a fleet of one, one card and no single orb (JJ, 2026-09-29 and 2026-11-17 10:19:38:
+    "it doesn't make sense for the old page to show at all")."""
     return [
-        (lambda: _gone(page, "#orbs"), True, "no orb row below two agents"),
-        (lambda: _gone(page, "#lanes"), True, "no chip strip either"),
-        (lambda: _shown(page, "#orbwrap"), True, "the single orb is the one on screen"),
+        (lambda: _probe(page, "() => document.querySelectorAll('#orbs .laneorb').length"),
+         1, "one card for the one agent"),
+        (lambda: _gone(page, "#lanes"), True, "no chip strip"),
+        (lambda: _gone(page, "#orbwrap"), True, "and no single orb"),
     ]
 
 
@@ -177,7 +173,7 @@ def three_lanes(page):
         (lambda: _probe(page, "() => document.querySelectorAll('#orbs .laneorb').length"),
          3, "one orb per agent"),
         (lambda: _gone(page, "#orbwrap"),
-         True, "and the single orb is gone, not hiding behind them"),
+         True, "and there is no single orb behind them"),
         (lambda: _gone(page, "#lanes"),
          True, "and the chip strip it replaced is gone too"),
         (lambda: _probe(page, "() => document.querySelectorAll('#orbs .hand').length"),
@@ -296,7 +292,7 @@ SCENARIOS = {
         [ready(lanes=("claude", "codex", "atlas"), live="claude",
                watching=["claude"], consumed={"claude": 4, "codex": 4}),
          turn(1, "Hey Codex, run the tests.", lane="codex"),
-         turn(2, "Hey Atlas, what about the release plan?", lane="atlas"),
+         turn(2, "Hey Atlas, what about the freedom strategy?", lane="atlas"),
          turn(3, "Hey everyone, stand down.", lane="everyone"),
          turn(4, "Hey Claude, one more thing.", lane="claude"),
          agent_state("codex", "thinking", watching=["claude"],

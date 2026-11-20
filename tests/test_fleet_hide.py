@@ -30,34 +30,35 @@ def _board():
         {"lane": "rigel", "pane": "p2", "harness": "claude-code", "registered": True,
          "activity": {"last_activity_epoch": 9.0, "files": {
              "D:/w/acme-billing/c.py": f("acme-billing"),
-             "D:/w/team-notes/d.md": f("team-notes")}}},
+             "D:/w/notes/d.md": f("notes")}}},
     ]}
 
 
 def _fake_board(monkeypatch):
-    monkeypatch.setattr(fleet, "cached_board", lambda *a, **k: _board())
+    board = _board()
+    monkeypatch.setattr(fleet, "cached_board", lambda *a, **k: board)
 
 
 def test_hide_list_unhide_round_trip_persists(tmp_sessions, monkeypatch, capsys):
     _fake_board(monkeypatch)
-    code, out, _ = run(["fleet", "hide", "ACME-billing", "team-notes"], capsys)
+    code, out, _ = run(["fleet", "hide", "ACME-billing", "notes"], capsys)
     assert code == 0
-    assert out["added"] == ["acme-billing", "team-notes"]     # the box's spelling, not the typed one
+    assert out["added"] == ["acme-billing", "notes"]     # the box's spelling, not the typed one
     assert "unknown" not in out
 
     # on disk, beside the session state, so a reload or a restart keeps it
     path = os.path.join(tmp_sessions, ".agent-fleet", "hidden.json")
-    assert json.load(open(path, encoding="utf-8"))["repos"] == ["acme-billing", "team-notes"]
+    assert json.load(open(path, encoding="utf-8"))["repos"] == ["acme-billing", "notes"]
 
     code, out, _ = run(["fleet", "hidden"], capsys)
-    assert code == 0 and out["hidden"] == ["acme-billing", "team-notes"]
+    assert code == 0 and out["hidden"] == ["acme-billing", "notes"]
 
     code, out, _ = run(["fleet", "hide", "acme-billing"], capsys)   # a repeat is a no-op
-    assert code == 0 and out["added"] == [] and out["hidden"] == ["acme-billing", "team-notes"]
+    assert code == 0 and out["added"] == [] and out["hidden"] == ["acme-billing", "notes"]
 
-    code, out, _ = run(["fleet", "unhide", "Team-Notes", "nope"], capsys)
+    code, out, _ = run(["fleet", "unhide", "Notes", "nope"], capsys)
     assert code == 0
-    assert out["removed"] == ["team-notes"] and out["hidden"] == ["acme-billing"]
+    assert out["removed"] == ["notes"] and out["hidden"] == ["acme-billing"]
     assert out["not_hidden"] == ["nope"]
 
     code, out, _ = run(["fleet", "unhide", "--all"], capsys)
@@ -94,18 +95,18 @@ def test_bare_fleet_still_reports_every_repo(tmp_sessions, monkeypatch, capsys):
 
 def test_the_page_payload_drops_hidden_repos_case_insensitively(tmp_sessions, monkeypatch):
     _fake_board(monkeypatch)
-    monkeypatch.setattr(server, "_canvas_frame_lanes", lambda: set())
+    monkeypatch.setattr(server, "_canvas_frame_lanes", lambda session=None: set())
     before = server._fleet_activity()["lanes"]
     assert "D:/w/acme-billing/c.py" in before["rigel"]["files"]
 
     fleet.hide_repos(["Acme-Billing"], fleet.known_repos(_board()))
     lanes = server._fleet_activity()["lanes"]               # re-read from disk: no restart
     assert set(lanes["magnus"]["files"]) == {"D:/w/command-bridge/b.py", "C:/tmp/x.txt"}
-    assert set(lanes["rigel"]["files"]) == {"D:/w/team-notes/d.md"}
+    assert set(lanes["rigel"]["files"]) == {"D:/w/notes/d.md"}
     assert lanes["rigel"]["files_touched"] == 1
 
     # the filter itself compares case-insensitively, whatever spelling was stored
-    assert fleet.filter_hidden(before, ["TEAM-NOTES"])["rigel"]["files"] == {
+    assert fleet.filter_hidden(before, ["NOTES"])["rigel"]["files"] == {
         "D:/w/acme-billing/c.py": before["rigel"]["files"]["D:/w/acme-billing/c.py"]}
 
     fleet.unhide_repos([], everything=True)

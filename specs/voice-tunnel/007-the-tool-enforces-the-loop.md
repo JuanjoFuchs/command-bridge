@@ -75,7 +75,7 @@ seen it, and regardless of whether any agent is even listening.**
 So the cue's current meaning is *"your words were captured and written down"*, not *"they were read"* and
 certainly not *"they were acknowledged"*. JJ's complaint stands either way and is arguably stronger: a
 sound that fires on capture asserts acknowledgement for **every** utterance, including the ones the agent
-will deliberately not answer under rule 10.
+will deliberately not answer (a pause is not an invitation to speak).
 
 ⚠ **This makes FR3 a bigger change than "move one call", and it has a cost that must be stated rather
 than discovered.** Today he gets an immediate audible confirmation that the tunnel heard him. Gating the
@@ -151,7 +151,7 @@ exists visually. **On a phone in a pocket it does not.** See the ruling section 
   commands that session is using.** No verification may start, restart or stop a server. The suite
   verifies server behaviour structurally and through in-process handlers; that is the ceiling here, and
   **the criteria say which parts are therefore unverified rather than claiming otherwise.**
-- **TC6**: Removing `drain` changes what the voice operating guide (not in this repo) tells agents to do. **That guide
+- **TC6**: Removing `drain` changes what the agent-facing operating rules tell agents to do. **That guide
   is not in this repo and is not this spec's to edit** — it is flagged upward instead.
 - **TC7**: 🔴 **The live session is armed RIGHT NOW and this change is visible to it immediately.**
   Measured at 13:45 on 2026-08-19: server pid alive, last turn 12:56, last watch re-armed 13:37. **The
@@ -193,7 +193,7 @@ since the thing being removed is feedback he has had in every session so far.
 |---|---|---|
 | Refuse in the tool rather than document harder | Three guide rewrites did not fix it | A fourth restatement |
 | No bypass flag | It would be used exactly when the check matters | `--force` |
-| The refusal applies to `--now` too | The hurried path is the one that skips checks; the code already samples the state there | Exempting `--now` to protect rule 7 |
+| The refusal applies to `--now` too | The hurried path is the one that skips checks; the code already samples the state there | Exempting `--now` from the refusal |
 | Refuse **before** synthesis | Nothing to discard, nothing queued, no 409-and-drop | Synthesise then discard |
 | **Remove `drain` outright; `watch` is the only waiting command** | The two names caused a wrong rule to ship. JJ, 2026-08-19: *"I want to be explicit. The only command is `watch`."* | A note saying "these are the same"; a deprecation alias that keeps both names working |
 | Implement cue option A, and flag option B | A is the literal reading of his ruling; B widens a frozen vocabulary | Deciding B unilaterally; leaving the cue on capture |
@@ -295,7 +295,7 @@ since the thing being removed is feedback he has had in every session so far.
 - Changing what the waiting command *does* — spec `005` settled that.
 - The cue contours or their audio design.
 - Any change to how turns are transcribed, segmented or logged.
-- The agent-side operating rules themselves, which live in the voice operating guide (not in this repo) — flagged
+- The agent-side operating rules themselves, which live in the agent-facing docs — flagged
   upward under TC6, not edited here.
 - Adding a capture-liveness cue (option B above) unless JJ chooses it.
 
@@ -376,5 +376,5 @@ so a scan that collapsed to zero files would fail rather than pass.
 - **The refusal is not active in the live `dev` session**, because that server keeps the code it
   started with until it restarts. Only the command-surface change reached it — which is the
   migration path working as designed.
-- **TC6 stands and is flagged upward:** the voice operating guide (not in this repo) still instructs agents to run
+- **TC6 stands and is flagged upward:** the agent-facing operating rules still instruct agents to run
   the removed command before every reply. It is not in this repo and was not edited.

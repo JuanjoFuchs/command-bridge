@@ -25,12 +25,14 @@ specs/005-one-wait-gated-on-speech.md and specs/007-the-tool-enforces-the-loop.m
 """
 import argparse
 import json
+import threading
 import time
 import types
 
 import pytest
 
 import command_bridge.cli as cli
+from command_bridge import config
 
 
 @pytest.fixture(autouse=True)
@@ -132,7 +134,7 @@ def test_the_leading_signal_alone_may_not_end_the_wait(monkeypatch):
 
     assert fake.polls == 3, "it must not return while the client says he is talking"
     assert out["finished"] is True
-    assert out["user_speaking"] is False
+    assert "user_speaking" not in out, "false is the default, and defaults are left out (spec 061)"
 
 
 def test_the_lagging_signal_alone_also_holds_the_wait(monkeypatch):
@@ -216,7 +218,7 @@ def test_turns_arriving_do_not_end_the_wait_while_he_is_still_going(monkeypatch)
     out = cli.cmd_watch(_args())
 
     assert [t["id"] for t in out["turns"]] == [6, 7, 8]
-    assert out["count"] == 3
+    assert len(out["turns"]) == 3
     assert out["cursor"] == 8, "the next call must resume from the cursor it was handed"
 
 
@@ -247,8 +249,8 @@ def test_the_ceiling_is_reported_as_itself(monkeypatch):
     out = cli.cmd_watch(_args(timeout=30.0))
 
     assert out["reason"] == "ceiling" and out["finished"] is False
-    assert out["count"] == 1, "the turns it already collected must survive the ceiling"
-    assert "NOT permission to reply" in out["next"]
+    assert len(out["turns"]) == 1, "the turns it already collected must survive the ceiling"
+    assert "NOT permission to reply" in out["next_why"]
 
 
 def test_a_button_moving_comes_back_with_whatever_was_collected(monkeypatch):
@@ -289,7 +291,7 @@ def test_a_second_waiter_is_refused(monkeypatch):
     assert out["error"] == "a wait is already open on this session"
     assert out["reason"] == "watch_open" and out["finished"] is False
     # `--force` is no longer advertised (retired 2026-10-01); a LANED watch takes over instead.
-    assert "running wait has it" in out["next"]
+    assert "running wait has it" in out["hint"] and "next" not in out
 
 
 def test_force_gets_through_the_refusal(monkeypatch):
@@ -322,15 +324,15 @@ def test_speech_resets_the_idle_backoff(monkeypatch):
     assert cli._empty_streak("s") == 0
 
 
-def test_an_empty_heartbeat_advances_the_idle_backoff(monkeypatch):
-    """The ladder still paces the HEARTBEAT — the wait when nothing at all is happening. What it
-    no longer does is decide whether he has finished speaking."""
+def test_an_empty_foreground_return_leaves_the_wake_count_alone(monkeypatch):
+    """A quiet return says he has finished, and only a detached hold counts toward the six wakes
+    (4223129, magnus 2026-11-09; `test_a_detached_quiet_hold_counts_toward_the_six` is the other half)."""
     Fake([_quiet()]).install(monkeypatch)
     cli._set_empty_streak("s", 2)
     out = cli.cmd_watch(_args())
 
     assert out["reason"] == "quiet" and out["finished"] is True
-    assert cli._empty_streak("s") == 3
+    assert cli._empty_streak("s") == 2
 
 
 # ------------------------------------------------------------ the collapse
@@ -382,7 +384,8 @@ def test_the_canonical_watch_invocation_still_parses():
     """AC11. The loop re-arms with exactly this, and a caller holding it cannot be updated
     atomically with the code — so renaming the waiting command is a live-traffic migration."""
     args = cli.build_parser().parse_args(["watch", "--session", "dev", "--since", "3"])
-    assert args.cmd == "watch" and args.session == "dev" and args.since == 3
+    # `dev` is the retired default's name and still parses — as the session it became (spec 059).
+    assert args.cmd == "watch" and args.session == config.DEFAULT_SESSION and args.since == 3
 
 
 def test_the_wait_has_no_flag_that_changes_when_it_returns():
@@ -486,16 +489,35 @@ def test_the_rules_no_longer_ask_an_agent_to_choose_a_command():
         assert "command-bridge drain" not in cli.DESCRIBE[rule]
 
 
-def test_the_loop_runs_the_same_command_before_and_after_the_work():
-    """The collapse, expressed in the loop an agent actually follows: `wait`, work, `wait`, `say`,
-    `wait`. There is no second command to pick."""
+def test_the_loop_says_straight_after_the_work_with_no_pre_say_watch():
+    """The loop an agent actually follows: `watch`, work, `say`, `watch`. The pre-say watch was
+    retired by spec 028 — `say` refuses on its own — and describe kept teaching it after the hints
+    stopped. JJ, 2026-10-22, on agents still running one: *"I thought that was no longer needed,
+    and we had retired that."*"""
     lines = cli.DESCRIBE["the_loop"]
-    waits = [i for i, ln in enumerate(lines) if "command-bridge watch" in ln]
+    work = next(i for i, ln in enumerate(lines) if "START THE WORK" in ln)
     say = next(i for i, ln in enumerate(lines) if "command-bridge say" in ln)
+    waits = [i for i, ln in enumerate(lines) if "command-bridge watch" in ln]
 
-    assert len(waits) >= 3, "before the work, before the say, and after it"
-    assert any(i < say for i in waits) and any(i > say for i in waits)
+    assert work < say
+    assert not any(work < i < say for i in waits), "no watch between the work and the say"
+    assert any(i < work for i in waits) and any(i > say for i in waits), "listen before and after"
     assert not any("command-bridge drain" in ln for ln in lines)
+
+
+def test_describe_says_say_gates_itself_and_teaches_no_pre_say_watch():
+    """Every place describe talks about waiting before speaking now says the same thing as the
+    `next` hints: `say` refuses on its own, and its `remedy` is the wait. `--reply` still works —
+    a refusal's remedy carries it — but it is not taught as a step."""
+    d = cli.DESCRIBE
+    watch = d["commands"]["watch"]
+    for name, text in (("RULE_2", d["RULE_2"]), ("RULE_3", d["RULE_3"]),
+                       ("watch.notes", watch["notes"]), ("watch --reply", watch["args"]["--reply"])):
+        assert "remedy" in text, f"{name} must say the refusal's remedy is the wait"
+        for stale in ("immediately before every `say`", "before you open your mouth",
+                      "DECLARE a pre-say", "gating your mouth"):
+            assert stale not in text, f"{name} still teaches the pre-say watch: {stale!r}"
+    assert "YOU DO NOT ADD THIS YOURSELF" in watch["args"]["--reply"]
 
 
 # AC14 retired with the watchdog (2026-09-17): it asserted the scheduled prompt taught the current
@@ -504,6 +526,49 @@ def test_the_loop_runs_the_same_command_before_and_after_the_work():
 
 
 # ------------------------------------ the pre-reply check must not have a ladder either
+
+
+def _never_waits(monkeypatch) -> dict:
+    """Record every way `cmd_watch` can spend time waiting, so "returns immediately" is checked by
+    what the code DID, not by a stopwatch. A wall-clock bound (`elapsed < 0.1`) flaked under load
+    (mizar, 2026-11-12: 2 sightings in 3 sweeps, all green alone): a busy machine slows the Python,
+    not the wait. The waits are exactly three: the log read's `timeout` (`Fake.timeouts`), a pushed
+    status stream (opened only for a blocking slice, and it waits up to 3 s for its first snapshot),
+    and `time.sleep` (riding out a restart). The last two are counted here, and so is any
+    `threading.Event.wait`, the other way a thread blocks on a timeout (mizar's 0.2 s plant)."""
+    seen = {"sleeps": [], "streams": 0, "event_waits": []}
+
+    def no_sleep(s):
+        seen["sleeps"].append(s)
+
+    def no_stream(session):
+        seen["streams"] += 1
+        return None
+
+    real_wait = threading.Event.wait
+
+    def no_event_wait(self, timeout=None):
+        seen["event_waits"].append(timeout)
+        return real_wait(self, 0)
+    monkeypatch.setattr(cli.time, "sleep", no_sleep)
+    monkeypatch.setattr(cli._StatusStream, "open", staticmethod(no_stream))
+    monkeypatch.setattr(threading.Event, "wait", no_event_wait)
+    return seen
+
+
+NO_WAITS = {"sleeps": [], "streams": 0, "event_waits": []}
+
+
+PRE_REPLY_WALL_BOUND_S = 1.0
+"""A loose stopwatch BESIDE the counters, for a wait they cannot see: an Event.wait, a busy-wait on the
+clock, a `from time import sleep` (mizar, 2026-11-12, all three green on the counters alone). It sits
+ten times over the old 0.1 s that flaked, so a slow machine does not trip it and a real hold does."""
+
+
+def _timed_watch(args):
+    t0 = time.monotonic()
+    out = cli.cmd_watch(args)
+    return out, time.monotonic() - t0
 
 
 def test_a_pre_reply_check_returns_immediately_when_he_is_quiet(monkeypatch):
@@ -516,12 +581,12 @@ def test_a_pre_reply_check_returns_immediately_when_he_is_quiet(monkeypatch):
     immediately."*
     """
     fake = Fake([_quiet(agent_holds_turns=True)]).install(monkeypatch)
-    t0 = time.monotonic()
-    out = cli.cmd_watch(_args(timeout=30.0))
-    elapsed = time.monotonic() - t0
+    waited = _never_waits(monkeypatch)
+    out, elapsed = _timed_watch(_args(timeout=30.0))
 
-    assert elapsed < 0.1, f"a pre-reply check took {elapsed:.2f}s — he will feel anything slower"
     assert fake.timeouts == [0.0], "it must not even ask the log to block"
+    assert waited == NO_WAITS, "a pre-reply check slept or waited on a stream or an event"
+    assert elapsed < PRE_REPLY_WALL_BOUND_S, f"a pre-reply check held {elapsed:.2f}s"
     assert out["reason"] == "quiet" and out["finished"] is True
 
 
@@ -552,12 +617,12 @@ def test_a_pre_reply_check_ignores_room_noise(monkeypatch):
     Every OTHER watch keeps amplitude — `test_the_leading_signal_alone_may_not_end_the_wait` is a
     plain (not holding-a-reply) watch and still holds on `user_speaking`, unchanged."""
     fake = Fake([_quiet(agent_holds_turns=True, user_speaking=True)]).install(monkeypatch)
-    t0 = time.monotonic()
-    out = cli.cmd_watch(_args(timeout=30.0))
-    elapsed = time.monotonic() - t0
+    waited = _never_waits(monkeypatch)
+    out, elapsed = _timed_watch(_args(timeout=30.0))
 
-    assert elapsed < 0.1, "amplitude-only noise must not delay a held reply"
     assert fake.timeouts == [0.0], "it takes the same fast path as silence — no blocking poll"
+    assert waited == NO_WAITS, "amplitude-only noise must not delay a held reply"
+    assert elapsed < PRE_REPLY_WALL_BOUND_S, f"room noise held a reply {elapsed:.2f}s"
     assert out["reason"] == "quiet" and out["finished"] is True
     assert out["user_speaking"] is True, "the noise is still REPORTED honestly, just not held on"
 
@@ -570,12 +635,12 @@ def test_a_pre_reply_check_resolves_immediately_when_he_speaks_on_another_lane(m
     agent kept every off-lane agent's pre-say check from resolving promptly."""
     st = _quiet(lane="kepler", speech_active=True, lane_holds_turns={"magnus": True})
     fake = Fake([st]).install(monkeypatch)
-    t0 = time.monotonic()
-    out = cli.cmd_watch(_args(lane="magnus", timeout=30.0))
-    elapsed = time.monotonic() - t0
+    waited = _never_waits(monkeypatch)
+    out, elapsed = _timed_watch(_args(lane="magnus", timeout=30.0))
 
-    assert elapsed < 0.1, "a pre-say off-lane, while he talks elsewhere, must not wait"
     assert fake.timeouts == [0.0], "it takes the instant fast path, not a blocking poll"
+    assert waited == NO_WAITS, "a pre-say off-lane, while he talks elsewhere, must not wait"
+    assert elapsed < PRE_REPLY_WALL_BOUND_S, f"his talking elsewhere held a pre-say {elapsed:.2f}s"
     assert out["reason"] == "quiet" and out["finished"] is True
 
 
@@ -604,7 +669,7 @@ def test_listening_still_blocks_rather_than_spinning(monkeypatch):
 
     assert fake.timeouts[0] > 0, "listening BLOCKS on the log; it must not poll with timeout 0"
     assert out["reason"] == "quiet"
-    assert cli._empty_streak("s") == 1, "and the heartbeat ladder still paces this case (streak advanced)"
+    assert cli._empty_streak("s") == 0, "a foreground quiet return does not count toward the six wakes"
 
 
 def test_an_empty_check_ends_the_batch_so_the_next_call_blocks(monkeypatch):
@@ -635,7 +700,7 @@ def test_a_check_that_found_turns_does_not_end_the_batch(monkeypatch):
     monkeypatch.setattr(cli, "_request", spy)
     out = cli.cmd_watch(_args(timeout=30.0))
 
-    assert out["count"] == 1
+    assert len(out["turns"]) == 1
     closed = {k: v for k, v in sent[-1].items() if k != "watch_id"}   # the id is per-call (2026-10-01)
     assert closed == {"open": False, "empty": False}, (
         "turns came back, so the agent is still holding a reply and the next check stays instant"
@@ -671,9 +736,9 @@ def test_speaking_hands_back_what_was_never_read(monkeypatch):
     missed, so at worst the agent finds out immediately afterwards instead of never."""
     out = _say(monkeypatch, unread=[_turn(6, "and one more thing")], unread_count=1)
 
-    assert "READ THE 1 TURN(S) IN `unread` NOW" in out["next"]
-    assert "stale" in out["next"], "the reply that just went out may answer a question he left"
-    assert "--since 7" in out["next"], "resume exactly where the log is, without tracking it"
+    assert "READ THE 1 TURN(S) IN `unread` NOW" in out["next_why"]
+    assert "stale" in out["next_why"], "the reply that just went out may answer a question he left"
+    assert out["next"] == "command-bridge watch --since 7", "resume exactly where the log is"
 
 
 def test_it_separates_a_race_from_a_skipped_check(monkeypatch):
@@ -685,9 +750,9 @@ def test_it_separates_a_race_from_a_skipped_check(monkeypatch):
     skipped = _say(monkeypatch, unread=[_turn(6)], unread_count=1, held_for=0.9,
                    held_for_speech=False)
 
-    assert "STILL TALKING" in race["next"]
-    assert "3.4" in race["next"]
-    assert "check before speaking was skipped" in skipped["next"]
+    assert "STILL TALKING" in race["next_why"]
+    assert "3.4" in race["next_why"]
+    assert "check before speaking was skipped" in skipped["next_why"]
 
 
 def test_unread_outranks_every_other_branch(monkeypatch):
@@ -696,7 +761,7 @@ def test_unread_outranks_every_other_branch(monkeypatch):
     out = _say(monkeypatch, unread=[_turn(6)], unread_count=1, delivered=False,
                reason="no_client")
 
-    assert "READ THE 1 TURN(S)" in out["next"]
+    assert "READ THE 1 TURN(S)" in out["next_why"]
 
 
 def test_a_fire_and_forget_say_carries_them_too(monkeypatch):
@@ -705,15 +770,15 @@ def test_a_fire_and_forget_say_carries_them_too(monkeypatch):
     synthesis for that reason."""
     out = _say(monkeypatch, unread=[_turn(6)], unread_count=1, **{"async": True})
 
-    assert "READ THE 1 TURN(S)" in out["next"]
+    assert "READ THE 1 TURN(S)" in out["next_why"]
 
 
 def test_a_clean_reply_says_so_without_raising_the_alarm(monkeypatch):
     """A warning that fires on every reply is one nobody reads."""
     out = _say(monkeypatch)
 
-    assert "READ THE" not in out["next"]
-    assert "command-bridge watch --since 7" in out["next"]
+    assert "next_why" not in out, "a clean reply has nothing to explain"
+    assert out["next"] == "command-bridge watch --since 7"
 
 
 def test_describe_documents_the_new_fields():
@@ -746,9 +811,10 @@ def test_the_grace_pass_is_not_reported_as_him_talking(monkeypatch):
     clean = _say(monkeypatch, held_for=0.9, held_for_speech=False)
     real = _say(monkeypatch, held_for=0.9, held_for_speech=True)
 
-    assert "NOW" not in clean["next"], "0.9s of grace is not evidence of anything"
-    assert "clean" in clean["next"]
-    assert "NOW" in real["next"], "but an observed hold still raises the alarm"
+    assert "next_why" not in clean, "0.9s of grace is not evidence of anything"
+    assert "held_for" not in clean and "held_for_speech" not in clean
+    assert "still speaking" in real["next_why"], "but an observed hold still raises the alarm"
+    assert real["held_for_speech"] is True and real["held_for"] == 0.9
 
 
 def test_describe_says_which_field_to_branch_on():
@@ -760,17 +826,13 @@ def test_describe_says_which_field_to_branch_on():
 # ---------------------------------------- the orb is asymmetric (JJ, 2026-09-14)
 
 
-def test_the_orb_going_off_does_not_wake_the_watch_but_on_does(monkeypatch):
+def test_neither_the_orb_going_off_nor_coming_on_wakes_with_nothing_to_resay(monkeypatch):
     """🔴 **JJ, 2026-09-14:** *"why would they resolve when I tap the orb [off]? the watch should
-    just move to the bigger ceiling when the orb is off, and resolve as soon as I turn it on."*
+    just move to the bigger ceiling when the orb is off"* — and since 2026-11-11 (*"yes, let's go
+    with both"*) the orb coming back ON does not wake it either, unless this watch holds something
+    he must hear again (the tests below). The change rides back in `changed` on the next exit.
 
-    Tapping the orb OFF releases the microphone — the agent can do nothing with the wake but
-    re-arm, which is the "all the watches resolve when I tap the orb off" thrash. So an off is
-    SUPPRESSED (the deadline extends and the wait holds); only an ON resolves it.
-
-    Timeline: baseline ON, then OFF (must NOT wake), then ON (must wake). If the off woke it the
-    watch would return on the first poll with `changed` set; instead it holds through the off and
-    resolves on the on, two polls later.
+    Timeline: baseline ON, then OFF, then ON — the wait runs on to its ceiling.
 
     Mutation: delete the `channel_open` suppression branch and this goes red — the off wakes it on
     poll one.
@@ -779,13 +841,84 @@ def test_the_orb_going_off_does_not_wake_the_watch_but_on_does(monkeypatch):
     off = _quiet(channel_open=False, capturing=False)
     #      guard baseline poll0 poll1
     fake = Fake([on, on, off, on]).install(monkeypatch)
-    out = cli.cmd_watch(_args(timeout=None))   # non-explicit, so the off-extend path runs
+    out = cli.cmd_watch(_args(timeout=2))
 
-    assert out["reason"] == "control", "turning the orb back ON must resolve the watch"
-    assert fake.polls >= 2, (
-        "the watch resolved on the orb-OFF instead of holding through it — the exact thrash he "
-        "reported"
-    )
+    assert fake.polls > 2, "the orb coming back on ended a wait with nothing to re-say"
+    assert out["reason"] == "quiet"
+    assert out["event"] == "control" and out["changed"] == {"channel_open": True, "capturing": True}
+
+
+def test_a_mute_and_the_orb_ride_back_together(monkeypatch):
+    """Both reported on the one exit: the mute and the orb, neither of which ended the wait."""
+    on = _quiet()
+    muted = _quiet(muted=True)
+    off = _quiet(muted=True, channel_open=False, capturing=False)
+    back = _quiet(muted=True)
+    Fake([on, on, muted, off, back]).install(monkeypatch)
+    out = cli.cmd_watch(_args(timeout=2))
+
+    assert out["reason"] == "quiet"
+    assert out["changed"] == {"muted": True, "channel_open": True, "capturing": True}
+
+
+def test_the_orb_coming_on_rides_back_with_his_next_turn(monkeypatch):
+    on = _quiet()
+    off = _quiet(channel_open=False, capturing=False)
+    fake = Fake([on, on, off, on], turns_at={4: [_turn(6)]}).install(monkeypatch)
+    out = cli.cmd_watch(_args(timeout=2))
+
+    assert fake.polls == 5 and out["reason"] == "turns"
+    assert out["event"] == "control" and out["changed"] == {"channel_open": True, "capturing": True}
+
+
+def test_a_page_arriving_does_not_wake_on_its_own(monkeypatch):
+    gone = _quiet(clients=0, capturing=False)
+    fake = Fake([gone, gone, gone, _quiet()]).install(monkeypatch)
+    out = cli.cmd_watch(_args(timeout=2))
+
+    assert fake.polls > 2 and out["reason"] == "quiet"
+    assert out["changed"].get("clients") is True
+
+
+def _orb_back_with(monkeypatch, played=None, expired=None):
+    """Baseline OFF, then ON; the on-transition's `/watching` re-pop hands over `played`/`expired`."""
+    on = _quiet()
+    off = _quiet(channel_open=False, capturing=False)
+    fake = Fake([off, off, off, on])
+    calls = {"watching": 0}
+
+    def request(session, path, payload=None):
+        if path == "/watching":
+            calls["watching"] += 1
+            if calls["watching"] >= 2 and payload and payload.get("open"):
+                return {**({"played": played} if played else {}),
+                        **({"expired": expired} if expired else {})}
+            return {}
+        return fake.request(session, path, payload)
+
+    monkeypatch.setattr(cli, "_request", request)
+    monkeypatch.setattr(cli.store, "watch", fake.watch)
+    return fake
+
+
+def test_the_orb_coming_on_with_a_cut_clip_still_wakes(monkeypatch):
+    """He turned the orb off part-way through a clip: the agent must re-say the rest, so this wakes."""
+    cut = [{"clip": "c1", "played_at": 1.0, "cut": "channel_off", "heard_s": 1.2,
+            "duration_s": 6.0, "text": "the rest of it"}]
+    fake = _orb_back_with(monkeypatch, played=cut)
+    out = cli.cmd_watch(_args(timeout=2))
+
+    assert out["reason"] == "control" and fake.polls == 2
+    assert out["played"][0]["cut"] == "channel_off"
+
+
+def test_the_orb_coming_on_with_only_heard_clips_does_not_wake(monkeypatch):
+    heard = [{"clip": "c1", "played_at": 1.0}]
+    fake = _orb_back_with(monkeypatch, played=heard)
+    out = cli.cmd_watch(_args(timeout=2))
+
+    assert fake.polls > 2 and out["reason"] == "quiet"
+    assert [p["clip"] for p in out["played"]] == ["c1"], "the receipt rides back all the same"
 
 
 def test_the_orb_coming_on_does_not_wake_an_off_lane_watch(monkeypatch):
@@ -799,9 +932,9 @@ def test_the_orb_coming_on_does_not_wake_an_off_lane_watch(monkeypatch):
     on = _quiet(lane="kepler", lanes=["magnus", "kepler"])
     off = _quiet(channel_open=False, capturing=False, lane="kepler", lanes=["magnus", "kepler"])
     Fake([on, on, off, on]).install(monkeypatch)
-    out = cli.cmd_watch(_args(timeout=0.5, lane="magnus"))
+    out = cli.cmd_watch(_args(timeout=2, lane="magnus"))
 
-    assert out["reason"] != "control", "the orb coming on woke an agent he is not talking to"
+    assert "changed" not in out, "the orb coming on was reported to an agent he is not talking to"
 
 
 def test_mute_does_not_wake_an_off_lane_watch(monkeypatch):
@@ -810,25 +943,40 @@ def test_mute_does_not_wake_an_off_lane_watch(monkeypatch):
     on = _quiet(lane="kepler", lanes=["magnus", "kepler"])
     muted = _quiet(muted=True, lane="kepler", lanes=["magnus", "kepler"])
     Fake([on, on, muted]).install(monkeypatch)
-    out = cli.cmd_watch(_args(timeout=0.5, lane="magnus"))
-    assert out["reason"] != "control", "a mute woke an agent he is not talking to"
+    out = cli.cmd_watch(_args(timeout=2, lane="magnus"))
+    assert "changed" not in out, "a mute was reported to an agent he is not talking to"
 
 
-def test_mute_still_wakes_the_live_lane_watch(monkeypatch):
+def test_a_mute_on_the_live_lane_rides_back_with_the_next_turn(monkeypatch):
+    """2026-10-07: a control event ended magnus's watch twice in one evening, and re-arming took
+    about 50 s, so his next turn sat unread for a minute. The live lane still hears about the mute,
+    on the wake that carries something."""
     on = _quiet(lane="magnus", lanes=["magnus", "kepler"])
     muted = _quiet(muted=True, lane="magnus", lanes=["magnus", "kepler"])
-    Fake([on, on, muted]).install(monkeypatch)
+    fake = Fake([on, on, muted], turns_at={3: [_turn(6)]}).install(monkeypatch)
     out = cli.cmd_watch(_args(timeout=5, lane="magnus"))
-    assert out["reason"] == "control", "the agent he IS talking to must still hear about the mute"
+
+    assert out["reason"] == "turns" and [t["id"] for t in out["turns"]] == [6]
+    assert fake.polls == 4, "the mute ended the wait before his turn arrived"
+    assert out["event"] == "control" and out["changed"] == {"muted": True}
 
 
-def test_the_orb_coming_on_surfaces_expired_replies_in_that_same_resolution(monkeypatch):
-    """🔴 **JJ, 2026-09-14:** *"in that immediate resolution [when I turn it on], it should
-    highlight the turns that have already timed out. I have to switch back for a SECOND watch to
-    resolve and then tell them their turn's expired."*
+def test_a_mute_and_unmute_report_where_the_button_ended(monkeypatch):
+    """A button that moved twice in one wait is reported at its last position, once."""
+    on = _quiet(lane="magnus", lanes=["magnus", "kepler"])
+    muted = _quiet(muted=True, lane="magnus", lanes=["magnus", "kepler"])
+    Fake([on, on, muted, on]).install(monkeypatch)
+    out = cli.cmd_watch(_args(timeout=2, lane="magnus"))
+
+    assert out["reason"] == "quiet" and out["changed"] == {"muted": False}
+
+
+def test_the_orb_coming_on_surfaces_expired_replies_on_this_watch_once(monkeypatch):
+    """🔴 **JJ, 2026-09-14:** *"it should highlight the turns that have already timed out. I have to
+    switch back for a SECOND watch to resolve and then tell them their turn's expired."*
 
     `expired` (spec 021) is popped only at a watch OPEN, so a watch already open when the orb comes
-    back never carries it. The on-transition now re-pops it into that same resolution.
+    back never carries it. The on-transition re-pops it into this watch, exactly once.
 
     Mutation: drop the `expired` re-pop from the orb-on branch and this goes red — the reply is
     lost silently until the next watch.
@@ -850,11 +998,11 @@ def test_the_orb_coming_on_surfaces_expired_replies_in_that_same_resolution(monk
 
     monkeypatch.setattr(cli, "_request", request)
     monkeypatch.setattr(cli.store, "watch", fake.watch)
-    out = cli.cmd_watch(_args(timeout=None))
+    out = cli.cmd_watch(_args(timeout=2))
 
-    assert out["reason"] == "control"
-    assert out.get("expired"), "the orb-on resolution dropped the expired reply"
-    assert out["expired"][0]["text"] == "lost reply"
+    # An expired reply is something to re-say, so his coming back still wakes this, at once.
+    assert out["reason"] == "control" and fake.polls == 2
+    assert [e["text"] for e in (out.get("expired") or [])] == ["lost reply"], out.get("expired")
 
 
 # ------------------------------------------- --reply: a declared pre-say check (JJ, 2026-09-14)

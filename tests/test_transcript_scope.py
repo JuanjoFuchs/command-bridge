@@ -82,7 +82,8 @@ def test_ac5_scope_persists_under_its_key_and_defaults_to_lane():
 
 
 def test_ac6_the_fleet_transcript_column_is_narrower():
-    assert "body.sharing.fleet { grid-template-columns:1fr minmax(210px,20%); }" in HTML
+    # tightened again with the work view (spec 060 FR7): was minmax(210px,20%)
+    assert "body.sharing.fleet { grid-template-columns:1fr minmax(190px,15%); }" in HTML
 
 
 def test_rows_are_hidden_not_removed_and_scoped_on_arrival():

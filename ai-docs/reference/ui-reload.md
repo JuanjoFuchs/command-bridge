@@ -22,6 +22,11 @@ with.
 - Only a `shell.html` change needs the full reload, DEFERRED while the channel is live and applied at
   the next orb-off (`target: page`) — so keep the shell small and put anything visual in the UI frame.
 
+**A reload doesn't change what he is reading** (magnus, 2026-11-06): an open canvas stays open on the same lane and
+frame with the camera where it was, through a reload of the UI frame, of the canvas iframe, and a server restart.
+Each document parks its part in `sessionStorage` as it goes away (`web/index.html`: open or closed; `canvas/page.py`:
+the camera and the frame it was framed on) and reads it back once. `scripts/canvasstays.py` scenario L pushes real ones.
+
 No stop+serve needed — only a server-CODE change (`server.py`, `config.py`, `tts.py`, …) needs
 `stop`+`serve`.
 

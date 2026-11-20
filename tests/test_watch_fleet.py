@@ -1,52 +1,24 @@
 """Spec 025: a returning watch shows which lanes are working and which are idle.
 
 The liaison (JJ talks only to magnus) missed an agent that had gone idle — JJ spotted it first. `watch
---fleet` puts each other lane's state on every return, from the same session-log activity the page's
-fleet view reads. `fleet.lane_states` is pure; the CLI wrapper is driven with a stubbed wait and a
-stubbed snapshot; the endpoint is driven in-process (no server is started — a live session runs).
+--fleet` puts each other lane's state on every return. That state is the optional
+agent-state file's (`agent_state.py`; its mapping is pinned in tests/test_agent_state.py): the endpoint
+is driven in-process against a fixture file (no server), and the CLI wrapper with a
+stubbed wait and a stubbed snapshot.
 """
 import asyncio
 import json
+import time
 import types
+from typing import Any, cast
 
 import pytest
 
 import command_bridge.cli as cli
-from command_bridge import fleet, server
+from command_bridge import agent_state, server
+from tests.test_agent_state import write_fixture
 
 NOW = 1_800_000_000.0
-RECENT = 20.0
-
-
-# ------------------------------------------------------------------ the pure states
-
-
-def test_pending_work_is_working():
-    """AC2."""
-    out = fleet.lane_states({"kepler": {"work_pending": True, "last_work_epoch": NOW - 900}},
-                            ["kepler"], NOW, RECENT)
-    assert out == {"kepler": {"state": "working"}}
-
-
-def test_recent_work_is_working():
-    out = fleet.lane_states({"kepler": {"last_work_epoch": NOW - 5}}, ["kepler"], NOW, RECENT)
-    assert out["kepler"] == {"state": "working"}
-
-
-def test_old_work_is_idle_with_whole_seconds():
-    out = fleet.lane_states({"kepler": {"last_work_epoch": NOW - 312.7}}, ["kepler"], NOW, RECENT)
-    assert out["kepler"] == {"state": "idle", "idle_s": 312}
-
-
-def test_no_work_seen_is_unknown():
-    out = fleet.lane_states({"kepler": {"last_work_epoch": None}}, ["kepler"], NOW, RECENT)
-    assert out["kepler"] == {"state": "unknown"}
-
-
-def test_only_lanes_in_the_list_are_reported_and_missing_rows_are_unknown():
-    """AC3."""
-    out = fleet.lane_states({"ghost": {"last_work_epoch": NOW - 1}}, ["atlas", "vega"], NOW, RECENT)
-    assert out == {"atlas": {"state": "unknown"}, "vega": {"state": "unknown"}}
 
 
 # ------------------------------------------------------------------ the watch wrapper
@@ -78,16 +50,18 @@ def test_without_the_flag_no_field_is_added(monkeypatch):
     monkeypatch.setattr(cli, "_watch_once", lambda a: {"reason": "quiet"})
     called = []
     monkeypatch.setattr(cli, "_fleet_snapshot", lambda s: called.append(s) or SNAP)
+    monkeypatch.setattr(cli, "_canvas_view", lambda s: None)
     out = cli.cmd_watch(_args(fleet=False))
-    assert out == {"reason": "quiet"} and not called
+    assert out == {"reason": "quiet", "canvas_view": None} and not called
 
 
 def test_an_unreadable_snapshot_reports_why_and_leaves_the_return_alone(monkeypatch):
     """AC5."""
     monkeypatch.setattr(cli, "_watch_once", lambda a: {"reason": "idle", "idle_s": 15.2})
     monkeypatch.setattr(cli, "_fleet_snapshot", lambda s: {"error": "server unreachable (URLError)"})
+    monkeypatch.setattr(cli, "_canvas_view", lambda s: None)
     out = cli.cmd_watch(_args())
-    assert out == {"reason": "idle", "idle_s": 15.2,
+    assert out == {"reason": "idle", "idle_s": 15.2, "canvas_view": None,
                    "fleet_unavailable": "server unreachable (URLError)"}
 
 
@@ -141,11 +115,22 @@ class _Req:
 
 @pytest.fixture
 def state(monkeypatch, tmp_path):
+    """Three lanes, and the recorded agent-state fixture written fresh where the reader looks."""
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
+    # The reader's clock 1 s after the document: the fixture's times stay exactly as recorded.
+    monkeypatch.setattr(agent_state, "time", types.SimpleNamespace(time=lambda: NOW + 1, sleep=time.sleep))
+    p = write_fixture(tmp_path, t=NOW)
+    monkeypatch.setattr(agent_state, "path", lambda: p)
     st = server.TunnelState("t", token="s3cret")
     st.lanes = server.lanes_mod.LaneRegistry("magnus")
     st.lanes.add("kepler")
+    st.lanes.add("deneb")
     return st
+
+
+def _get(state):
+    resp = asyncio.run(server.handle_fleet_state(cast(Any, _Req(state, {"token": "s3cret"}))))
+    return resp.status, json.loads(cast(bytes, resp.body).decode())
 
 
 def test_the_route_is_registered(monkeypatch, tmp_path):
@@ -160,12 +145,63 @@ def test_the_endpoint_needs_the_token(state):
     assert resp.status == 403
 
 
-def test_the_endpoint_returns_shaped_states(state, monkeypatch):
-    """AC6."""
-    monkeypatch.setattr(server, "_fleet_activity", lambda: {
-        "server_epoch": NOW, "lanes": {"kepler": {"last_work_epoch": NOW - 100}}})
-    resp = asyncio.run(server.handle_fleet_state(_Req(state, {"token": "s3cret"})))
-    body = json.loads(resp.body.decode())
-    assert resp.status == 200
-    assert body["lanes"] == {"magnus": {"state": "unknown"},
-                             "kepler": {"state": "idle", "idle_s": 100}}
+def test_the_endpoint_returns_the_files_state_for_each_lane(state):
+    """AC6, now from the file: magnus idle 300 s and listening, kepler working, deneb waiting."""
+    status, body = _get(state)
+    assert status == 200
+    assert body["lanes"] == {
+        "magnus": {"state": "idle", "activity": "idle", "since": 1799999700.0, "voice": "listening",
+                   "idle_s": 300},
+        "kepler": {"state": "working", "activity": "working", "since": 1799999990.0, "voice": None},
+        "deneb": {"state": "blocked", "activity": "waiting", "since": 1799999880.0, "voice": None}}
+
+
+def test_the_tunnels_own_observations_do_not_change_the_answer(state):
+    """No derivation left: a watch, a reported stage or a speaking clip on CB's side moves nothing."""
+    before = _get(state)[1]["lanes"]
+    state.watching_lanes.add("kepler")
+    state.lane_states["kepler"] = "speaking"
+    state.lane_states["deneb"] = "thinking"
+    assert _get(state)[1]["lanes"] == before
+
+
+def test_a_stale_file_is_unavailable_never_derived(state, monkeypatch, tmp_path):
+    """FR12: older than 10 s, the endpoint says so (503 + reason), whatever else it could see."""
+    p = write_fixture(tmp_path, t=NOW - 10)
+    monkeypatch.setattr(agent_state, "path", lambda: p)
+    state.watching_lanes.add("kepler")
+    status, body = _get(state)
+    assert status == 503 and body["code"] == "agent_state_unavailable"
+    assert "lanes" not in body and "11 s old" in body["error"]
+
+
+def test_a_missing_file_is_unavailable(state, monkeypatch, tmp_path):
+    monkeypatch.setattr(agent_state, "path", lambda: tmp_path / "nowhere.json")
+    status, body = _get(state)
+    assert status == 503 and "missing" in body["error"] and body["remedy"]
+
+
+def test_the_page_gets_the_endpoints_own_answer(state):
+    """The cards read `fleet_state` off the activity payload: the same file, so the two cannot differ."""
+    payload = {"server_epoch": NOW, "lanes": {}}
+    assert server._with_fleet_state(state, payload)["fleet_state"] == _get(state)[1]["lanes"]
+
+
+def test_the_page_is_told_unavailable_with_no_state_of_its_own(state, monkeypatch, tmp_path):
+    monkeypatch.setattr(agent_state, "path", lambda: tmp_path / "nowhere.json")
+    out = server._with_fleet_state(state, {"server_epoch": NOW, "lanes": {}})
+    assert out["fleet_state"] is None and "unavailable" in out["agent_state_error"]
+
+
+def test_a_503_reason_reaches_the_watch(monkeypatch):
+    """`watch --fleet` reports the file's reason as `fleet_unavailable`, not a bare HTTP code."""
+    import io
+    import urllib.error
+    monkeypatch.setattr(cli, "read_runtime", lambda s: {"port": 1, "token": "x"})
+    monkeypatch.setattr(cli, "_url_for", lambda rt, p: "http://127.0.0.1:1" + p)
+
+    def unavailable(*a, **k):
+        raise urllib.error.HTTPError("u", 503, "x", {}, io.BytesIO(  # type: ignore[arg-type]
+            b'{"error": "agent state unavailable: agents.json is 40 s old"}'))
+    monkeypatch.setattr(cli.urllib.request, "urlopen", unavailable)
+    assert cli._fleet_snapshot("s") == {"error": "agent state unavailable: agents.json is 40 s old"}

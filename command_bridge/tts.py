@@ -20,9 +20,11 @@ global rate here would either resample kokoro down for nothing or play it 9% slo
 """
 from __future__ import annotations
 
+import gc
 import os
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import wave
@@ -367,6 +369,38 @@ def label_groups(text: str, groups: list[str]) -> tuple[list[str], bool]:
     return groups, False
 
 
+def piece_words(piece: str, groups: list[str], spans: list[tuple[float, float]]) -> tuple[list[dict], bool]:
+    """One `{w, t}` per WORD of `piece` (`t` in samples from the piece's start), and whether every
+    one is measured. Returns `(entries, aligned)`.
+
+    🔴 **Always one entry per word, because a `[point:]` mark is placed by word POSITION.** When the
+    groups did not pair with the words, the schedule used to carry the groups, and `cue.schedule`'s
+    k-th entry was then some other word: magnus's 2026-10-15 `say --show scion` split "2,500" and
+    "30,000" into several groups and its marks fired up to 1.2 s off, under `timing: measured`.
+
+    When they pair, every word is its own measured group. When they do not, the piece's first word
+    keeps the first group's measured onset (a clause start is exact either way), and the rest are
+    spread over the piece's measured span by character position, each flagged `est`, so an estimate
+    never travels in the shape of a measurement (FR4)."""
+    labels, ok = label_groups(piece, groups)
+    if ok:
+        return [{"w": w, "t": a} for w, (a, _b) in zip(labels, spans, strict=False)], True
+    words = piece.split()
+    if not words or not spans:
+        return [], False
+    offsets, pos = [], 0
+    for w in words:
+        pos = piece.index(w, pos)
+        offsets.append(pos)
+        pos += len(w)
+    start, end = spans[0][0], spans[-1][1]
+    width = max(1, len(piece.rstrip()) - offsets[0])
+    out = [{"w": words[0], "t": start}]
+    out += [{"w": w, "t": start + (end - start) * (o - offsets[0]) / width, "est": True}
+            for w, o in zip(words[1:], offsets[1:], strict=False)]
+    return out, False
+
+
 class _ResidentKokoro:
     """The Kokoro model held open in THIS process, for the same reason :class:`_ResidentVoice` is.
 
@@ -398,6 +432,8 @@ class _ResidentKokoro:
         # Whether the loaded export reports per-token durations. Decided at load from the graph's
         # own outputs, never from the filename.
         self._timed = False
+        # Spec 053: "cpu" while the GPU is lent to another process, else None (the configured one).
+        self._provider_override: str | None = None
 
     @property
     def loaded(self) -> bool:
@@ -445,7 +481,8 @@ class _ResidentKokoro:
             return None
         try:
             threads = config.tts_threads()
-            if config.tts_provider() == "cuda":
+            lent = self._provider_override == "cpu"
+            if config.tts_provider() == "cuda" and not lent:
                 # GPU synthesis (JJ, 2026-10-06: "let's move the voice to the GPU"). preload_dlls
                 # loads cuDNN/cuBLAS/the CUDA runtime from the nvidia-* pip packages, so no system
                 # CUDA install is needed. CPU stays listed as the fallback, and `self.provider`
@@ -460,9 +497,13 @@ class _ResidentKokoro:
                 so.log_severity_level = 3
                 sess = _ort.InferenceSession(
                     model, sess_options=so,
-                    providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+                    providers=[("CUDAExecutionProvider", dict(config.KOKORO_CUDA_OPTIONS)),
+                               "CPUExecutionProvider"])
                 self._kokoro = Kokoro.from_session(sess, voices)
-            elif threads > 0:
+            elif threads > 0 or lent:
+                # Lent (spec 053): always an explicit CPU-only session. `Kokoro(model, voices)`
+                # below lets the library choose, and on the onnxruntime-gpu build it tries
+                # TensorRT and CUDA first (measured 2026-10-15), which is the GPU being returned.
                 # CAP THE TTS SYNTHESIS THREADS (JJ, 2026-09-22, dev.jsonl turns 6310-6312: CPU caps
                 # "only for ... TTS"). kokoro's onnxruntime session otherwise grabs every core, so a
                 # long clip spikes the CPU even though the TTS queue already runs one synth at a time.
@@ -491,6 +532,23 @@ class _ResidentKokoro:
         except Exception:
             self._timed = False
         return self._kokoro
+
+    def set_provider(self, provider: str | None) -> None:
+        """Spec 053: rebuild the voice on `provider` ("cpu" while the GPU is lent; None = the
+        configured one), under the synthesis lock so a clip in progress finishes first. The old
+        session is collected before the new one loads, so its GPU memory is already free.
+
+        A restore whose CUDA load fails must not leave him voiceless: the load failure is sticky
+        (`unavailable_reason`), so it is cleared and the voice falls back to the CPU instead."""
+        with self._lock:
+            self._kokoro = None
+            self._provider_override = provider
+            self.unavailable_reason = None
+            gc.collect()
+            if self._load() is None and provider is None:
+                self._provider_override = "cpu"
+                self.unavailable_reason = None
+                self._load()
 
     MAX_TOKENS = 510
     """The export's context, minus the two pad tokens it brackets every sequence with."""
@@ -626,15 +684,15 @@ class _ResidentKokoro:
                     samples = time_stretch(samples, stretch, rate)
                 if timings and dur is not None and ids is not None:
                     space_id = k.tokenizer.vocab.get(" ")
-                    labels, ok = label_groups(piece, phonemes.split())
+                    # A stretched piece is `stretch` times shorter, every word with it: the
+                    # offset into the model's audio divides by the same factor (spec 039).
+                    spans = [((a - int(lead)) / stretch, (b - int(lead)) / stretch)
+                             for a, b in word_offsets(ids, dur, space_id)]
+                    entries, ok = piece_words(piece, phonemes.split(), spans)
                     aligned = aligned and ok
-                    for (a, _b), label in zip(word_offsets(ids, dur, space_id), labels,
-                                                  strict=False):
-                        # A stretched piece is `stretch` times shorter, every word with it: the
-                        # offset into the model's audio divides by the same factor (spec 039).
-                        at = (a - int(lead)) / stretch
-                        schedule.append({"w": label,
-                                         "t": round(max(0.0, cursor + at) / rate, 3)})
+                    for e in entries:
+                        e["t"] = round(max(0.0, cursor + e["t"]) / rate, 3)
+                        schedule.append(e)
                 elif timings:
                     aligned = False
                 pcm = _float32_to_pcm16(_articulate(samples, rate))
@@ -904,6 +962,20 @@ def _float32_to_pcm16(samples) -> bytes:
     return out.tobytes()
 
 
+def cannot_speak() -> str | None:
+    """Why this server can't synthesize at all, or None when it can or hasn't found out yet. Kokoro only:
+    it has no fallback, and piper's resident failure still leaves it a subprocess."""
+    return _KOKORO.unavailable_reason if config.tts_backend() == "kokoro" else None
+
+
+def engine_state() -> dict:
+    """What THIS process's voice can do, for `status`. `doctor` runs in its caller's interpreter, so only
+    the server can say what the server has (2026-11-09: doctor read green over a server with no voice)."""
+    backend = config.tts_backend()
+    return {"backend": backend, "python": sys.executable, "prefix": sys.prefix,
+            "loaded": _KOKORO.loaded if backend == "kokoro" else None, "cannot_speak": cannot_speak()}
+
+
 def warm() -> dict:
     """Load the voice model NOW, so the first reply is not the slow one.
 
@@ -916,8 +988,21 @@ def warm() -> dict:
         voice = config.kokoro_voice()
         with _KOKORO._lock:
             ok = _KOKORO._load() is not None
+        primed = False
+        if ok:
+            # RUN IT ONCE, not only load it (JJ, 2026-10-10: "synthesization took a while for
+            # Rigel"). The first inference pays the runtime's one-time setup, measured as the first
+            # say of every server run going 2.5-6x slower than the rest on the GPU voice (RTF 0.72
+            # vs 0.12 that morning). At his speed, so the time-stretch path is exercised too.
+            try:
+                _KOKORO.synthesize("Ready.", voice, config.speech_speed(),
+                                   config.effective_pause(config.sentence_pause(), config.speech_speed()))
+                primed = True
+            except Exception:   # a warm-up must never take the server down; the reply will retry
+                pass
         return {
             "warmed": ok,
+            "primed": primed,
             "voice": voice,
             "reason": _KOKORO.unavailable_reason if not ok else None,
         }

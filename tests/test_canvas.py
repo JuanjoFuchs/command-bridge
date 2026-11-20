@@ -5,7 +5,12 @@ browser). What is unit-testable — and what would silently rot — is that the 
 mounted on the voice server, that the frame ops behave, and that the surface stayed DUMB.
 """
 import ast
+import json
 import pathlib
+import shutil
+import subprocess
+
+import pytest
 
 from command_bridge import server as cb_server
 from command_bridge import store
@@ -80,6 +85,7 @@ def test_a_point_survives_a_switch_away_and_back():
     point is now stored per lane and re-published when the lane goes live again."""
     import queue as _q
     canvas.set_live("_pt_a")
+    canvas.apply("/frame", {"id": "onlane", "kind": "html", "content": "<b>hi</b>", "lane": "_pt_a"})
     canvas.apply("/point", {"selector": "onlane", "lane": "_pt_a"})
     assert canvas._point.get("_pt_a", {}).get("selector") == "onlane", "the point must be stored"
 
@@ -105,6 +111,7 @@ def test_an_empty_selector_clears_the_stored_point():
     """`point` with no selector is the CLEAR — it must remove the stored point, not persist a
     highlight of nothing that would re-appear on the next switch or reconnect."""
     canvas.set_live("_pt_c")
+    canvas.apply("/frame", {"id": "box", "kind": "html", "content": "<b>hi</b>", "lane": "_pt_c"})
     canvas.apply("/point", {"selector": "box", "lane": "_pt_c"})
     assert "_pt_c" in canvas._point
     canvas.apply("/point", {"selector": "", "lane": "_pt_c"})
@@ -423,3 +430,33 @@ def test_describe_documents_the_legibility_fields_and_floor():
     # spec 022 retired `set`; the draw-time feedback lives on each frame in `status` (and `say
     # --verify`), which `point`'s notes tell an agent where to read.
     assert "legibility" in cli.DESCRIBE["commands"]["point"]["notes"]
+
+
+def _js_function(src, name):
+    start = src.index(f"function {name}(")
+    depth, i = 0, src.index("{", start)
+    while True:
+        depth += {"{": 1, "}": -1}.get(src[i], 0)
+        if depth == 0:
+            return src[start:i + 1]
+        i += 1
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_a_relative_image_resolves_against_the_frames_lane_folder():
+    """JJ, 2026-10-09: "So the images are not rendering." `![x](join-en.png)` in a markdown frame
+    resolved against the canvas page's URL and 404'd; it means the png in the frame's lane folder.
+    Runs the page's own `laneSrc` (the rendered page, so the Python-string escaping is what ships)."""
+    html = canvas_page.render()
+    cases = [["join-en.png", "magnus"], ["./join-en.png", "magnus"], ["a b.png", "rigel"],
+             ["/canvas/file/magnus/x.png", "magnus"], ["https://x.test/a.png", "magnus"],
+             ["data:image/png;base64,AA", "magnus"], ["sub/x.png", "magnus"], ["..\\x.png", "magnus"],
+             ["", "magnus"]]
+    js = _js_function(html, "laneSrc") + "\nconsole.log(JSON.stringify(" + json.dumps(cases) + \
+        ".map(([s, l]) => laneSrc(s, l))));"
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == ["/canvas/file/magnus/join-en.png", "/canvas/file/magnus/join-en.png",
+                               "/canvas/file/rigel/a%20b.png", None, None, None, None, None, None]
+    # and both frame kinds that carry author <img> tags run it
+    paint = _js_function(html, "paint")
+    assert paint.count("resolveLaneImages(body, msg.lane || live)") == 2

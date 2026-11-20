@@ -21,6 +21,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -65,29 +67,67 @@ class MainActivity : Activity() {
     private val night get() =
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
+    private val pageColor get() = if (night) Color.parseColor("#080b11") else Color.parseColor("#e7e9e7")
+
+    // SPEC 048: a neutral cover (the page colour and the icon) over the WebView until the CURRENT page
+    // is up, so he never sees an old one: JJ, "we should no longer see the old version anywhere."
+    private lateinit var cover: FrameLayout
+    private val coverState = CoverState()
+    private val coverCheck = Runnable { if (coverState.due(android.os.SystemClock.elapsedRealtime())) hideCover() }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Spec 048 FR1: no screenshot of an old page in recents, and so none as the starting window
+        // when he comes back; the theme's splash (page colour + icon) shows instead.
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         val root = FrameLayout(this)
         web = WebView(this).apply {
             // The page's own background, so nothing flashes the other colour while it loads (FR2).
-            setBackgroundColor(if (night) Color.parseColor("#080b11") else Color.parseColor("#e7e9e7"))
+            setBackgroundColor(pageColor)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean =
                     route(req.url)
-                override fun onPageFinished(view: WebView, u: String) { pushState(); pushRoutes() }
+                override fun onPageStarted(view: WebView, u: String, favicon: android.graphics.Bitmap?) {
+                    coverState.pageStarted(android.os.SystemClock.elapsedRealtime()); scheduleCoverCheck()
+                }
+                override fun onPageFinished(view: WebView, u: String) {
+                    pushState(); pushRoutes()
+                    failedBases.clear()
+                    coverState.pageFinished(android.os.SystemClock.elapsedRealtime()); scheduleCoverCheck()
+                }
                 override fun onReceivedError(view: WebView, req: WebResourceRequest, err: WebResourceError) {
                     // The paired page did not load (a new tunnel address, the server down): say so,
                     // with the way back, instead of a blank app.
                     if (req.isForMainFrame) pageFailed(err.description.toString())
                 }
             }
+            // VISION SLICE 2: the page asks for the camera to take ONE photo the server asked for (it checked his
+            // "look through my camera" grant). Granted to his paired origins only, and only the camera: the
+            // page never takes the microphone in the app (the service owns it), so anything else is denied.
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    main.post { decideWebPermission(request) }
+                }
+                override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                    if (pendingCamera === request) pendingCamera = null
+                }
+            }
         }
         root.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        cover = FrameLayout(this).apply {
+            setBackgroundColor(pageColor)
+            val size = (96 * resources.displayMetrics.density).toInt()
+            addView(android.widget.ImageView(this@MainActivity).apply { setImageResource(R.mipmap.ic_launcher) },
+                FrameLayout.LayoutParams(size, size, android.view.Gravity.CENTER))
+            // It only hides; a tap on it must not fall through to an old page underneath.
+            isClickable = true
+        }
+        root.addView(cover, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         panel = ScrollView(this).apply {
-            setBackgroundColor(if (night) Color.parseColor("#080b11") else Color.parseColor("#e7e9e7"))
+            setBackgroundColor(pageColor)
             addView(buildPanel())
         }
         root.addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -95,6 +135,7 @@ class MainActivity : Activity() {
 
         VoiceService.listener = { kind, json -> deliver(kind, json) }
         askPermissions()
+        if (paired()) showCover(CoverState.LOADING_MAX_MS) else hideCover()
         showPageOrSetup()
         handlePairIntent(intent)
         openOnLane(intent)
@@ -114,13 +155,13 @@ class MainActivity : Activity() {
         val lane = intent?.getStringExtra(NotifyService.EXTRA_LANE) ?: return
         intent.removeExtra(NotifyService.EXTRA_LANE)
         val key = key() ?: return
-        val tunnel = tunnel(); val lan = lan()
+        val paths = paths()
         Thread({
-            val pick = Paths.pick(lan, tunnel, key) ?: return@Thread
+            val pick = Paths.pick(paths, key) ?: return@Thread
             try {
                 val body = JSONObject().put("action", "switch").put("name", lane).toString()
                     .toRequestBody("application/json".toMediaType())
-                OkHttpClient().newCall(Request.Builder().url("${pick.first}/lane")
+                OkHttpClient().newCall(Request.Builder().url("${pick.url}/lane")
                     .header(Protocol.DEVICE_HEADER, key).post(body).build()).execute().close()
             } catch (_: Exception) {}
         }, "cb-open-lane").start()
@@ -130,6 +171,36 @@ class MainActivity : Activity() {
     private fun startNotices() {
         if (!paired() || NotifyService.running) return
         try { startForegroundService(Intent(this, NotifyService::class.java)) } catch (_: Exception) {}
+    }
+
+    /**
+     * Back after being stopped (spec 048 FR2/FR3): the WebView still holds the page it loaded before,
+     * which may be older than what the server serves now. Cover it and ask the page to check itself;
+     * it reloads what is stale and says `fresh` when it is current, which lifts the cover.
+     */
+    override fun onRestart() {
+        super.onRestart()
+        if (panel.visibility == View.VISIBLE || loadedBase == null) return
+        showCover(CoverState.ON_RETURN_MS)
+        web.evaluateJavascript("window.cbShell && window.cbShell.checkFresh && window.cbShell.checkFresh()", null)
+    }
+
+    private fun showCover(ms: Long) {
+        coverState.show(android.os.SystemClock.elapsedRealtime(), ms)
+        cover.visibility = View.VISIBLE
+        scheduleCoverCheck()
+    }
+
+    private fun hideCover() {
+        coverState.fresh()
+        main.removeCallbacks(coverCheck)
+        cover.visibility = View.GONE
+    }
+
+    private fun scheduleCoverCheck() {
+        val d = coverState.deadline ?: return
+        main.removeCallbacks(coverCheck)
+        main.postDelayed(coverCheck, maxOf(0L, d - android.os.SystemClock.elapsedRealtime()))
     }
 
     override fun onResume() {
@@ -165,20 +236,41 @@ class MainActivity : Activity() {
         packageManager.getPackageInfo(packageName, 0).versionName ?: ""
     } catch (_: Exception) { "" }
 
-    // THE TWO PATHS (spec 034): `base` is the https tunnel, `lan` the home Wi-Fi; either may be absent.
-    private fun tunnel() = prefs.getString("base", null)
-    private fun lan() = prefs.getString("lan", null)?.let { Protocol.lanOrigin(it) }
+    // EVERY PATH (specs 034, 049): home Wi-Fi, ngrok, another tunnel, Tailscale — from one pairing,
+    // kept current by the server. The service and the orb-off poll write them; this reads them.
+    private fun paths(): List<AppPath> = Paths.load(prefs)
     private fun key() = prefs.getString("device_key", null)
-    private fun paired() = key() != null && (tunnel() != null || lan() != null)
+    private fun paired() = key() != null && paths().isNotEmpty()
 
-    /** Probe the LAN, pick a path off the main thread, then load the page on it (spec 034 FR5). */
-    private fun showPageOrSetup(force: Boolean = false, avoidLan: Boolean = false) {
-        if (!paired()) { panel.visibility = View.VISIBLE; return }
-        val key = key()!!; val tunnel = tunnel(); val lan = lan()
+    /** Bases whose page failed to load since the last good load: the next pick skips them. */
+    private val failedBases = HashSet<String>()
+
+    /** Probe every path, pick one off the main thread, then load the page on it (spec 049 FR5). */
+    private fun showPageOrSetup(force: Boolean = false) {
+        if (!paired()) { hideCover(); panel.visibility = View.VISIBLE; return }
+        val key = key()!!
+        val candidates = paths().filter { it.url !in failedBases }
         Thread({
-            val pick = if (avoidLan) Protocol.choosePath(null, tunnel, false) else Paths.pick(lan, tunnel, key)
-            main.post { if (pick != null) load(pick.first, pick.second, key, force) else unreachable("No way to reach the PC") }
+            val pick = Paths.pick(candidates, key)
+            if (pick != null) learnPaths(pick, key)
+            main.post { if (pick != null) load(pick.url, PathSet.label(pick), key, force) else unreachable("No way to reach the PC") }
         }, "cb-page-path").start()
+    }
+
+    /**
+     * Spec 049: ask the server we reached for its current paths, so a tunnel that came up (or a new
+     * ngrok URL) is known before he leaves this network. An older server has no `/paths`: harmless.
+     */
+    private fun learnPaths(via: AppPath, key: String) {
+        try {
+            OkHttpClient().newCall(Request.Builder().url("${via.url}/paths")
+                .header(Protocol.DEVICE_HEADER, key).build()).execute().use { r ->
+                if (r.code == 200) {
+                    val got = PathSet.parse(JSONObject(r.body?.string() ?: "{}").optJSONArray("paths"))
+                    if (got.isNotEmpty()) Paths.learn(prefs, got)
+                }
+            }
+        } catch (_: Exception) {}
     }
 
     private fun load(base: String, path: String, key: String, force: Boolean) {
@@ -191,7 +283,7 @@ class MainActivity : Activity() {
         cm.setCookie(base, "cb_device=$key; ${secure}HttpOnly; SameSite=Lax; Path=/")
         cm.flush()
         if (force || loadedBase != base) {
-            listen(setOfNotNull(tunnel(), lan()))
+            listen(paths().map { it.url }.toSet())
             loadedBase = base
             loadedPath = path
             // `app=` is the version the page shows beside its title (spec 033 FR8), `path=` which way
@@ -206,9 +298,11 @@ class MainActivity : Activity() {
 
     private var loadedPath: String? = null
 
-    /** A home page that fails to load falls back to the tunnel; otherwise say so (spec 034 FR5). */
+    /** A page that fails to load tries the next path; with none left, say so (spec 049 FR5). */
     private fun pageFailed(why: String) {
-        if (loadedPath == "home" && tunnel() != null) { showPageOrSetup(force = true, avoidLan = true); return }
+        loadedBase?.let { failedBases += it }
+        if (paths().any { it.url !in failedBases }) { showPageOrSetup(force = true); return }
+        failedBases.clear()
         unreachable("Can't reach ${loadedBase ?: "the server"}: $why")
     }
 
@@ -220,13 +314,15 @@ class MainActivity : Activity() {
             main.post {
                 val had = lastNetwork
                 lastNetwork = network
-                if (had != null && had != network && lan() != null) showPageOrSetup()
+                if (had != null && had != network && paths().size > 1) { failedBases.clear(); showPageOrSetup() }
             }
         }
     }
 
     private fun unreachable(why: String) {
-        status.text = why + "\n\nIf the address changed, pair again from the browser page."
+        status.text = why + "\n\nNone of the stored addresses answered. Start the tunnel or join the " +
+            "home Wi-Fi, then Try again; pairing again is only needed for an address this phone has never been told."
+        hideCover()
         panel.visibility = View.VISIBLE
         keepAwake()
     }
@@ -238,8 +334,8 @@ class MainActivity : Activity() {
             val link = if (u.scheme == "intent") s.replaceFirst("intent://", "commandbridge://").substringBefore("#Intent") else s
             handlePairLink(link); return true
         }
-        // Either of his paths is the bridge itself (spec 034); anything else is the browser's.
-        val ours = setOfNotNull(tunnel(), lan()).map { Uri.parse(it) }
+        // Any of his paths is the bridge itself (specs 034, 049); anything else is the browser's.
+        val ours = paths().map { Uri.parse(it.url) }
         if (ours.any { it.scheme == u.scheme && it.host == u.host && it.port == u.port }) return false
         try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) {}
         return true
@@ -313,6 +409,11 @@ class MainActivity : Activity() {
             when (j.optString("op")) {
                 "orbTapped" -> orbTapped()
                 "setRoute" -> setRoute(j.optInt("type", -1))
+                // Spec 048: the page checked itself and is the current one; nothing to decide here.
+                "fresh" -> hideCover()
+                // Vision slice 2: the shell opens the camera gate for one photo, and shuts it after.
+                "cameraWanted" -> cameraGate.open(android.os.SystemClock.elapsedRealtime())
+                "cameraDone" -> cameraGate.close()
             }
         }
     }
@@ -380,12 +481,11 @@ class MainActivity : Activity() {
                     .execute().use { r ->
                         val j = JSONObject(r.body?.string() ?: "{}")
                         if (r.isSuccessful && j.has("device_key")) {
-                            // A link without a tunnel keeps the tunnel already stored, and vice versa.
-                            val e = prefs.edit().putString("device_key", j.getString("device_key"))
-                                .putString("device_id", j.optString("device_id"))
-                            link.base?.let { e.putString("base", it) }
-                            link.lan?.let { e.putString("lan", it) }
-                            e.apply()
+                            prefs.edit().putString("device_key", j.getString("device_key"))
+                                .putString("device_id", j.optString("device_id")).apply()
+                            // Merged by kind (spec 049): a link without a tunnel keeps the tunnels
+                            // already stored, and vice versa. The server adds the rest on connect.
+                            Paths.learn(prefs, PathSet.fromPairLink(link))
                             null
                         } else "Pairing failed: ${j.optString("error", "HTTP ${r.code}")}"
                     }
@@ -395,6 +495,38 @@ class MainActivity : Activity() {
                 else { status.text = result; panel.visibility = View.VISIBLE }
             }
         }.start()
+    }
+
+    // --- vision slice 2: the camera, for the page, for one photo -------------------------------------
+    private var pendingCamera: PermissionRequest? = null
+    private val CAMERA_REQUEST = 2          // 1 is askPermissions' (the mic, notifications)
+    private val cameraGate = Protocol.CameraGate()
+
+    private fun decideWebPermission(request: PermissionRequest) {
+        val onlyCamera = request.resources.isNotEmpty() &&
+            request.resources.all { it == PermissionRequest.RESOURCE_VIDEO_CAPTURE }
+        val ours = paths().any { Protocol.sameOrigin(it.url, request.origin.toString()) }
+        // vela 14:23: only while the shell says a photo is in flight (the header is the first lock, this the second)
+        val wanted = cameraGate.allows(android.os.SystemClock.elapsedRealtime())
+        if (!onlyCamera || !ours || !wanted) { request.deny(); return }
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)); return
+        }
+        // The first photo: Android asks him. The page waits; the server's timeout covers a slow answer.
+        pendingCamera?.deny()
+        pendingCamera = request
+        requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_REQUEST)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != CAMERA_REQUEST) return
+        val req = pendingCamera ?: return
+        pendingCamera = null
+        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED &&
+            cameraGate.allows(android.os.SystemClock.elapsedRealtime())) {
+            req.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+        } else req.deny()          // the page answers camera_denied; the server tells the agent to ask him
     }
 
     private fun askPermissions() {
@@ -414,9 +546,8 @@ class MainActivity : Activity() {
         }
         val svc = Intent(this, VoiceService::class.java).setAction(VoiceService.ACTION_START)
         if (paired()) {
-            // Both paths; the service picks on every (re)connect (spec 034 FR5).
-            svc.putExtra(VoiceService.EXTRA_BASE, tunnel()).putExtra(VoiceService.EXTRA_LAN, lan())
-                .putExtra(VoiceService.EXTRA_KEY, key())
+            // The key; the service reads every stored path and picks on each (re)connect (spec 049).
+            svc.putExtra(VoiceService.EXTRA_KEY, key())
         } else {
             val text = url.text.toString()
             if (Protocol.parse(text) == null) { status.text = "Pair first, or paste https://…/?token=…"; panel.visibility = View.VISIBLE; return }

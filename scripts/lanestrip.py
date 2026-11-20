@@ -441,13 +441,14 @@ with sync_playwright() as pw:
         }""")
         check(orb_state["liveWatching"] == "listening",
               "the lane he is talking to, sitting in a watch, reads as listening", f"{orb_state}")
-        check(orb_state["headsDown"] == "thinking",
-              "018: a lane NOT in a watch reads as thinking — never idle, which we cannot see",
-              f"{orb_state}")
-        check(orb_state["parked"] == "idle",
-              "018: a lane parked in a watch he is NOT talking to is idle — it waits for him")
-        check(orb_state["neverSeen"] == "thinking",
-              "and history no longer decides: a lane that has read nothing is judged the same way")
+        # The agent-state file (2026-11-03) retired the rest of 018: with no agent-state word for a lane,
+        # the page derives nothing from watches and says unknown. Working/idle comes from the file.
+        check(orb_state["headsDown"] == "unknown",
+              "FR11: a lane with no agent-state word reads unknown, not a derived thinking", f"{orb_state}")
+        check(orb_state["parked"] == "unknown",
+              "FR11: a watch alone no longer makes a lane idle")
+        check(orb_state["neverSeen"] == "unknown",
+              "and history decides nothing either")
         check(orb_state["reported"] == "speaking",
               "a state the agent actually reported always wins over the derived one")
 
@@ -514,8 +515,9 @@ with sync_playwright() as pw:
         # `watching_lanes` into the page (the `lane` handler ignores it).
         deliver(page, {"type": "ready", "lanes": ["claude", "codex"], "lane": "claude",
                        "watching_lanes": ["claude"], "lane_states": {}, "waiting": {}})
-        deliver(page, {"type": "agent_state", "lane": "codex", "state": "thinking",
-                       "live": False})
+        # Busy is the agent-state file's word now (agent_state.py), so codex is made working by it.
+        deliver(page, {"type": "lane_activity", "server_epoch": 0, "lanes": {},
+                       "fleet_state": {"codex": {"state": "working"}, "claude": {"state": "idle"}}})
         # 2.5s, not 1.4s: the clock is stamped at the state change and the tick fires on the
         # second, so a 1.4s window straddles the first render and floors to zero often enough to
         # be flaky. A guard that fails intermittently teaches people to re-run it.
@@ -540,8 +542,8 @@ with sync_playwright() as pw:
         # reports idle but is NOT in a watch is still shown as "thinking" (we cannot see idle from out
         # here), so it would keep clocking. Putting codex in a watch (and not live) makes it read
         # "idle" — parked, waiting for him — which is the non-busy state whose clock clears.
-        deliver(page, {"type": "agent_state", "lane": "codex", "state": "idle",
-                       "live": False, "watching_lanes": ["claude", "codex"]})
+        deliver(page, {"type": "lane_activity", "server_epoch": 0, "lanes": {},
+                       "fleet_state": {"codex": {"state": "idle"}, "claude": {"state": "idle"}}})
         page.wait_for_timeout(200)
         cleared = page.evaluate("""() => {
           const t = document.querySelector('#orbs .laneorb[data-lane="codex"] .lanetimer');
@@ -673,14 +675,16 @@ with sync_playwright() as pw:
         busy = strip(page)
         check(busy["chips"][0]["busy"],
               "FR8: an off-lane agent's own state shows on its chip")
-        orb_label = page.evaluate("() => document.getElementById('orblabel').textContent")
+        # The session-state model (`orbView`, on `diag.orb`); no element shows it since the single
+        # orb was retired (2026-11-17).
+        orb_label = page.evaluate("() => (window.__voiceTunnel.orb || {}).label")
         check(orb_label != "Thinking",
-              "and it does NOT repaint the orb, which follows the LIVE lane only",
-              f"orb reads {orb_label!r}")
+              "and it does NOT repaint the session state, which follows the LIVE lane only",
+              f"state reads {orb_label!r}")
 
         deliver(page, {"type": "agent_state", "state": "thinking", "lane": "codex", "live": True})
-        check(page.evaluate("() => document.getElementById('orblabel').textContent") is not None,
-              "the live lane's state still reaches the orb")
+        check(page.evaluate("() => (window.__voiceTunnel.orb || {}).label") is not None,
+              "the live lane's state still reaches the session state")
 
         # ------------------------------------------------------ 3. the tap
         note("FR6: a tap switches the live lane")

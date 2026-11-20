@@ -41,7 +41,7 @@ def _canvas_is_shared() -> bool:
     try:
         from .canvas import server as canvas
         with canvas._lock:
-            return any(frames for frames in canvas._lanes.values())
+            return any(canvas._rendered(frames) for frames in canvas.state().lanes.values())
     except Exception:  # noqa: BLE001 — the canvas may not be mounted; then nothing is shared
         return False
 
@@ -223,7 +223,8 @@ def render(state: Any) -> str:
         + '<div class="cell">'
         # The shared screen: the working canvas, its own header hidden. Present even in the solo
         # state (hidden by CSS) so a share can reveal it instantly, with no reload.
-        '<iframe class="canvas" src="/canvas?embed=1" title="shared canvas"></iframe>'
+        '<iframe class="canvas" src="/canvas?embed=1" title="shared canvas"'
+        ' allow="camera \'none\'; microphone \'none\'; display-capture \'none\'"></iframe>'
         f'<div class="centre">{centre_orbs}</div>'
         + '</div>'
         + '<div class="grip">&#8942;</div>'

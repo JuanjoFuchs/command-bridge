@@ -86,3 +86,27 @@ def test_a_name_for_the_lane_already_live_does_not_move_anything(state):
     turn = speak(state, "hey atlas one more thing")
     assert turn["lane"] == "atlas"
     assert state.lanes.current == "atlas"
+
+
+# ============================== a sentence after a near-miss name is kept (2026-10-28)
+
+
+def test_a_sentence_opening_on_a_near_miss_name_reaches_the_live_lane_with_near(state):
+    """Turn 14917: "Hi Roger. If we're going to do a cold breakfast ..." was refused as ambiguous and
+    reached nobody. It now lands on the live lane, addressed, carrying the lane it nearly named."""
+    state.lanes.add("rigel")
+    turn = speak(state, "Hi Roger. If we're going to do a cold breakfast, we won't need the stove.")
+    assert turn["lane"] == "magnus"
+    assert not str(turn.get("reason", "")).startswith("ambiguous")
+    assert "rigel" in turn.get("near", [])
+
+
+def test_a_bare_near_miss_is_still_refused_and_has_no_near(state):
+    state.lanes.add("rigel")
+    turn = speak(state, "Hey Regal.")
+    assert turn["lane"] is None and str(turn["reason"]).startswith("ambiguous")
+    assert "near" not in turn
+
+
+def test_an_ordinary_turn_has_no_near_field(state):
+    assert "near" not in speak(state, "carry on then")

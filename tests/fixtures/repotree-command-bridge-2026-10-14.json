@@ -1,0 +1,1183 @@
+[
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-1.md",
+"dotR": 8.015,
+"t": -21789.9,
+"age": 22789.9,
+"laneTouch": {
+"magnus": 6
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-2.md",
+"dotR": 4.4,
+"t": -21747.2,
+"age": 22747.2,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-3.md",
+"dotR": 4.4,
+"t": -21714.0,
+"age": 22714.0,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-4.md",
+"dotR": 5.57,
+"t": -20449.5,
+"age": 21449.5,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-5.md",
+"dotR": 6.4,
+"t": -19974.6,
+"age": 20974.6,
+"laneTouch": {
+"magnus": 3
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-6.md",
+"dotR": 7.044,
+"t": -18356.8,
+"age": 19356.8,
+"laneTouch": {
+"magnus": 4
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-7.md",
+"dotR": 5.57,
+"t": -9802.8,
+"age": 10802.8,
+"laneTouch": {
+"magnus": 1,
+"dexter": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/AGENTS.md",
+"dotR": 9.044,
+"t": 201.8,
+"age": 798.2,
+"laneTouch": {
+"magnus": 9
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/034-home-network-mode.md",
+"dotR": 6.4,
+"t": -300.4,
+"age": 1300.4,
+"laneTouch": {
+"magnus": 3
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/java/dev/commandbridge/companion/MainActivity.kt",
+"dotR": 10.4,
+"t": 435.1,
+"age": 564.9,
+"laneTouch": {
+"magnus": 16
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/polaris/frame-8.md",
+"dotR": 4.4,
+"t": -10572.6,
+"age": 11572.6,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-9.md",
+"dotR": 4.4,
+"t": -10566.8,
+"age": 11566.8,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-10.md",
+"dotR": 4.4,
+"t": -10413.0,
+"age": 11413.0,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-11.md",
+"dotR": 8.74,
+"t": -10012.6,
+"age": 11012.6,
+"laneTouch": {
+"magnus": 8
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/polaris/frame-12.md",
+"dotR": 4.4,
+"t": -9988.3,
+"age": 10988.3,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-13.md",
+"dotR": 4.4,
+"t": -9983.1,
+"age": 10983.1,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-14.md",
+"dotR": 4.4,
+"t": -9932.6,
+"age": 10932.6,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-15.html",
+"dotR": 10.4,
+"t": 748.5,
+"age": 251.5,
+"laneTouch": {
+"magnus": 16
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-16.md",
+"dotR": 5.57,
+"t": -9025.2,
+"age": 10025.2,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-17.md",
+"dotR": 4.4,
+"t": -8973.1,
+"age": 9973.1,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-18.md",
+"dotR": 4.4,
+"t": -8870.0,
+"age": 9870.0,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-19.md",
+"dotR": 4.4,
+"t": -7955.5,
+"age": 8955.5,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-20.md",
+"dotR": 4.4,
+"t": -6614.6,
+"age": 7614.6,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-21.md",
+"dotR": 5.57,
+"t": -4850.5,
+"age": 5850.5,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-22.md",
+"dotR": 8.74,
+"t": -1189.6,
+"age": 2189.6,
+"laneTouch": {
+"magnus": 8
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-23.md",
+"dotR": 4.4,
+"t": -561.2,
+"age": 1561.2,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/PROJECT_UNDERSTANDING.md",
+"dotR": 7.57,
+"t": -4962.8,
+"age": 5962.8,
+"laneTouch": {
+"magnus": 5
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/037-liaison-mode.md",
+"dotR": 4.4,
+"t": -9430.5,
+"age": 10430.5,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/command_bridge/liaison.py",
+"dotR": 5.57,
+"t": -9276.5,
+"age": 10276.5,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/046-a-lead-shows-a-workers-frame.md",
+"dotR": 4.4,
+"t": -9320.8,
+"age": 10320.8,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/command_bridge/cli.py",
+"dotR": 10.4,
+"t": -249.2,
+"age": 1249.2,
+"laneTouch": {
+"magnus": 16
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/tests/test_canvas_copy.py",
+"dotR": 5.57,
+"t": -8974.1,
+"age": 9974.1,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/050-a-lead-shows-a-workers-frame.md",
+"dotR": 4.4,
+"t": -8973.3,
+"age": 9973.3,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/ai-docs/reference/ui-reload.md",
+"dotR": 5.57,
+"t": -9317.6,
+"age": 10317.6,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/ai-docs/reference/page-harnesses.md",
+"dotR": 7.044,
+"t": -8688.6,
+"age": 9688.6,
+"laneTouch": {
+"magnus": 4
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/045-hide-repo-boxes.md",
+"dotR": 4.4,
+"t": -9438.2,
+"age": 10438.2,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-24.svg",
+"dotR": 4.4,
+"t": -9437.8,
+"age": 10437.8,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/command_bridge/web/index.html",
+"dotR": 10.4,
+"t": 909.4,
+"age": 90.6,
+"laneTouch": {
+"magnus": 51
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/command_bridge/fleet.py",
+"dotR": 4.4,
+"t": -9362.0,
+"age": 10362.0,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/scripts/layout.py",
+"dotR": 4.4,
+"t": -9337.6,
+"age": 10337.6,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/scripts/devicepills.py",
+"dotR": 4.4,
+"t": -9328.8,
+"age": 10328.8,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/046-repo-canvas-tree-toggle.md",
+"dotR": 5.57,
+"t": -8696.3,
+"age": 9696.3,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/scripts/repotree.py",
+"dotR": 9.801,
+"t": 814.2,
+"age": 185.8,
+"laneTouch": {
+"magnus": 12
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/command_bridge/shot.py",
+"dotR": 4.4,
+"t": -8604.0,
+"age": 9604.0,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/ai-docs/reference/security.md",
+"dotR": 7.044,
+"t": 201.8,
+"age": 798.2,
+"laneTouch": {
+"magnus": 4
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/049-every-path-from-one-pairing.md",
+"dotR": 6.4,
+"t": 201.8,
+"age": 798.2,
+"laneTouch": {
+"magnus": 3
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-25.md",
+"dotR": 4.4,
+"t": -9382.7,
+"age": 10382.7,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/command_bridge/paths.py",
+"dotR": 8.4,
+"t": -249.9,
+"age": 1249.9,
+"laneTouch": {
+"magnus": 7
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/ai-docs/reference/browser.md",
+"dotR": 4.4,
+"t": -9475.1,
+"age": 10475.1,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/033-the-app-is-the-bridge-not-a-browser-in-a-box.md",
+"dotR": 4.4,
+"t": -9474.5,
+"age": 10474.5,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/035-pairing-is-its-own-link.md",
+"dotR": 4.4,
+"t": -9473.5,
+"age": 10473.5,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/043-orb-off-hangs-up-the-call.md",
+"dotR": 4.4,
+"t": -9473.0,
+"age": 10473.0,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/044-the-app-is-a-dumb-wrapper.md",
+"dotR": 4.4,
+"t": -9472.6,
+"age": 10472.6,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/java/dev/commandbridge/companion/Paths.kt",
+"dotR": 5.57,
+"t": -8766.4,
+"age": 9766.4,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/java/dev/commandbridge/companion/Protocol.kt",
+"dotR": 5.57,
+"t": -8797.9,
+"age": 9797.9,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/java/dev/commandbridge/companion/Primitives.kt",
+"dotR": 7.044,
+"t": -8755.2,
+"age": 9755.2,
+"laneTouch": {
+"magnus": 4
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/AndroidManifest.xml",
+"dotR": 5.57,
+"t": -8620.4,
+"age": 9620.4,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/res/values/styles.xml",
+"dotR": 5.57,
+"t": -8624.5,
+"age": 9624.5,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/java/dev/commandbridge/companion/VoiceService.kt",
+"dotR": 9.319,
+"t": -8712.4,
+"age": 9712.4,
+"laneTouch": {
+"magnus": 10
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/java/dev/commandbridge/companion/NotifyService.kt",
+"dotR": 6.4,
+"t": -8705.9,
+"age": 9705.9,
+"laneTouch": {
+"magnus": 3
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/java/dev/commandbridge/companion/Notices.kt",
+"dotR": 4.4,
+"t": -9368.4,
+"age": 10368.4,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/test/java/dev/commandbridge/companion/PrimitivesTest.kt",
+"dotR": 5.57,
+"t": -8610.8,
+"age": 9610.8,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/command_bridge/native.py",
+"dotR": 8.015,
+"t": -8396.1,
+"age": 9396.1,
+"laneTouch": {
+"magnus": 6
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/command_bridge/server.py",
+"dotR": 10.4,
+"t": -8920.0,
+"age": 9920.0,
+"laneTouch": {
+"magnus": 20
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/command_bridge/web/shell.html",
+"dotR": 7.044,
+"t": -8893.6,
+"age": 9893.6,
+"laneTouch": {
+"magnus": 4
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/command_bridge/canvas/aio.py",
+"dotR": 6.4,
+"t": -9298.0,
+"age": 10298.0,
+"laneTouch": {
+"magnus": 3
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/047-an-icon-and-unread-counts-from-the-server.md",
+"dotR": 4.4,
+"t": -9070.3,
+"age": 10070.3,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/specs/048-opening-the-app-shows-only-the-current-page.md",
+"dotR": 4.4,
+"t": -9054.9,
+"age": 10054.9,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/command_bridge/config.py",
+"dotR": 4.4,
+"t": -9004.4,
+"age": 10004.4,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/tests/test_app_is_the_bridge.py",
+"dotR": 5.57,
+"t": -8860.8,
+"age": 9860.8,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/java/dev/commandbridge/companion/AppPaths.kt",
+"dotR": 4.4,
+"t": -8780.1,
+"age": 9780.1,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/res/drawable/ic_launcher_foreground.xml",
+"dotR": 4.4,
+"t": -8644.4,
+"age": 9644.4,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
+"dotR": 4.4,
+"t": -8641.4,
+"age": 9641.4,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/res/drawable/ic_stat_bridge.xml",
+"dotR": 4.4,
+"t": -8637.6,
+"age": 9637.6,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+"dotR": 4.4,
+"t": -8635.5,
+"age": 9635.5,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml",
+"dotR": 4.4,
+"t": -8633.7,
+"age": 9633.7,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/res/values/colors.xml",
+"dotR": 5.57,
+"t": -8627.2,
+"age": 9627.2,
+"laneTouch": {
+"magnus": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/res/values-night/colors.xml",
+"dotR": 4.4,
+"t": -8630.6,
+"age": 9630.6,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/main/res/values-v31/styles.xml",
+"dotR": 4.4,
+"t": -8621.8,
+"age": 9621.8,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/build.gradle.kts",
+"dotR": 4.4,
+"t": -8619.3,
+"age": 9619.3,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/android/app/src/test/java/dev/commandbridge/companion/AppPathsTest.kt",
+"dotR": 4.4,
+"t": -8592.1,
+"age": 9592.1,
+"laneTouch": {
+"magnus": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/tests/test_app_paths_unread_fresh.py",
+"dotR": 7.044,
+"t": -6746.8,
+"age": 7746.8,
+"laneTouch": {
+"magnus": 4
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/dexter/frame-26.jpg",
+"dotR": 4.4,
+"t": -10328.6,
+"age": 11328.6,
+"laneTouch": {
+"dexter": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/dexter/frame-27.jpg",
+"dotR": 4.4,
+"t": -10005.5,
+"age": 11005.5,
+"laneTouch": {
+"dexter": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/dexter/frame-28.md",
+"dotR": 5.57,
+"t": -9972.1,
+"age": 10972.1,
+"laneTouch": {
+"dexter": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/dexter/_status.md",
+"dotR": 5.57,
+"t": -9729.7,
+"age": 10729.7,
+"laneTouch": {
+"dexter": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/dexter/frame-29.md",
+"dotR": 4.4,
+"t": 959.9,
+"age": 40.1,
+"laneTouch": {
+"dexter": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/dexter/frame-30.jpg",
+"dotR": 4.4,
+"t": 961.4,
+"age": 38.6,
+"laneTouch": {
+"dexter": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/dexter/frame-31.jpg",
+"dotR": 4.4,
+"t": 962.0,
+"age": 38.0,
+"laneTouch": {
+"dexter": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/orion/_status.md",
+"dotR": 7.57,
+"t": -5575.1,
+"age": 6575.1,
+"laneTouch": {
+"orion": 5
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/orion/frame-16.md",
+"dotR": 6.4,
+"t": -5612.4,
+"age": 6612.4,
+"laneTouch": {
+"orion": 3
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/polaris/frame-6.md",
+"dotR": 5.57,
+"t": -18330.2,
+"age": 19330.2,
+"laneTouch": {
+"polaris": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/polaris/frame-32.md",
+"dotR": 6.4,
+"t": -18161.4,
+"age": 19161.4,
+"laneTouch": {
+"polaris": 3
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/polaris/frame-33.md",
+"dotR": 7.044,
+"t": -17527.8,
+"age": 18527.8,
+"laneTouch": {
+"polaris": 4
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/polaris/frame-34.md",
+"dotR": 5.57,
+"t": -9981.3,
+"age": 10981.3,
+"laneTouch": {
+"polaris": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/polaris/_status.md",
+"dotR": 8.015,
+"t": -15051.6,
+"age": 16051.6,
+"laneTouch": {
+"polaris": 6
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/polaris/frame-35.md",
+"dotR": 8.015,
+"t": -16352.4,
+"age": 17352.4,
+"laneTouch": {
+"polaris": 6
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/polaris/frame-36.md",
+"dotR": 5.57,
+"t": -9268.4,
+"age": 10268.4,
+"laneTouch": {
+"polaris": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/demo.canvas/lyra/frame-37.md",
+"dotR": 5.57,
+"t": -80840.0,
+"age": 81840.0,
+"laneTouch": {
+"lyra": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/lyra/_status.md",
+"dotR": 5.57,
+"t": -18489.5,
+"age": 19489.5,
+"laneTouch": {
+"lyra": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/magnus/frame-38.html",
+"dotR": 6.4,
+"t": -17597.9,
+"age": 18597.9,
+"laneTouch": {
+"rigel": 3
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/rigel/_status.md",
+"dotR": 5.57,
+"t": -11334.3,
+"age": 12334.3,
+"laneTouch": {
+"rigel": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/rigel/frame-18.md",
+"dotR": 8.4,
+"t": -5482.1,
+"age": 6482.1,
+"laneTouch": {
+"rigel": 7
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/rigel/frame-39.png",
+"dotR": 5.57,
+"t": -5491.9,
+"age": 6491.9,
+"laneTouch": {
+"rigel": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/rigel/frame-40.png",
+"dotR": 4.4,
+"t": -8616.6,
+"age": 9616.6,
+"laneTouch": {
+"rigel": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/rigel/frame-41.png",
+"dotR": 4.4,
+"t": -6686.1,
+"age": 7686.1,
+"laneTouch": {
+"rigel": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/rigel/frame-42.png",
+"dotR": 4.4,
+"t": -5590.8,
+"age": 6590.8,
+"laneTouch": {
+"rigel": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/rigel/frame-43.md",
+"dotR": 4.4,
+"t": -5296.9,
+"age": 6296.9,
+"laneTouch": {
+"rigel": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/rigel/frame-21.md",
+"dotR": 5.57,
+"t": -5165.3,
+"age": 6165.3,
+"laneTouch": {
+"rigel": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/rigel/frame-44.md",
+"dotR": 8.74,
+"t": -555.0,
+"age": 1555.0,
+"laneTouch": {
+"rigel": 8
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/rigel/frame-45.md",
+"dotR": 5.57,
+"t": -3943.1,
+"age": 4943.1,
+"laneTouch": {
+"rigel": 2
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/rigel/frame-46.png",
+"dotR": 4.4,
+"t": -1864.5,
+"age": 2864.5,
+"laneTouch": {
+"rigel": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/castor/_status.md",
+"dotR": 7.044,
+"t": -21094.8,
+"age": 22094.8,
+"laneTouch": {
+"castor": 4
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/hubble/_status.md",
+"dotR": 8.74,
+"t": -1008.6,
+"age": 2008.6,
+"laneTouch": {
+"hubble": 8
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/hubble/frame-47.md",
+"dotR": 4.4,
+"t": -4228.5,
+"age": 5228.5,
+"laneTouch": {
+"hubble": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/hubble/index.json",
+"dotR": 4.4,
+"t": -4224.4,
+"age": 5224.4,
+"laneTouch": {
+"hubble": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/demo.canvas/deneb/frame-48.png",
+"dotR": 4.4,
+"t": -80844.7,
+"age": 81844.7,
+"laneTouch": {
+"deneb": 1
+},
+"in_repo": true
+},
+{
+"path": "D:/dev/command-bridge/sessions/dev.canvas/orion/frame-49.md",
+"dotR": 4.4,
+"t": 998.4,
+"age": 1.6,
+"laneTouch": {
+"orion": 1
+},
+"in_repo": true
+}
+]

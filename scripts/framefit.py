@@ -43,12 +43,18 @@ EPS = 2                         # sub-pixel rounding absorb; a real clip is tens
 
 # A frame's on-disk shape is deterministic when it is an SVG with a fixed width/height (the card
 # gives mermaid/svg `max-width: none`), so the box the camera has to fit is known before the run.
-def _svg(w: int, h: int) -> str:
+#
+# `font` is the label's size, and it decides contain vs fallback as much as the shape does: since
+# 2026-10-23 `look` contains a frame only if its smallest text stays at or above the say gate's floor
+# (config.CANVAS_READABLE_PX) at the contain scale. The tall cases that must CONTAIN carry a label that
+# reads at ~0.43 (32px -> ~14px); `talltiny` is the same shape with an 18px label (~7.7px at contain),
+# which `look` must read at width instead (JJ: "make full use of the available width").
+def _svg(w: int, h: int, font: int = 18) -> str:
     return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">'
             '<rect x="1" y="1" width="%d" height="%d" fill="none" stroke="#888"/>'
             '<line x1="0" y1="0" x2="%d" y2="%d" stroke="#4af"/>'
-            '<text x="8" y="24" font-size="18" fill="#4af">%dx%d</text>'
-            '</svg>' % (w, h, w, h, w - 2, h - 2, w, h, w, h))
+            '<text x="8" y="40" font-size="%d" fill="#4af">%dx%d</text>'
+            '</svg>' % (w, h, w, h, w - 2, h - 2, w, h, font, w, h))
 
 
 # A genuinely long DOCUMENT: narrow (the .md cap is 68ch) and very tall — many paragraphs, so the
@@ -142,11 +148,12 @@ def main() -> int:
 
         cases = [
             # id,       viewport,     frame,                     kind,      expectation
-            ("tall",   (1280, 720),  _svg(400, 1400),           "svg",     "contain"),
+            ("tall",   (1280, 720),  _svg(400, 1400, 32),       "svg",     "contain"),
             ("tallp",  (412, 915),   _svg(360, 1200),           "svg",     "contain"),
             ("wide",   (1280, 720),  _svg(1600, 300),           "svg",     "contain"),
             ("widep",  (915, 412),   _svg(1600, 260),           "svg",     "contain"),
-            ("board",  (1280, 800),  _svg(520, 1500),           "svg",     "contain"),
+            ("board",  (1280, 800),  _svg(520, 1500, 32),       "svg",     "contain"),
+            ("talltiny", (1280, 720), _svg(400, 1400),          "svg",     "fallback"),
             ("doc",    (1280, 720),  _LONG_DOC,                 "markdown","fallback"),
         ]
 

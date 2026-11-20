@@ -380,48 +380,8 @@ def script() -> str:
     return first(PAGE.with_name("shell.html").read_text(encoding="utf-8")) + "\n" + first(page())
 
 
-def blanked(js: str) -> str:
-    """Comments and string bodies replaced with spaces, so a search sees only code.
-
-    Both have to go, and in the SAME pass: the comments in this page name every function they
-    discuss, and the socket URL is a template literal containing `//`, which a comment-first
-    stripper reads as a line comment and eats the rest of the line — braces included.
-    """
-    out = list(js)
-    i, n = 0, len(js)
-
-    def blank(lo: int, hi: int) -> None:
-        for k in range(lo, min(hi, n)):
-            if out[k] != "\n":
-                out[k] = " "
-
-    while i < n:
-        c = js[i]
-        if c == "/" and i + 1 < n and js[i + 1] == "*":
-            end = js.find("*/", i + 2)
-            end = n if end < 0 else end + 2
-            blank(i, end)
-            i = end
-        elif c == "/" and i + 1 < n and js[i + 1] == "/":
-            end = js.find("\n", i)
-            end = n if end < 0 else end
-            blank(i, end)
-            i = end
-        elif c in "\"'`":
-            j = i + 1
-            while j < n:
-                if js[j] == "\\":
-                    j += 2
-                    continue
-                if js[j] == c:
-                    break
-                j += 1
-            blank(i + 1, j)
-            i = min(j, n) + 1
-        else:
-            i += 1
-    return "".join(out)
-
+# Comments, string bodies and regex literals blanked, so a search sees only code (tests/js_blank.py).
+from tests.js_blank import blanked  # noqa: E402
 
 # `function name(`, `const name = () => {`, `const name = function (`, `const name = async ...`.
 # All three spellings, because the assertion below is about WHICH function owns a write, and a

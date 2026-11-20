@@ -118,6 +118,56 @@ def test_a_page_that_never_declared_streams_gets_the_whole_clip(state):
     assert frames[1][1] == b"".join(PIECES)
 
 
+def test_a_streamed_reply_sent_again_whole_is_not_announced_as_a_stream(state):
+    """A streamed reply that comes back from the page (barge-in returns it to its hold) is sent again
+    WHOLE, by `_send_clip`: one header, one bytes frame, no `audio_end`. If that header still says
+    `streamed: true`, the page opens a stream, plays the one piece, then waits forever for the rest:
+    no `played` receipt, and every clip queued behind it never plays.
+
+    Measured 2026-11-17: magnus's streamed clip 111 went back to the hold at 15:20:59 and was flushed
+    at 15:26:16. He heard it (15:26:38, *"I don't understand where this turn is coming from."*), the
+    page never receipted it, and clip 123 queued behind it never played."""
+    say(state, "magnus", "First, the reply he barges into.")
+    first_id = [p for k, p in _audio_frames(state.sock) if k == "json"][0]["id"]
+    asyncio.run(server._return_inflight(state, keep_playing=False))
+    assert [c["header"]["id"] for c in state.lane_held["magnus"]] == [first_id], "precondition"
+    state.sock.frames.clear()
+
+    asyncio.run(server._flush_lane_held(state, "magnus"))
+
+    frames = _audio_frames(state.sock)
+    assert [k for k, _ in frames] == ["json", "bytes"]
+    assert frames[0][1]["id"] == first_id
+    assert not frames[0][1].get("streamed"), "a header announcing a stream needs an audio_end that never comes"
+    assert frames[1][1] == b"".join(PIECES)
+
+
+def test_a_stream_handed_back_while_waiting_for_the_lock_is_parked_whole_and_never_sent(state):
+    """Barge-in while a streamed reply waits for the clip lock: it never reached the page, so it goes to
+    the hold WHOLE (every piece, not just the first) and its sender does not stream it afterwards."""
+    async def _run():
+        await state._clip_lock.acquire()
+        task = asyncio.create_task(server.handle_say(_Req(state, {"text": "Queued behind.", "lane": "magnus"})))
+        for _ in range(200):
+            await asyncio.sleep(0)
+            if state.lane_inflight.get("magnus"):
+                break
+        else:
+            raise AssertionError("precondition: the reply never reached the lock")
+        await server._return_inflight(state)
+        state._clip_lock.release()
+        await task
+
+    asyncio.run(_run())
+    # Nothing holds it once parked (he is not talking, no turn of his is waiting), so the release sends it at
+    # once: exactly one header, NOT a stream, and every piece in one frame.
+    frames = _audio_frames(state.sock)
+    assert [k for k, _ in frames] == ["json", "bytes"], "sent once, whole"
+    assert not frames[0][1].get("streamed")
+    assert frames[1][1] == b"".join(PIECES)
+    assert not state.lane_held.get("magnus")
+
+
 def test_an_off_lane_reply_is_held_whole_and_never_streamed(state):
     out = say(state, "kepler")
     assert out["held_off_lane"] is True

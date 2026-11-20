@@ -79,13 +79,16 @@ def schedule(text: str, words: list[dict] | None = None,
         timing = "measured"
         for mk in marks:
             k = mk["word"]
-            if k < len(words):
-                mk["at"] = float(words[k].get("t", 0.0))
-            else:
-                # A mark after the last word fires as the last word begins --
-                # there is no later moment to schedule it at, and dropping it
-                # would silently lose a highlight the agent asked for.
-                mk["at"] = float(words[-1].get("t", 0.0)) if words else 0.0
+            # A mark after the last word fires as the last word begins --
+            # there is no later moment to schedule it at, and dropping it
+            # would silently lose a highlight the agent asked for.
+            w = words[k] if k < len(words) else words[-1]
+            mk["at"] = float(w.get("t", 0.0))
+            if w.get("est"):
+                # Inside a clause the engine did not pace word for word (tts.piece_words):
+                # placed by its share of that clause, not measured, and said so.
+                mk["estimated"] = True
+                timing = "mixed"
     elif seconds:
         timing = "estimated"
         for mk in marks:

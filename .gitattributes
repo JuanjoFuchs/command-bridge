@@ -20,3 +20,6 @@ bin/command-bridge  text eol=lf
 
 *.cmd             text eol=crlf
 *.bat             text eol=crlf
+
+# Upstream's bytes, exactly: MANIFEST.json holds their hashes and a test checks them.
+command_bridge/web/vendor/**  -text

@@ -92,6 +92,13 @@ class Resolution:
     candidates: tuple[str, ...] = ()
 
     @property
+    def near(self) -> tuple[str, ...]:
+        """On a `stay`, the lanes the leading name nearly matched: a sentence that opened on a
+        near-miss name was KEPT for the live lane rather than refused (2026-10-28), and this tells
+        that agent he may have meant someone else. Empty on every other resolution."""
+        return self.candidates if self.action == "stay" else ()
+
+    @property
     def reason(self) -> str | None:
         """The `reason` to persist on a refused turn, naming what it was torn between — so the
         refusal is diagnosable from the log alone rather than only from the moment it happened."""
@@ -212,9 +219,19 @@ def resolve(text: str, lanes: Iterable[str], current: str) -> Resolution:
     if winner == current and len(tied) == 1:
         return Resolution("stay", current)
 
-    # 4. It looks like a switch attempt and names no lane exactly. REFUSE — do not guess which
-    #    agent he meant. This is TC2, and it is the whole ruling in four lines.
-    return Resolution("refuse", None, tuple(lane for ratio, lane in scored if ratio >= _RATIO))
+    near = tuple(lane for ratio, lane in scored if ratio >= _RATIO)
+    # 4. ONLY A BARE CALL IS A SUMMONS (2026-10-28). With words after the name it is a SENTENCE,
+    #    and a refused turn goes to nobody: 18 turns were lost that way, among them a 54 s reply
+    #    opening "Hi Roger" (turn 14917; JJ: "I replied and for some reason it didn't recognize
+    #    it") and "Hey, on the 3D printer, ..." (16044). It stays with the agent he is talking to,
+    #    carrying the near miss (`near`) so that agent can see he may have meant someone else. Still
+    #    never a switch: only an exact name moves the conversation.
+    if len(words) > 2:
+        return Resolution("stay", current, near)
+
+    # 5. A bare call that names no lane exactly ("hey regal"). REFUSE — do not guess which agent he
+    #    meant. This is TC2: it costs one repeat of two words.
+    return Resolution("refuse", None, near)
 
 
 def is_bare_summons(text: str, lanes: Iterable[str]) -> bool:

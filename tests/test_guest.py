@@ -1,7 +1,7 @@
 """Spec 042 — guest mode: on a guest lane, a voice that is not his still reaches the agent.
 
-Observed 2026-10-09 with a second person talking to an agent on the `genie` lane: "they just spoke on
-that turn, but Command Bridge did not recognize them because it's tuned to my voice." Their turns
+JJ, 2026-10-09, playing a game with a guest on the `genie` lane: "[the guest] just spoke on that
+turn, but Command Bridge did not recognize [them] because it's tuned to my voice." Turns 11958-11969
 were all `addressed:false` (`not-owner:0.00` / `not-addressed`), so `watch --lane genie` never woke.
 """
 import asyncio

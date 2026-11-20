@@ -71,8 +71,9 @@ def test_the_bounds_are_tight_enough_to_be_a_conversation(state):
 def test_flushing_delivers_oldest_first_and_empties_the_queue(state, monkeypatch):
     sent = []
 
-    async def fake_send(_state, header, pcm):
+    async def fake_send(_state, header, pcm, inflight=None):
         sent.append(header["id"])
+        return True
 
     monkeypatch.setattr(server, "_send_clip", fake_send)
     queue(state, 3)
@@ -93,8 +94,9 @@ def test_a_flushed_clip_says_how_long_it_waited(state, monkeypatch):
     agent being slow rather than the phone having been asleep."""
     sent = []
 
-    async def fake_send(_state, header, pcm):
+    async def fake_send(_state, header, pcm, inflight=None):
         sent.append(header)
+        return True
 
     monkeypatch.setattr(server, "_send_clip", fake_send)
     queue(state, 1, at=time.time() - 45)

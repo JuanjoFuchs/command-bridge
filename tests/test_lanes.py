@@ -33,9 +33,13 @@ TWO = ["claude", "codex"]
         # Row 4 — a mangled form of the lane already live. Costs him nothing, so accept it.
         ("hey cloud run the tests", "claude", "stay", "claude"),
         ("hey club run the tests", "claude", "stay", "claude"),
-        # Row 5 — the same mangled token while a DIFFERENT lane is live is a switch attempt that
-        # names nobody exactly. Refuse rather than guess: this is the whole of TC2.
-        ("hey cloud run the tests", "codex", "refuse", None),
+        # Row 5 — the same mangled token while a DIFFERENT lane is live, said ON ITS OWN, is a switch
+        # attempt that names nobody exactly. Refuse rather than guess: this is TC2.
+        ("hey cloud", "codex", "refuse", None),
+        # Row 5b (2026-10-28) — but with words after it, it is a SENTENCE, and refusing it threw the
+        # sentence away (turn 14917, a 54 s reply opening "Hi Roger"). It stays on the live lane,
+        # carrying the near miss so that agent can tell he may have meant someone else.
+        ("hey cloud run the tests", "codex", "stay", "codex"),
         # No greeting at all — continuation speech, sticky by definition.
         ("run the tests", "claude", "stay", "claude"),
         ("run the tests", "codex", "stay", "codex"),
@@ -59,12 +63,34 @@ def test_only_a_leading_greeting_can_switch():
 def test_a_refusal_names_what_it_was_torn_between():
     """The refusal has to be diagnosable from the log alone. A bare 'ambiguous' would leave the
     reader unable to tell a near-miss from a wild one."""
-    r = resolve("hey cloud run the tests", TWO, "codex")
+    r = resolve("hey cloud", TWO, "codex")
     assert r.action == "refuse" and r.lane is None
     assert r.reason.startswith("ambiguous:")
     assert "claude" in r.candidates
     # It is torn between the lanes it scored, and it says so rather than picking the best.
     assert len(r.candidates) >= 1
+
+
+@pytest.mark.parametrize("text, current, near", [
+    # The real turns this lost, each on the lane that was live at the time.
+    ("Hi Roger. If we're going to do a cold breakfast, I don't think we will need the stove.",
+     "magnus", ("rigel",)),
+    ("Hey, on the 3D printer, I have a Costco membership", "magnus", ("orion",)),
+    ("Okay, next frame.", "magnus", ("dexter",)),
+])
+def test_a_sentence_after_a_near_miss_name_is_kept_not_refused(text, current, near):
+    """JJ, 2026-10-22 10:21: "I replied and for some reason it didn't recognize it. Check the turns."
+    A near-miss name followed by words is a sentence for the agent he is talking to; refusing it
+    delivered it to nobody. It stays, and names the lanes it nearly meant."""
+    lanes_ = ["magnus", "rigel", "orion", "dexter", "vega"]
+    r = resolve(text, lanes_, current)
+    assert (r.action, r.lane) == ("stay", current)
+    assert set(near) <= set(r.near) and r.reason is None
+
+
+def test_a_bare_near_miss_still_refuses_and_carries_no_near():
+    r = resolve("Hey Regal.", ["magnus", "rigel", "vega"], "magnus")
+    assert r.action == "refuse" and r.near == ()
 
 
 def test_a_resolution_that_is_not_a_refusal_persists_no_reason():

@@ -269,6 +269,72 @@ def test_a_later_sentence_is_offset_by_the_silence_before_it(monkeypatch):
     )
 
 
+class _NumberSplittingTokenizer(_FakeTokenizer):
+    """espeak reads a number as several groups ("2,500" -> "two thousand five hundred"), so a piece
+    holding one has more groups than words, exactly as magnus's 2026-10-15 `say --show scion` did."""
+
+    def phonemize(self, text, lang=None):
+        return " ".join("xx xx" if any(c.isdigit() for c in w) else "x" * len(w) for w in text.split())
+
+
+def _split_numbers(monkeypatch):
+    fake = _FakeKokoro()
+    fake.tokenizer = _NumberSplittingTokenizer()
+    monkeypatch.setattr(tts._KOKORO, "_load", lambda: fake)
+    monkeypatch.setattr(tts._KOKORO, "_timed", True)
+
+
+def test_a_mark_after_a_misaligned_sentence_lands_on_its_own_word(monkeypatch):
+    """JJ, 2026-10-15 10:00: "Now the pointing was a bit out of sync." The say reported
+    `timing: measured`, but `words` fell back to sound GROUPS for the whole reply when one piece
+    split a number, and `cue.schedule` indexes that list by WORD position, so a mark pointed at
+    whatever group happened to sit at that index: up to 1.2 s early or late on the live clip."""
+    from command_bridge.canvas import cue
+    _split_numbers(monkeypatch)
+    pause = 0.85
+    marked = "Up 2500 now. [point:#s]Second one here."
+    _pcm, _rate, sched = tts._KOKORO.synthesize(cue.parse(marked)[0], "bm_daniel", 1.0, pause,
+                                                timings=True)
+    assert sched is not None
+    out = cue.schedule(marked, words=sched["words"])
+    first_sentence_end = max(w["t"] for w in sched["words"][:3])
+    assert out["marks"][0]["at"] >= first_sentence_end + pause, (
+        "the mark opens sentence two, so it fires after sentence one AND its gap")
+    assert out["timing"] == "measured" and not out["marks"][0].get("estimated")
+
+
+def test_words_stay_one_per_word_and_say_which_are_estimated(monkeypatch):
+    """The entries match the text word for word, so a mark's position means the same word. A
+    piece's first word keeps its measured onset; the rest of a misaligned piece are spread over its
+    measured span and flagged, never presented as measured."""
+    from command_bridge.canvas import cue
+    _split_numbers(monkeypatch)
+    _pcm, _rate, sched = tts._KOKORO.synthesize("Up 2500 now. Second one here.", "bm_daniel", 1.0,
+                                                0.85, timings=True)
+    assert sched is not None
+    assert [w["w"] for w in sched["words"]] == ["Up", "2500", "now.", "Second", "one", "here."]
+    assert [bool(w.get("est")) for w in sched["words"]] == [False, True, True, False, False, False]
+    assert sched["aligned"] is False
+    out = cue.schedule("Up [point:#n]2500 now. Second one here.", words=sched["words"])
+    assert out["timing"] == "mixed" and out["marks"][0]["estimated"] is True
+
+
+def test_warm_runs_the_model_once_so_the_first_reply_is_not_the_first_inference(monkeypatch):
+    """JJ, 2026-10-10 10:00: "synthesization took a while for Rigel." Rigel's was the first
+    synthesis of that server run: RTF 0.72 against 0.12 for the next fifteen. Every run since the
+    GPU voice (2026-10-06) shows it, first say 2.5-6x slower than the rest, because `warm` loaded
+    the model at serve time but never ran it, so the first run's one-time setup landed on a reply."""
+    fake = _FakeKokoro()
+    monkeypatch.setattr(tts._KOKORO, "_load", lambda: fake)
+    monkeypatch.setattr(tts._KOKORO, "_timed", True)
+    monkeypatch.setattr(config, "tts_backend", lambda: "kokoro")
+
+    out = tts.warm()
+
+    assert out["warmed"] is True
+    assert fake.sess.feeds, "warm must run one inference, not only load the session"
+
+
 def test_an_export_without_durations_declines_instead_of_estimating(monkeypatch):
     """AC-6/FR4. `None` is not `{"words": []}` — 'I cannot report' and 'there is nothing to
     report' are different answers, and a caller falls back differently on each."""

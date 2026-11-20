@@ -2,8 +2,59 @@
 
 ## Unreleased
 
+### Added
+
+- **Mute and unmute by voice, and from the CLI (spec 064).** He says "hey Magnus, mute" or "hey
+  Magnus, unmute", matched as the whole utterance, so a sentence that mentions muting is still a
+  turn. Neither phrase is ever a turn. While muted, the server listens ONLY for "hey <lane> unmute":
+  muted audio has its own segmenter, and never reaches the WAV failsafe, the turn segmenter, partials,
+  kept audio or the log. An utterance over 3.5 s is dropped without the recogniser running. A match
+  is recorded as a command event. `command-bridge mute` / `unmute --lane X` print the state, and mute
+  is refused while he is mid-utterance (`he_is_speaking`). Every page and the app adopt the server's
+  mute. To make the unmute hearable, a muted page and app 0.9.2 keep sending audio, with no level and
+  no speaking signal.
+- **Agent state from an optional file.** `/fleet/state`, the cards and the lead alerts take each lane's
+  working / idle / waiting / delegating from a JSON file another program writes
+  (`COMMAND_BRIDGE_AGENT_STATE_FILE`, default `~/.agent-state/agents.json`; the format is in
+  `command_bridge/agent_state.py`). Without it they say the state is unavailable.
+
+- **Narrate an animation beat by beat.** An `.anim.html` frame may name its moments,
+  `window.beats = {"turn-detect": 1.2, "asr": 3.0}`, and `point <id>:<beat>` (or a
+  `[point:<id>:<beat>]` mark in a `say`, fired on its word from the measured timings) seeks the
+  animation to that beat, plays it only to the next beat and holds there, so the picture advances as
+  the agent explains it. `point <id> --look` resumes the loop. Recipe: set `window.beats`;
+  `point <id> --look`; `say "first [point:<id>:turn-detect] the turn detector fires, then
+  [point:<id>:asr] …"`. A beat outside the duration is reported as the frame's `render_error`.
+- **A `say` carries the frame it is about.** `say --show <frame>` stores the frame with the clip:
+  when the clip plays — now, or later when he switches back to a clip held off-lane — the page opens
+  the canvas on that frame and points the camera at it before the first word, and keeps it open
+  through the clip. Each held clip carries its own frame. A frame that is not on the lane is refused
+  (`no_such_frame`) before anything is synthesized. An off-lane `point --look` is refused with code
+  `off_lane`, and its `remedy` is the `say --show` that carries the frame.
+
+### Fixed
+
+- **A click no longer refuses a `say`.** One 20 ms blip of room sound opened an utterance, and
+  `say` was refused `user_speaking` with an empty `partial` for the next 1.5 s, though the blip was
+  then thrown away as not a turn. An utterance now has to hold `SPEECH_CONFIRM_MS` (300 ms) of voiced
+  audio before anything treats him as speaking.
+- **A graceful restart no longer wakes every agent's watch.** A `watch` waits out a
+  `stop --restart`, re-registers on the new server from the same cursor and keeps waiting
+  (`rode_restart`). `server_down` if it never comes back, `server_moved` if it comes back on another
+  port or token.
+- **In liaison mode a watch takes briefs without `--context`.** A worker whose watch lacked the
+  flag never heard its lead.
+- **The phone app no longer reopens a closed channel on reconnect** (app 0.9.1). It used to
+  re-assert its own channel flag on every reconnect, and that flag went stale when the page closed
+  the channel while the app's socket was down, so a Tailscale drop could turn his microphone back
+  on while the orb showed off. The `hello_ack` now carries `channel` and the app adopts it; a tap
+  made while no socket was up is still sent. `channel` changes are stamped with the client that
+  made them, and every connect is stamped.
+
 ### Removed
 
+- **The three.js office view.** Its renderer, art and vendored three.js, the model in the page, the
+  `he_speaks` broadcast, the 7-day history, `note_type`, and `command-bridge frames` with `/page/frames`.
 - **The npm and WinGet channels.** command-bridge installs from PyPI (`pipx` / `uv tool install
   "command-bridge[all]"`), with the install script straight from this repository (`install.ps1` /
   `install.sh`), or — on Windows without Python — from the bundle zip on each GitHub Release.

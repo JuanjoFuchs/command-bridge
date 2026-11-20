@@ -214,10 +214,10 @@ try:
 
         # Start a genuine session: the tap is the browser's own requirement for a microphone, so
         # this is the same path a person takes rather than a back door around it.
-        page.click("#orb")
+        page.click("#power")   # the start control since the single orb was retired (2026-11-17)
         page.wait_for_function("() => window.__voiceTunnel.framesSent > 3", timeout=20000)
         page.wait_for_function(
-            "() => document.getElementById('orblabel').textContent === 'Listening'", timeout=15000)
+            "() => (window.__voiceTunnel.orb || {}).label === 'Listening'", timeout=15000)
         check(True, "a real session starts and settles on Listening")
         time.sleep(0.4)
 
@@ -225,12 +225,12 @@ try:
             return page.evaluate("() => window.__voiceTunnel.orb")
 
         def label():
-            return page.evaluate("() => document.getElementById('orblabel').textContent")
+            return page.evaluate("() => (window.__voiceTunnel.orb || {}).label")
 
+        # The stage the model is timing (`orbView`'s `timer`). The single orb that painted this
+        # clock is retired (2026-11-17); the cards' own clocks read the per-lane state.
         def timer_visible():
-            return page.evaluate(
-                "() => { const e = document.getElementById('orbtimer');"
-                "        return !e.hidden && /\\d/.test(e.textContent); }")
+            return bool((orb() or {}).get("timer"))
 
         # Drive the agent through a working state the way the server does.
         api("/consumed", {"cursor": 0, "state": "thinking"})
@@ -273,9 +273,6 @@ try:
         # while one orb meant one agent, and impossible once every lane has an orb, since N
         # controls cannot each own one microphone. ⚠ **This is not a weakened assertion:** every
         # check below is unchanged and still runs, on the control that now carries the behaviour.
-        # The orb stays tappable while the session is OFF (TC2) — a browser opens no microphone
-        # without a gesture, and "Tap to start" is what has taught every first use — which is why
-        # the opening `page.click("#orb")` above is left exactly as it was.
         page.click("#power")
         time.sleep(0.8)
         check(label() == "Off", "a closed channel reads Off even mid-think", f"label={label()!r}")
@@ -294,7 +291,7 @@ try:
         try:
             page.wait_for_function(
                 "() => !['Starting', 'Warming up'].includes("
-                "document.getElementById('orblabel').textContent)", timeout=20000)
+                "(window.__voiceTunnel.orb || {}).label)", timeout=20000)
         except Exception:
             pass
         check(label() == "Thinking", "reopening restores what was actually happening",
@@ -318,7 +315,7 @@ try:
         check(api("/status")["agent_state"] == "thinking",
               "a watch that RETURNED leaves the agent thinking",
               "the edge that was missing")
-        check(page.evaluate("() => document.getElementById('orblabel').textContent") == "Thinking",
+        check(page.evaluate("() => (window.__voiceTunnel.orb || {}).label") == "Thinking",
               "and the orb says so without anyone declaring it")
 
         # ---------------------------------------------------------------- watch wakes on mute
@@ -479,19 +476,19 @@ try:
         rtop.goto(f"http://127.0.0.1:{PORT}/?token={TOKEN}", wait_until="load")
         rp = ui_frame(rtop)
         rp.wait_for_function("() => window.__voiceTunnel", timeout=15000)
-        check(rp.evaluate("() => document.getElementById('orblabel').textContent") == "Tap to start",
+        check(rp.evaluate("() => (window.__voiceTunnel.orb || {}).label") == "Tap to start",
               "a fresh page invites the first tap")
-        rp.click("#orb")
+        rp.click("#power")
         try:
             rp.wait_for_function(
-                "() => document.getElementById('orblabel').textContent === 'Listening'",
+                "() => (window.__voiceTunnel.orb || {}).label === 'Listening'",
                 timeout=25000)
             started = True
         except Exception:
             started = False
-        seen_label = rp.evaluate("() => document.getElementById('orblabel').textContent")
+        seen_label = rp.evaluate("() => (window.__voiceTunnel.orb || {}).label")
         seen_err = rp.evaluate("() => document.getElementById('err').textContent")
-        check(started, "TAPPING THE ORB STARTS A SESSION on a real device path",
+        check(started, "TAPPING POWER STARTS A SESSION on a real device path",
               f"label={seen_label!r} err={seen_err!r}")
         # WAIT rather than sample: "Listening" is reached either when frames arrive OR after the
         # 4 s warm-up ceiling, so a single read right after it can legitimately catch zero.
@@ -521,7 +518,7 @@ try:
         tracks = rp.evaluate("() => window.__voiceTunnel.micState()")
         check(tracks == [], "SWITCHING THE SESSION OFF RELEASES THE MICROPHONE",
               f"tracks={tracks!r} — anything but [] means the OS indicator is still lit")
-        check(rp.evaluate("() => document.getElementById('orblabel').textContent") == "Off",
+        check(rp.evaluate("() => (window.__voiceTunnel.orb || {}).label") == "Off",
               "and it still reads Off, not back to Tap to start",
               "releasing capture clears `running`; only `everStarted` separates the two")
         check(rp.evaluate("() => window.__voiceTunnel.connected"),
@@ -537,7 +534,7 @@ try:
         # `--use-fake-ui-for-media-stream` auto-grants silently, so a green re-acquire proves the
         # path works and proves nothing about the prompt. That one wants a real device.
         before = rp.evaluate("() => window.__voiceTunnel.framesSent")
-        rp.click("#orb")
+        rp.click("#power")
         try:
             rp.wait_for_function(
                 f"() => window.__voiceTunnel.framesSent > {before} + 3", timeout=20000)
@@ -562,10 +559,10 @@ try:
         dtop.goto(f"http://127.0.0.1:{PORT}/?token={TOKEN}", wait_until="load")
         dp = ui_frame(dtop)
         dp.wait_for_function("() => window.__voiceTunnel", timeout=15000)
-        dp.click("#orb")
+        dp.click("#power")
         time.sleep(1.2)
-        check(dp.evaluate("() => document.getElementById('orblabel').textContent") == "No mic",
-              "a refused tap says No mic on the orb rather than falling back to Tap to start",
+        check(dp.evaluate("() => (window.__voiceTunnel.orb || {}).label") == "No mic",
+              "a refused tap reads No mic rather than falling back to Tap to start",
               "the ambiguity that cost a live session")
         check(not dp.evaluate("() => document.getElementById('err').hidden"),
               "and the error line explains it")

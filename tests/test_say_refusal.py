@@ -181,7 +181,9 @@ def test_the_cli_exits_one_with_the_documented_code(monkeypatch, capsys):
     assert code == cli.EXIT_ERROR
     assert payload["code"] == config.UNREAD_REFUSAL_CODE
     assert payload["remedy"] == refusal["remedy"]
-    assert "restated" in payload["next"], "his ruling: process it, then restate if you still want to"
+    assert "restated" in payload["next_why"], "his ruling: process it, then restate if you still want to"
+    assert "next" not in payload, "the next step IS the remedy, so it is not said twice (spec 061)"
+    assert list(payload)[:3] == ["spoke", "code", "remedy"], "verdict first (spec 061 FR1)"
 
 
 def test_a_refusal_does_not_get_the_clip_branches(monkeypatch, capsys):
@@ -261,8 +263,17 @@ def test_no_flag_anywhere_on_say_disables_the_check():
     # `--notify` (spec 036) was given the same look — NOT a bypass. It adds a heads-up record for a
     # clip that has passed every check, inside `_speak` after synthesis; a refused say never reaches
     # `_speak`, so a refused clip has no notice, and the flag changes nothing the check decides.
+    # `--replaces` (2026-10-22) was given the same look — NOT a bypass. It only REMOVES this lane's held,
+    # unheard clips, and the drop runs after every refusal (`test_replaces.py` pins that a refused say
+    # drops nothing). The one check it touches is the duplicate-hold refusal, and only for the copy it
+    # is replacing — so the hold still never holds the sentence twice.
+    # `--wait` / `--wait-max` (2026-11-13, magnus's fleet actions) were given the same look — NOT a bypass.
+    # They only RETRY: each try is a fresh `say` the server judges from scratch, so the unread check runs
+    # on every one. An `unread_turns` refusal is never retried at all (`say_wait.next_step` returns it at
+    # once, `test_say_wait.py` pins it, three ways); only `user_speaking` is waited out, and a retry still
+    # refused for his talking at the limit comes back refused.
     assert flags == {"-h", "--help", "--session", "--voice", "--now", "--lane", "--timings", "--show",
-                     "--intent", "--verify", "--notify"}, (
+                     "--intent", "--verify", "--notify", "--replaces", "--wait", "--wait-max"}, (
         "a new flag on `say` needs a deliberate look: is it a way around the refusal?"
     )
     for banned in ("--force", "--anyway", "--no-check", "--skip-unread", "--ignore-unread",

@@ -80,13 +80,17 @@ def test_a_muted_client_reports_not_speaking(state):
 def test_frames_stopping_reads_as_speech_stopping(state):
     """AC2. The window is END_OF_UTTERANCE_MS and is NOT a new constant: it is exactly the silence
     that would have closed the utterance had frames kept coming. So the rule is the segmenter's
-    own rule applied to the case where the audio simply stopped."""
+    own rule applied to the case where the audio simply stopped.
+
+    Plus STALE_CLOSE_MARGIN_S since 2026-11-07: at the window the server closes the open utterance itself,
+    and the snapshot stops counting it only after that, so `finished` never comes before his turn."""
     _talking(state)
     state.user_speaking = True
 
     assert state.talking() is True, "with frames current he IS talking"
 
-    state.last_audio_at = time.monotonic() - (config.END_OF_UTTERANCE_MS / 1000.0) - 0.5
+    state.last_audio_at = (time.monotonic() - (config.END_OF_UTTERANCE_MS / 1000.0)
+                           - config.STALE_CLOSE_MARGIN_S - 0.5)
     signals = state.speaking_now()
     assert signals["speech_active"] is False
     assert signals["user_speaking"] is False
@@ -104,7 +108,16 @@ def test_a_frame_gap_shorter_than_the_window_still_reads_as_speaking(state):
 # ------------------------------------------- AC3: the events that stop frames flush
 
 
-@pytest.mark.parametrize("kind", ["capturing", "channel", "muted"])
+def _control_branch(kind):
+    src = SERVER.read_text(encoding="utf-8")
+    body = src[src.index("async def _on_control"):src.index("\nasync def ", src.index(
+        "async def _on_control") + 10)]
+    branch = body[body.index(f'kind == "{kind}"'):]
+    end = branch.find('elif kind ==', 10)
+    return branch[:end] if end > 0 else branch
+
+
+@pytest.mark.parametrize("kind", ["capturing", "channel"])
 def test_every_event_that_stops_frames_flushes_the_buffer(kind):
     """AC3. Since 2026-08-16 switching the orb off RELEASES the microphone, so releasing capture
     became the most common way to stop talking — and it was the one path that left a half-utterance
@@ -113,17 +126,19 @@ def test_every_event_that_stops_frames_flushes_the_buffer(kind):
     Asserted against the source rather than by driving asyncio, because what must not regress is
     that each branch CALLS the flush; the flush itself is covered by its own tests.
     """
-    src = SERVER.read_text(encoding="utf-8")
-    body = src[src.index("async def _on_control"):src.index("\nasync def ", src.index(
-        "async def _on_control") + 10)]
-    branch = body[body.index(f'kind == "{kind}"'):]
-    end = branch.find('elif kind ==', 10)
-    branch = branch[:end] if end > 0 else branch
+    branch = _control_branch(kind)
 
     assert "_flush(" in branch, (
         f"the `{kind}` branch stops audio arriving, so it must end the utterance — otherwise the "
         f"words spoken just before it are held forever and the flag sticks true"
     )
+
+
+def test_his_mute_tap_closes_the_utterance_before_the_mute_applies():
+    """The tap keeps the words before it (2026-10-30) and hears nothing after: the buffer closes first, so
+    no frame can join it while the turn is transcribed. Driven for real in test_audio_privacy_gate.py."""
+    branch = _control_branch("muted")
+    assert branch.index("_close_utterance(") < branch.index("_apply_mute(")
 
 
 def test_a_flush_empties_the_buffer_so_the_flag_goes_false(state):

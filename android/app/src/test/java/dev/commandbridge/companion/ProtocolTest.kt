@@ -10,15 +10,36 @@ import java.io.File
 
 class ProtocolTest {
     @Test fun httpsPageUrlBecomesWssSocket() {
-        val e = Protocol.parse("https://abc.ngrok-free.app/?token=testtoken")!!
-        assertEquals("wss://abc.ngrok-free.app/ws?token=testtoken", e.socketUrl)
-        assertEquals("https://abc.ngrok-free.app/?token=testtoken&spectate=1", e.spectateUrl)
-        assertEquals("testtoken", e.token)
+        val e = Protocol.parse("https://abc.ngrok-free.app/?token=94170daed83e")!!
+        assertEquals("wss://abc.ngrok-free.app/ws?token=94170daed83e", e.socketUrl)
+        assertEquals("https://abc.ngrok-free.app/?token=94170daed83e&spectate=1", e.spectateUrl)
+        assertEquals("94170daed83e", e.token)
     }
 
     @Test fun httpLocalUrlBecomesWsAndKeepsPort() {
         val e = Protocol.parse("  http://127.0.0.1:8765/?token=t1&x=2 ")!!
         assertEquals("ws://127.0.0.1:8765/ws?token=t1", e.socketUrl)
+    }
+
+    @Test fun theCameraGoesOnlyToHisPairedOrigins() {
+        // vision slice 2: the WebView grants the camera to a page whose origin is one of his paths
+        assertTrue(Protocol.sameOrigin("https://cb.tail1234.ts.net", "https://cb.tail1234.ts.net/"))
+        assertTrue(Protocol.sameOrigin("https://cb.tail1234.ts.net:443/x", "https://CB.tail1234.ts.net"))
+        assertTrue(Protocol.sameOrigin("http://192.168.1.20:8766", "http://192.168.1.20:8766/"))
+        assertFalse(Protocol.sameOrigin("https://cb.tail1234.ts.net", "https://cb.tail1234.ts.net.evil.example"))
+        assertFalse(Protocol.sameOrigin("http://192.168.1.20:8766", "http://192.168.1.20:8765"))
+        assertFalse(Protocol.sameOrigin("https://cb.tail1234.ts.net", "http://cb.tail1234.ts.net"))
+        assertFalse(Protocol.sameOrigin("not a url", "not a url"))
+    }
+
+    @Test fun theCameraIsGrantedOnlyWhileAPhotoIsInFlight() {
+        val g = Protocol.CameraGate()
+        assertFalse("shut until the shell asks", g.allows(1_000))
+        g.open(1_000)
+        assertTrue(g.allows(1_001))
+        assertFalse("never longer than the cap", g.allows(1_000 + Protocol.CameraGate.MAX_MS))
+        g.open(5_000); g.close()
+        assertFalse("done shuts it", g.allows(5_001))
     }
 
     @Test fun missingTokenOrBadSchemeIsRejected() {
@@ -45,10 +66,10 @@ class ProtocolTest {
 
     @Test fun aPairLinkCarriesTheLanAddressBesideTheTunnel() {           // spec 034 AC4
         val both = Protocol.parsePairLink("commandbridge://pair?base=https%3A%2F%2Fa.app" +
-            "&lan=http%3A%2F%2F192.168.1.20%3A8765&code=c")!!
+            "&lan=http%3A%2F%2F192.168.1.169%3A8765&code=c")!!
         assertEquals("https://a.app", both.base)
-        assertEquals("http://192.168.1.20:8765", both.lan)
-        assertEquals("http://192.168.1.20:8765", both.exchangeBase)
+        assertEquals("http://192.168.1.169:8765", both.lan)
+        assertEquals("http://192.168.1.169:8765", both.exchangeBase)
         val lanOnly = Protocol.parsePairLink("commandbridge://pair?lan=http%3A%2F%2F10.0.0.4%3A8765&code=c")!!
         assertNull(lanOnly.base)
         assertEquals("http://10.0.0.4:8765", lanOnly.exchangeBase)
@@ -58,8 +79,8 @@ class ProtocolTest {
     }
 
     @Test fun aLanAddressMustBePrivateHttpWithAPort() {                    // spec 034 AC4
-        for (bad in listOf("http%3A%2F%2F8.8.8.8%3A8765", "https%3A%2F%2F192.168.1.20%3A8765",
-                           "http%3A%2F%2F192.168.1.20", "http%3A%2F%2Fevil.example%3A80",
+        for (bad in listOf("http%3A%2F%2F8.8.8.8%3A8765", "https%3A%2F%2F192.168.1.169%3A8765",
+                           "http%3A%2F%2F192.168.1.169", "http%3A%2F%2Fevil.example%3A80",
                            "http%3A%2F%2F100.101.1.2%3A8765", "http%3A%2F%2F172.32.0.1%3A8765",
                            "http%3A%2F%2F192.168.01.1%3A8765")) {
             assertNull(bad, Protocol.parsePairLink("commandbridge://pair?base=https%3A%2F%2Fa.app&lan=$bad&code=c"))
@@ -69,7 +90,7 @@ class ProtocolTest {
     }
 
     @Test fun homeWhenItAnswersElseTheTunnel() {                          // spec 034 AC5
-        val lan = "http://192.168.1.20:8765"; val tunnel = "https://a.app"
+        val lan = "http://192.168.1.169:8765"; val tunnel = "https://a.app"
         assertEquals(lan to "home", Protocol.choosePath(lan, tunnel, lanAnswered = true))
         assertEquals(tunnel to "tunnel", Protocol.choosePath(lan, tunnel, lanAnswered = false))
         assertEquals(tunnel to "tunnel", Protocol.choosePath(null, tunnel, lanAnswered = false))
@@ -78,8 +99,8 @@ class ProtocolTest {
     }
 
     @Test fun aLanEndpointIsPlainWebSocket() {
-        val e = Protocol.pairedEndpoint("http://192.168.1.20:8765", "KEY")
-        assertEquals("ws://192.168.1.20:8765/ws", e.socketUrl)
+        val e = Protocol.pairedEndpoint("http://192.168.1.169:8765", "KEY")
+        assertEquals("ws://192.168.1.169:8765/ws", e.socketUrl)
     }
 
     @Test fun aPairedEndpointCarriesTheKeyNotAToken() {
@@ -129,7 +150,7 @@ class ProtocolTest {
 
     @Test fun noticesParseInServerOrderWithTheirSeq() {                    // spec 036 AC4
         val (items, seq) = Notices.parse("""{"items":[
-            {"id":2,"seq":2,"clip":"clip-2","lane":"rigel","text":"Build is green","color":"#7fae2e","resolved":false},
+            {"id":2,"seq":2,"clip":"clip-2","lane":"rigel","text":"Gloves are in","color":"#7fae2e","resolved":false},
             {"id":1,"seq":3,"clip":"clip-1","lane":"magnus","text":"x","color":null,"resolved":true}],"seq":3}""")
         assertEquals(3, seq)
         assertEquals(listOf("clip-2", "clip-1"), items.map { it.clip })
@@ -155,7 +176,7 @@ class ProtocolTest {
     @Test fun heardYouOnlyForAFinalAddressedTurnWithTheAppBehind() {      // spec 040 AC1
         assertTrue(Notices.heardYou("turn", addressed = true, text = "Hey Magnus, go", appInFront = false))
         assertFalse(Notices.heardYou("partial", addressed = true, text = "Hey Mag", appInFront = false))
-        assertFalse(Notices.heardYou("turn", addressed = false, text = "talking to someone else", appInFront = false))
+        assertFalse(Notices.heardYou("turn", addressed = false, text = "talking to Sam", appInFront = false))
         assertFalse(Notices.heardYou("turn", addressed = true, text = "  ", appInFront = false))
         assertFalse(Notices.heardYou("turn", addressed = true, text = "Hey Magnus", appInFront = true))
     }
@@ -239,17 +260,59 @@ class ProtocolTest {
 
     @Test fun reconnectingWithTheOrbOffClaimsNoCapture() {                    // spec 043 AC3
         val s = SessionFlags()
-        assertEquals(true, s.onConnect().toMap()["capturing"])
-        s.apply("channel", false)
-        assertEquals(false, s.onConnect().toMap()["capturing"])
-        assertEquals(false, s.onConnect().toMap()["channel"])
+        s.onConnect()
+        assertEquals(true, s.onAck(serverChannel = true).toMap()["capturing"])
+        s.onConnect()
+        assertEquals(false, s.onAck(serverChannel = false).toMap()["capturing"])
     }
 
-    @Test fun aServerMuteStopsFramesLeavingThePhone() {
+    // --- the orb-off-but-listening bug (JJ 2026-10-21; fix A, magnus 2026-10-28) -------------------
+
+    @Test fun aReconnectAdoptsTheServersChannelInsteadOfReassertingAStaleOne() {
+        // A page closed the channel while this socket was down: the broadcast never arrived, so the
+        // flag still reads open. The reconnect must NOT send channel=true; the ack's false wins.
+        val s = SessionFlags()
+        s.tapped(true, delivered = true)              // his Start tap, delivered long ago
+        val burst = s.onConnect().toMap()
+        assertNull(burst["channel"]); assertNull(burst["capturing"])
+        assertEquals(false, burst["speaking"])
+        val after = s.onAck(serverChannel = false).toMap()
+        assertFalse(s.channelOpen)
+        assertNull(after["channel"])
+        assertEquals(false, after["capturing"])
+    }
+
+    @Test fun aTapTheServerNeverGotIsSentOnConnectAndWinsOverTheAck() {
+        val s = SessionFlags()
+        s.tapped(false, delivered = false)            // tapped off while the socket was down
+        assertEquals(false, s.onConnect().toMap()["channel"])
+        // The ack was written before the server read our channel message, so it says the old value.
+        assertTrue(s.onAck(serverChannel = true).isEmpty())
+        assertFalse(s.channelOpen)
+        // Sent once: the next reconnect adopts again.
+        assertNull(s.onConnect().toMap()["channel"])
+    }
+
+    @Test fun theStartTapOpensTheChannelOnTheFirstConnect() {
+        val s = SessionFlags()
+        s.tapped(true, delivered = false)             // Start: nothing is connected yet
+        assertEquals(true, s.onConnect().toMap()["channel"])
+    }
+
+    @Test fun anOlderServerWithoutTheFieldGetsTheOldReassert() {
+        val s = SessionFlags()
+        s.tapped(true, delivered = true)
+        s.onConnect()
+        val legacy = s.onAck(serverChannel = null).toMap()
+        assertEquals(true, legacy["channel"]); assertEquals(true, legacy["capturing"])
+    }
+
+    /** Spec 064: muted still sends, so "hey <lane> unmute" can be heard; a closed channel never does. */
+    @Test fun mutedStillSendsAClosedChannelNever() {
         val s = SessionFlags()
         assertTrue(s.shouldSend(connected = true))
         s.apply("muted", true)
-        assertFalse(s.shouldSend(connected = true))
+        assertTrue(s.shouldSend(connected = true))
         s.apply("muted", false)
         s.apply("channel", false)
         assertFalse(s.shouldSend(connected = true))

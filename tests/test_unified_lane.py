@@ -41,7 +41,9 @@ class _Req:
 @pytest.fixture
 def state(monkeypatch, tmp_path):
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
-    st = server.TunnelState("t", token=None)
+    # The default session's voice state: its canvas is the module-level one these tests read (spec 059
+    # gave every session its own canvas).
+    st = server.TunnelState(canvas.default_session(), token=None)
     st.lanes = server.lanes_mod.LaneRegistry("magnus")
     st.lanes.add("atlas")
     return st

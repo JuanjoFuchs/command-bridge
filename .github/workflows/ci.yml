@@ -90,7 +90,16 @@ jobs:
           assert "command_bridge/web/index.html" in names, f"client page missing from {wheel}"
           heavy = [n for n in names if n.endswith((".onnx", ".bin", ".tar.bz2"))]
           assert not heavy, f"model files must never ship in the wheel: {heavy}"
+          # The vendored canvas libraries (mermaid, vega, highlight.js, iconify, marked) ship as package
+          # data on purpose, so the canvas never waits on a CDN: about 8 MB of the wheel. The ceiling
+          # allows for them, and the rest of the wheel has a ceiling of its own, so a stray big file
+          # anywhere else still fails here instead of hiding inside the vendored allowance. The rest is
+          # the package's own source, about 1.06 MB compressed on 2026-11-20 (cli.py, index.html and
+          # server.py are most of it), so its ceiling is 2 MB: room to grow, far below any model.
           size = len(open(wheel, "rb").read())
-          assert size < 1_000_000, f"wheel is {size} bytes; a model has probably crept in"
-          print(f"ok: {wheel} {size} bytes, {len(names)} entries")
+          assert size < 12_000_000, f"wheel is {size} bytes; a model has probably crept in"
+          vendor = "command_bridge/web/vendor/"
+          rest = sum(i.compress_size for i in zipfile.ZipFile(wheel).infolist() if not i.filename.startswith(vendor))
+          assert rest < 2_000_000, f"the wheel outside {vendor} is {rest} bytes; something big has crept in"
+          print(f"ok: {wheel} {size} bytes ({rest} outside the vendored libraries), {len(names)} entries")
           PY

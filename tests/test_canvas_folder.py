@@ -39,8 +39,8 @@ def live_canvas(root, monkeypatch):
     monkeypatch.setattr(canvas, "_live", "_fa")
     q: queue.Queue = queue.Queue()
     canvas._subscribers.append(q)
-    w = Watcher(store, canvas._on_file_upsert, canvas._on_file_delete)
-    w.scan(0.0)                     # seed (boot) — an empty folder, nothing to announce
+    w = Watcher(store, canvas._on_file_upsert, canvas._on_file_delete, canvas._on_lane_shrunk)
+    w.scan(0.0)                    # seed (boot) — an empty folder, nothing to announce
     yield store, w, q
     canvas._subscribers.remove(q)
     for lane in ("_fa", "_fb"):
@@ -116,6 +116,7 @@ def test_load_reads_content_from_the_file_and_position_from_the_index(root):
     f = lanes["_fa"]["plan"]
     assert f["content"] == "graph TD; A-->B" and f["kind"] == "mermaid"
     assert f["at"] == [7, 9]                                      # AC6: sticky across a restart
+    assert f["path"] == str(root / "_fa" / "plan.mmd")            # the page's "copy path" after a restart
 
 
 def test_an_unparseable_index_keeps_the_files_and_reports_rather_than_emptying_the_board(root):
@@ -241,40 +242,180 @@ def test_relayout_forgets_the_lanes_positions(live_canvas, root):
     assert [e[0] for e in events(q)] == ["relayout"]
 
 
-# ---- auto-focus follows the latest edit -----------------------------------------------------------
+# ---- auto re-pack after a mass removal (JJ, 2026-10-15) ---------------------------------------------
+# ~118 frames were archived out of the magnus lane; the 4 survivors kept their sticky spots at these
+# tops, tens of thousands of px apart, and the roster frame could not be found until a hand `relayout`.
+SCATTERED_TOPS = [19059, 35321, 41579, 41884]
 
-def test_an_edit_on_the_live_lane_focuses_that_frame(live_canvas, root):
+
+def pin(lane: str, tops: list[int], h: int = 600) -> None:
+    """Report the page placing frames f0..fn at `tops`, the way a real browser pins them."""
+    canvas.apply("/placed", {"lane": lane, "viewport": {}, "frames": {
+        "f%d" % i: {"x": 0, "y": y, "w": 900, "h": h} for i, y in enumerate(tops)}})
+
+
+def test_scattered_survivors_are_detected_and_a_packed_lane_is_not():
+    assert fs.scattered([(y, 600) for y in SCATTERED_TOPS])
+    packed = [(i * 648, 600) for i in range(6)]                     # 600-tall rows + 48px gutter
+    assert not fs.scattered(packed)
+    assert not fs.scattered(packed[:2] + packed[3:])                # one row deleted: a normal hole
+    assert not fs.scattered([(0, 5000), (5048, 5000), (10096, 600)])   # tall frames, no hole
+    assert fs.scattered([(0, None), (19059, None)])                 # no size known: the floor alone
+
+
+def test_a_mass_removal_that_scatters_the_survivors_repacks_the_lane(live_canvas, root):
     store, w, q = live_canvas
-    write(root / "_fa" / "plan.mmd", "graph TD; A-->B")
+    for i in range(len(SCATTERED_TOPS) + 1):
+        write(root / "_fa" / ("f%d.md" % i), "# %d" % i)
+    t = settle(w, 1.0)
+    pin("_fa", SCATTERED_TOPS + [0])                                # f4 sits at the top, then is archived
+    events(q)
+    (root / "_fa" / "f4.md").unlink()
+    settle(w, t + 1)
+    assert all("at" not in f for f in canvas._lanes["_fa"].values())
+    assert "relayout" in [e[0] for e in events(q)]
+
+
+def test_survivors_scattered_sideways_repack_the_lane(live_canvas, root):
+    """The page packs toward the screen's shape (skyline, 2026-10-22), so a wide board's survivors can
+    sit tens of thousands of px apart on ONE row — the same scatter, on the other axis."""
+    store, w, q = live_canvas
+    lefts = SCATTERED_TOPS + [0]
+    for i in range(len(lefts)):
+        write(root / "_fa" / ("f%d.md" % i), "# %d" % i)
+    t = settle(w, 1.0)
+    canvas.apply("/placed", {"lane": "_fa", "viewport": {}, "frames": {
+        "f%d" % i: {"x": x, "y": 0, "w": 900, "h": 600} for i, x in enumerate(lefts)}})
+    events(q)
+    (root / "_fa" / "f4.md").unlink()
+    settle(w, t + 1)
+    assert all("at" not in f for f in canvas._lanes["_fa"].values())
+    assert "relayout" in [e[0] for e in events(q)]
+
+
+@pytest.fixture
+def stamps(monkeypatch):
+    """Every timing stamp the canvas makes, as (event, fields)."""
+    from command_bridge import timing
+    got: list = []
+    monkeypatch.setattr(timing, "stamp", lambda session, event, **kw: got.append((event, kw)))
+    return got
+
+
+def test_an_automatic_repack_is_stamped_with_its_lane_gap_and_trigger(live_canvas, root, stamps):
+    """The re-pack used to leave no trace, so one he saw could not be explained (2026-11-10)."""
+    store, w, q = live_canvas
+    for i in range(len(SCATTERED_TOPS) + 1):
+        write(root / "_fa" / ("f%d.md" % i), "# %d" % i)
+    t = settle(w, 1.0)
+    pin("_fa", SCATTERED_TOPS + [0])
+    (root / "_fa" / "f4.md").unlink()
+    settle(w, t + 1)
+    repacks = [kw for e, kw in stamps if e == "canvas_repacked"]
+    assert len(repacks) == 1
+    r = repacks[0]
+    assert r["lane"] == "_fa" and r["why"] == "delete"
+    assert r["rows_gap"] >= 19059 - 600 and r["rows_gap"] > r["limit"]   # the band that triggered it
+    assert r["cols_gap"] <= r["limit"]
+
+
+def test_an_ordinary_delete_stamps_no_repack(live_canvas, root, stamps):
+    store, w, q = live_canvas
+    for i in range(5):
+        write(root / "_fa" / ("f%d.md" % i), "# %d" % i)
+    t = settle(w, 1.0)
+    pin("_fa", [i * 648 for i in range(5)])
+    (root / "_fa" / "f2.md").unlink()
+    settle(w, t + 1)
+    assert [e for e, _ in stamps if e == "canvas_repacked"] == []
+
+
+def test_the_expiry_sweep_names_what_ran_it(live_canvas, root, monkeypatch):
+    store, w, q = live_canvas
+    write(root / "_fa" / "f0.md", "# 0")
     settle(w, 1.0)
-    ev = [e[1] for e in events(q) if e[0] == "frame"][0]
-    assert ev.get("focus") is True                                # AC7 (live half)
-    assert "focus" not in canvas._lanes["_fa"]["plan"]            # never replayed on reconnect
+    monkeypatch.setattr(fs, "expired", lambda f, now, max_age: True)
+    seen: list = []
+    monkeypatch.setattr(canvas, "_on_lane_shrunk", lambda lane, session=None, why="delete": seen.append(why))
+    canvas.sweep_expired(why="connect")
+    # Every lane in the shared state expires here, other tests' lanes too, so the trigger is the claim, not the count.
+    assert seen and set(seen) == {"connect"}
 
 
-def test_off_lane_edits_coalesce_to_the_latest_and_replay_on_switch(live_canvas, root):
+def test_an_ordinary_delete_leaves_every_other_frame_where_it_was(live_canvas, root):
     store, w, q = live_canvas
-    write(root / "_fb" / "a.md", "# A")
+    tops = [i * 648 for i in range(5)]
+    for i in range(len(tops)):
+        write(root / "_fa" / ("f%d.md" % i), "# %d" % i)
+    t = settle(w, 1.0)
+    pin("_fa", tops)
+    events(q)
+    (root / "_fa" / "f2.md").unlink()
+    settle(w, t + 1)
+    assert {fid: f["at"][1] for fid, f in canvas._lanes["_fa"].items()} == {
+        "f0": 0, "f1": 648, "f3": 1944, "f4": 2592}
+    assert "relayout" not in [e[0] for e in events(q)]
+
+
+def test_a_scattered_index_on_disk_is_repacked_at_boot(root, monkeypatch):
+    """Frames archived while the server was down: index.json still names them, the survivors are
+    scattered. Boot must repack, not replay the scatter."""
+    from command_bridge.canvas import watcher as watcher_mod
+    monkeypatch.setattr(canvas, "canvas_root", lambda session: root)
+    monkeypatch.setattr(fs.FolderStore, "start", lambda self, snapshot: None)
+    monkeypatch.setattr(watcher_mod.Watcher, "start", lambda self: None)
+    entries = [{"id": "gone", "file": "gone.md", "x": 0, "y": 0, "w": 900, "h": 600}]
+    for i, y in enumerate(SCATTERED_TOPS):
+        write(root / "_fa" / ("f%d.md" % i), "# %d" % i)
+        entries.append({"id": "f%d" % i, "file": "f%d.md" % i, "x": 0, "y": y, "w": 900, "h": 600})
+    write(root / "_fa" / "index.json", json.dumps({"version": 1, "frames": entries}))
+    canvas._lanes.pop("_fa", None)
+    try:
+        canvas.start_folder("boot-test")
+        assert set(canvas._lanes["_fa"]) == {"f0", "f1", "f2", "f3"}
+        assert all("at" not in f for f in canvas._lanes["_fa"].values())
+    finally:
+        canvas._lanes.pop("_fa", None)
+        canvas._geometry.pop("_fa", None)
+
+
+def test_a_packed_index_on_disk_keeps_its_positions_at_boot(root, monkeypatch):
+    from command_bridge.canvas import watcher as watcher_mod
+    monkeypatch.setattr(canvas, "canvas_root", lambda session: root)
+    monkeypatch.setattr(fs.FolderStore, "start", lambda self, snapshot: None)
+    monkeypatch.setattr(watcher_mod.Watcher, "start", lambda self: None)
+    entries = []
+    for i in range(3):
+        write(root / "_fa" / ("f%d.md" % i), "# %d" % i)
+        entries.append({"id": "f%d" % i, "file": "f%d.md" % i, "x": 0, "y": i * 5048,
+                        "w": 900, "h": 5000})                        # tall frames, tightly packed
+    write(root / "_fa" / "index.json", json.dumps({"version": 1, "frames": entries}))
+    canvas._lanes.pop("_fa", None)
+    try:
+        canvas.start_folder("boot-test")
+        assert [f["at"][1] for f in canvas._lanes["_fa"].values()] == [0, 5048, 10096]
+    finally:
+        canvas._lanes.pop("_fa", None)
+        canvas._geometry.pop("_fa", None)
+
+
+# ---- an edit never moves the camera (JJ, 2026-10-22; supersedes spec 022 FR7) ----------------------
+# The page-level proof (the camera's transform in a real browser) is test_edits_never_move_the_camera.py;
+# this is the browser-free half: no edit, live or off-lane, sends or holds a camera move.
+
+def test_no_edit_on_any_lane_sends_or_holds_a_camera_move(live_canvas, root):
+    store, w, q = live_canvas
+    write(root / "_fa" / "plan.mmd", "graph TD; A-->B")            # the live lane
+    write(root / "_fb" / "a.md", "# A")                            # off-lane
     t = settle(w, 1.0)
     write(root / "_fb" / "b.md", "# B")
     settle(w, t + 1)
-    assert canvas._look_held["_fb"]["id"] == "b"                   # latest wins
-    events(q)
-    canvas.set_live("_fb")
+    canvas.set_live("_fb")                                         # he switches to the edited lane
     evs = events(q)
-    assert [e[0] for e in evs][:2] == ["switch", "look"]           # AC7: the look lands first
-    assert evs[1][1]["id"] == "b"
     canvas.set_live("_fa")
-
-
-def test_an_underscore_file_updates_without_taking_focus(live_canvas, root):
-    store, w, q = live_canvas
-    write(root / "_fa" / "_status.md", "# working on T3")
-    write(root / "_fb" / "_status.md", "# working")
-    settle(w, 1.0)
-    frames = [e[1] for e in events(q) if e[0] == "frame"]
-    assert frames and not any(f.get("focus") for f in frames)     # AC8
-    assert "_fb" not in canvas._look_held
+    assert sorted(e[1]["id"] for e in evs if e[0] == "frame") == ["a", "b", "plan"]
+    assert not any(e[1].get("focus") for e in evs if e[0] == "frame")
+    assert "look" not in [e[0] for e in evs]
 
 
 # ---- doctor + migration ---------------------------------------------------------------------------

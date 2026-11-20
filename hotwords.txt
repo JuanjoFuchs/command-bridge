@@ -1,28 +1,53 @@
 # Hotword biasing list for the Parakeet recognizer — MEASURED, not guessed.
 #
-# Every entry below was tested against a real speaker's voice on 2026-08-31, greedy vs
+# Every entry below was tested against his own voice on 2026-08-31, greedy vs
 # modified_beam_search with the real bpe.vocab extracted from NVIDIA's .nemo.
 # Score 2.0 globally; overlapping sub-phrases cause a repetition artefact, so
-# each name/term is ONE phrase. Add your own names and project terms here.
+# each name/term is ONE phrase.
 #
 #   term              greedy heard        hotwords heard      verdict
 #   ----              ------------        --------------      -------
 #   Claude            Claude              Claude              ✓ (already fine)
 #   Codex             "Codix"             Codex               ✓ FIXED
 #   Grok              Grok                Grok                ✓
+#   Juanjo Fuchs   "Huang Ho Fuchs"    Juanjo Fuchs     ✓ FIXED @2.0
+#   <product name>    "Claude <word>"     "Claude <word>"     ✗ still splits
 #
-# ⚠ A term pronounced as TWO acoustic words cannot be matched by a single
-# contiguous hotword at any score (tried 1.5–4.0). The fix for those is a
-# post-ASR text map, not a hotword.
+# ⚠ A product name that starts with "Claude" is genuinely pronounced as TWO
+# acoustic words ("Claude <word>"), so a single contiguous hotword cannot match
+# it at any score (tried 1.5–4.0). The fix if he wants it is a post-ASR map
+# "Claude <word>" -> the name, not a hotword.
 #
-# ⚠ Do not bias a word the speaker never says: it only risks false hits.
+# ⚠ REMOVED 2026-08-31 at his instruction: "Cloudflare" — my mining added it,
+# but he does not say it. Biasing a word he never speaks only risks false hits.
 #
-# ⚠ REMOVED 2026-08-31 (regression fix): "Claude".
-#   Short turns to OTHER lanes came back as "Claude Claude Claude"
-#   ("go" -> "Claude Claude. Go.", a one-word turn -> ten Claudes). Root cause:
-#   "Claude" was ALREADY recognized fine (table above), so boosting a short,
-#   constantly-spoken token just makes the beam prepend it on low-content audio.
-#   Only the terms that biasing actually fixed stay.
+# ⚠ REMOVED 2026-08-31 (regression fix): "Claude" and that product name.
+#   He reported short turns to OTHER lanes coming back as "Claude Claude Claude"
+#   (turns 4198/4205/4206: "go" -> "Claude Claude. Go.", "calls" -> "Claude
+#   Claude Claude Calls", a one-word turn -> ten Claudes). Root cause: "Claude"
+#   was ALREADY recognized fine (table above), so boosting a short, constantly-
+#   spoken token just makes the beam prepend it on low-content audio. And
+#   the product name never matched anyway (it splits in two) while its
+#   "Claude" prefix fed the same insertion. Both were pure downside. The four
+#   that biasing actually fixed — Codex, Grok, Juanjo Fuchs — stay.
+#   The product name's real fix, if wanted, is a post-ASR text map, not a hotword.
+#
+# CANDIDATES, NOT YET BIASED (procyon, 2026-11-14; vela): terms that are not agent names but that greedy
+# got wrong in his addressed turns 11-01..11-14. Each is uncommented only once his read script
+# (sessions/main.canvas/procyon/asr-read-script.md) shows the boost fixes it with beam search, as above.
+# Agent names have their own measured list, hotwords-names.txt.
+#
+#   term       right/wrong 11-01..11-14     heard as
+#   herdr      0 / 8                        "Herder", "hurter"
+#   Vercel     0 / 3                        "Brazil"
+#   Canopus    0 / 3                        "Anapus", "cannabis"
+#   Cygnus     2 / 6                        "sickness"
+#
+# herdr
+# Vercel
+# Canopus
+# Cygnus
 
 Codex
 Grok
+Juanjo Fuchs

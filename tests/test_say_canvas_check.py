@@ -45,14 +45,50 @@ def test_a_render_failure_is_reported_too():
     assert issues[0]["render_error"] == "mermaid: parse error"
 
 
-def test_say_leads_its_next_with_the_fix(monkeypatch):
+def test_say_reports_the_frame_as_id_and_problem(monkeypatch):
+    """Spec 061 FR5: `{id, problem}`, no advice prose, and `next` stays the bare command."""
     monkeypatch.setattr(cli, "_request", lambda s, path, p=None: _status(
         [{"id": "team-week", "file": "team-week.html", "readable": False, "min_font_px": 8.7}]))
     out = cli._attach_canvas_check(types.SimpleNamespace(session="dev", lane="magnus"),
-                                   {"queued": True, "next": "run `command-bridge watch --since 5`"})
-    assert out["canvas_check"][0]["id"] == "team-week"
-    assert out["next"].startswith("FIX YOUR CANVAS — 1 frame on your lane")
-    assert out["next"].endswith("run `command-bridge watch --since 5`")
+                                   {"queued": True, "next": "command-bridge watch --since 5"})
+    assert out["canvas_check"] == [{"id": "team-week", "problem": "too_small: 8.7px, needs "
+                                    f"{cli.config.CANVAS_READABLE_PX:g}px"}]
+    assert out["next"] == "command-bridge watch --since 5"
+
+
+def test_a_wall_of_text_is_named_with_its_word_count_not_the_advice(monkeypatch):
+    monkeypatch.setattr(cli, "_request", lambda s, path, p=None: _status(
+        [{"id": "notes", "file": "notes.md", "wall_of_text": "this frame is 242 words of mostly "
+          "prose — the canvas is for SHOWING, not text. If the idea is spatial …"}]))
+    out = cli._attach_canvas_check(types.SimpleNamespace(session="dev", lane="magnus"), {})
+    assert out["canvas_check"] == [{"id": "notes", "problem": "wall_of_text: 242 words"}]
+
+
+def test_the_same_frame_is_reported_once_per_change_to_its_file(monkeypatch, tmp_path):
+    """AC5. Two `say`s in a row with no frame edited between them: the second carries no
+    `canvas_check`. The audit found one frame flagged 259 times in one session. Editing the file
+    is news again; so is a fixed frame breaking again."""
+    from command_bridge.canvas import server as canvas_server
+    lane_dir = tmp_path / "dev.canvas" / "magnus"
+    lane_dir.mkdir(parents=True)
+    page = lane_dir / "team-week.html"
+    page.write_text("<p>x</p>", encoding="utf-8")
+    monkeypatch.setattr(canvas_server, "canvas_root", lambda session: tmp_path / f"{session}.canvas")
+    frames = [{"id": "team-week", "file": "team-week.html", "readable": False, "min_font_px": 8.7}]
+    monkeypatch.setattr(cli, "_request", lambda s, path, p=None: _status(frames))
+    args = types.SimpleNamespace(session="dev", lane="magnus")
+
+    first = cli._attach_canvas_check(args, {})
+    second = cli._attach_canvas_check(args, {})
+    assert "canvas_check" in first and "canvas_check" not in second
+
+    page.write_text("<p>x, edited and still too small</p>", encoding="utf-8")
+    assert "canvas_check" in cli._attach_canvas_check(args, {}), "an edit is news again"
+
+    frames[0] = {"id": "team-week", "file": "team-week.html", "readable": True, "min_font_px": 20}
+    assert "canvas_check" not in cli._attach_canvas_check(args, {}), "fixed"
+    frames[0] = {"id": "team-week", "file": "team-week.html", "readable": False, "min_font_px": 8.7}
+    assert "canvas_check" in cli._attach_canvas_check(args, {}), "broken again is news again"
 
 
 def test_a_clean_canvas_adds_nothing(monkeypatch):

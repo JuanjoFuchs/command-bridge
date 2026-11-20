@@ -35,14 +35,14 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from ..config import DEFAULT_SESSION  # the one default (spec 059); was a "dev" literal here
+
 # 100ms, not 400. An ARMED cue starts its clock when the page sees the switch,
 # and every millisecond of polling lag lands as the same error on every mark —
 # the schedule runs early by however long it took to notice. A held clip is
 # audible ~0.9s after the switch, so 100ms of worst-case jitter is a tenth of
 # the budget and comfortably inside a spoken word.
 POLL_S = 0.1
-DEFAULT_SESSION = "dev"
-
 
 def _session_dirs() -> list[Path]:
     """Where a voice tunnel might have left its server file, best guess first.

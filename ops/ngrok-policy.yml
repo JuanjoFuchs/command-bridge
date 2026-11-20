@@ -1,0 +1,28 @@
+# Spec 031 FR8 — the tunnel's door.
+#
+# Browsers: Google sign-in, only the accounts you list below (replace the placeholder), then the server's own token.
+# The paired phone app: cannot do a browser sign-in, so a request carrying `X-CB-Device` (or the
+# one-time `/pair/exchange`) skips ngrok's OAuth and the SERVER is the gate: a valid device key, or a
+# valid unused unexpired pairing code with a bad-code lockout. Anyone can add the header; what that
+# reaches without a credential is only what the server serves unauthenticated (the page's HTML and
+# vendored JS, no secret). Socket, /status, /say and the APK still need the token or a device key.
+#
+# Syntax per ngrok Traffic Policy docs (actions/oauth, variables/req, expressions are CEL):
+#   ngrok http 8765 --traffic-policy-file ops/ngrok-policy.yml
+# Do NOT also pass --oauth on the command line: that would apply OAuth unconditionally again.
+on_http_request:
+#
+# Spec 032: the app's WebView carries the key as the `cb_device` COOKIE (it cannot add a header to its
+# page's sub-requests or WebSocket), so the cookie is exempted the same way as the header.
+  - expressions:
+      - "!('x-cb-device' in req.headers) && !('cb_device' in req.cookies) && req.url.path != '/pair/exchange'"
+    actions:
+      - type: oauth
+        config:
+          provider: google
+  - expressions:
+      - "!('x-cb-device' in req.headers) && !('cb_device' in req.cookies) && req.url.path != '/pair/exchange' && !(actions.ngrok.oauth.identity.email in ['you@example.com'])"
+    actions:
+      - type: deny
+        config:
+          status_code: 403

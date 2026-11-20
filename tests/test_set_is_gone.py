@@ -3,7 +3,7 @@
 Drawing through `set` copied the agent's content into the store (so it lived twice, the kept copy an
 escaped JSON string with no language tooling), and `look` was the separate step agents kept
 forgetting. Now an agent writes the frame as a native file into its lane folder and the watcher
-renders, focuses and removes it. These tests pin the retirement the same way `test_drain_is_gone.py`
+renders and removes it (the camera moves only on `point --look`, 2026-10-22). These tests pin the retirement the same way `test_drain_is_gone.py`
 pins `drain`'s: the old names are refused with a remedy that says what to do INSTEAD, and appear
 nowhere an agent reads the contract (AC9).
 

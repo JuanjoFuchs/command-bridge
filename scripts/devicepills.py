@@ -270,11 +270,12 @@ STUB = r"""
       return e ? Array.from(e.options).map((o) => [o.value, o.textContent]) : null;
     };
     // ROUTE TEXT, FOUND BY WHAT IT LOOKS LIKE RATHER THAN BY AN ID. Everything visible inside
-    // <main> that is not the orb, the error line, a toggle or a <select>. An id-based read would
-    // pass if the route were painted into some other element, and "the page says nothing" has to
-    // mean the page says nothing.
-    const skip = new Set(["orbwrap", "orb", "orblabel", "orbtimer", "err",
-                          "mute", "verbose", "dev", "mic", "spk"]);
+    // <main> that is not the fleet layer (the page is always the fleet since the single orb was
+    // retired, 2026-11-17: its repo-layout tabs, tooltip, cards and band name), the error
+    // line, a toggle or a <select>. An id-based read would pass if the route were painted into some
+    // other element, and "the page says nothing" has to mean the page says nothing.
+    const skip = new Set(["fleettip", "repolayout", "orbs", "wvname",
+                          "err", "mute", "dev", "mic", "spk"]);
     const walk = (n) => {
       if (n.nodeType === 3) return n.textContent;
       if (n.nodeType !== 1) return "";
@@ -298,7 +299,7 @@ STUB = r"""
       routeText: walk(document.querySelector("main")).replace(/\s+/g, " ").trim(),
       routeVisible: vis("route"),
       loadStamp: window.__loadStamp,
-      label: (document.getElementById("orblabel") || {}).textContent,
+      label: (vt.orb || {}).label,
       errors: (vt.errors || []).slice(),
     };
   };
@@ -615,10 +616,10 @@ try:
         headset = [dev("default", "audiooutput", "Headset (WH-1000XM4)", "g1")]
         headset_in = [dev("default", "audioinput", "Headset Mic (WH-1000XM4)", "g1")]
         apply_devices(rpage, headset_in, headset)
-        rpage.click("#orb")
+        rpage.click("#power")
         rpage.wait_for_function(
             "() => ['Warming up','Listening','Off','No mic'].includes("
-            "document.getElementById('orblabel').textContent)", timeout=25000)
+            "(window.__voiceTunnel.orb || {}).label)", timeout=25000)
         p = apply_devices(rpage, headset_in, headset)
         # THE PRECONDITION, checked rather than assumed: if there were no live AudioContext, the
         # page would report the sink as unknowable and AC12 would "pass" by saying nothing.
@@ -646,10 +647,10 @@ try:
         a_and_b = [dev("spk-B", "audiooutput", "Device B Speakers", "gb")]
         a_input = [dev("spk-A", "audioinput", "Device A Speakers", "ga")]
         apply_devices(dpage, a_input, a_and_b)
-        dpage.click("#orb")
+        dpage.click("#power")
         dpage.wait_for_function(
             "() => ['Warming up','Listening','Off','No mic'].includes("
-            "document.getElementById('orblabel').textContent)", timeout=25000)
+            "(window.__voiceTunnel.orb || {}).label)", timeout=25000)
         # Pin the live sink to B and leave the stored preference pointing at A: `applySink` will
         # keep asking for A and keep not getting it, which is the 2026-08-15 report reproduced.
         dpage.evaluate("() => { window.__fakeSink = 'spk-B'; window.__sinkPinned = true; }")

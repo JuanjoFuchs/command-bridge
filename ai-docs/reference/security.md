@@ -86,6 +86,17 @@ exists, however briefly, on a machine you do not control. That may be an accepta
 was, here, on a network where Tailscale could not run — but it is a trade, and a tool that
 carried the vendor's credentials would be making it on your behalf.
 
+### The phone app's paths (spec 049)
+
+The app is paired ONCE and then handed every address the server can be reached on (home Wi-Fi, ngrok,
+another asserted tunnel, Tailscale Serve), on every connect and whenever they change, so a new tunnel
+URL needs no re-pair. What keeps that safe: the list arrives only over a connection the server already
+authenticated with the phone's device key (the socket, `/paths`, `/notify/wait`) or from a pairing link;
+the app accepts a `lan` path only as `http://<RFC 1918 IPv4>:<port>` and every other path only as
+`https://`; clear text is still limited to the build-time `cb.lanHosts`; and the device key is required
+on every path. The server only DETECTS paths (ngrok's local API, `tailscale serve status`, the asserted
+`COMMAND_BRIDGE_PUBLIC_URL`); it never starts or configures one.
+
 If you do expose it publicly, the shared token is the ONLY thing between the internet and a live
 microphone. Put real authentication in front (ngrok's `--oauth` with an email allowlist, or
 Cloudflare Access), because the CIDR allowlist cannot help you: a tunnel forwards from localhost,

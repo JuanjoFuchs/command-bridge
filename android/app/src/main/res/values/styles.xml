@@ -2,9 +2,12 @@
 <resources>
     <!-- Spec 033 FR2. DayNight, so the WebView's prefers-color-scheme follows the system's dark or light
          setting (a WebView reports the APP theme's lightness, not the system's). No action bar: the page
-         has its own title. The platform ships no public DayNight.NoActionBar, hence this style. -->
+         has its own title. The platform ships no public DayNight.NoActionBar, hence this style.
+         Spec 048 FR1: the window background is the page's colour, so the starting window is a neutral
+         page-coloured screen, never a white flash and never a picture of an old page. -->
     <style name="Bridge" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/page_bg</item>
     </style>
 </resources>

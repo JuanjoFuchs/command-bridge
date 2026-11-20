@@ -1,0 +1,19 @@
+# Agent names the recogniser is biased toward — MEASURED, not guessed (procyon, 2026-11-14; vela).
+#
+# Every roster agent is a CANDIDATE; a name goes in this file only once it is measured as misheard, and stays
+# biased only while the agent is on the roster (config.hotword_names). Boosting a name already heard right makes
+# the beam insert it on short turns ("Claude Claude Claude", hotwords.txt, 2026-08-31), so magnus, orion and the
+# rest stay out until a measurement says otherwise.
+#
+# Biasing only runs with modified_beam_search: while his .env forces greedy (COMMAND_BRIDGE_ASR_FORCE_GREEDY=1,
+# since 2026-09-21) this file changes nothing. Whether beam is safe on the GPU is the next measurement.
+#
+#   name      right/wrong in his addressed turns, 11-01..11-14     heard as
+#   ----      ------------------------------------------------     --------
+#   antares   1 / 3                                                "and tears", "and turfs"
+#   mizar     3 / 3                                                "Misar"
+#
+# Not here: regulus (4 / 1, mostly right); cygnus and canopus were test names, not roster agents.
+
+antares
+mizar

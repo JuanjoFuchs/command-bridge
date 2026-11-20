@@ -7,7 +7,10 @@ backgrounded browser tab queues its copy (its AudioContext is suspended) and pla
 their queues — and a clip already heard never comes back from the server's own stores either.
 """
 import asyncio
+import json
 import pathlib
+import shutil
+import subprocess
 
 import pytest
 
@@ -61,12 +64,41 @@ def test_the_native_page_never_captures_plays_or_asserts_controls():   # spec 03
     assert "if (SPECTATE || NATIVE) return;" in SHELL                      # start(): no getUserMedia
     assert 'if (NATIVE && typeof ev.data !== "string") return;' in SHELL   # no clip bytes queued
     assert 'if (NATIVE && (msg.type === "audio_header" || msg.type === "audio_end")) return;' in SHELL
-    assert 'if (!NATIVE) tellServer("muted", muted);' in SHELL
+    # since 2026-10-29 (the phantom mute) NO page asserts its mute on connect: the server's mute arrives on
+    # `ready` and every page adopts it; only his tap tells the server
+    onopen = SHELL[SHELL.index("ws.onopen = () => {"):SHELL.index("ws.onmessage = onServerMessage;")]
+    assert 'tellServer("muted"' not in onopen
     assert 'if (!NATIVE) tellServer("speaking", false);' in SHELL
     assert "running && !SPECTATE && !NATIVE" in SHELL
     orb = SHELL[SHELL.index("async function orbTapped()"):]
     orb = orb[:orb.index("if (running) { await closeChannel(); return; }")]
     assert "if (NATIVE) {" in orb and 'nativeCall("orbTapped");' in orb   # spec 033: a web message
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_the_shells_clip_played_handler_drops_the_queued_copy_and_stops_the_playing_one():
+    """The page half, run: the shell's own `clip_played` block in node, against a queue holding the
+    clip he heard in the app (whole and streamed) and that clip on the speaker. The two clips that
+    replayed on 2026-10-09 11:04 were exactly this: queued in the browser, heard in the app."""
+    start = SHELL.index('if (msg.type === "clip_played") {')
+    depth, i = 0, SHELL.index("{", start)
+    while True:
+        depth += {"{": 1, "}": -1}.get(SHELL[i], 0)
+        if depth == 0:
+            break
+        i += 1
+    block = SHELL[start:i + 1]
+    js = ("const stopped = []; let playingClipId = 'heard';\n"
+          "let playingSource = { stop() { stopped.push(this.__cut); } };\n"
+          "const clipQueue = [{header: {id: 'heard'}}, {header: {id: 'next'}},"
+          " {header: {id: 'heard'}, stream: {cut: null}}];\n"
+          "const streamRef = clipQueue[2].stream;\n"
+          "function handle(msg) { " + block + " }\n"
+          "handle({type: 'clip_played', id: 'heard'});\n"
+          "console.log(JSON.stringify({left: clipQueue.map(c => c.header.id), stopped,"
+          " streamCut: streamRef.cut}));")
+    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    assert out == {"left": ["next"], "stopped": ["played_elsewhere"], "streamCut": "played_elsewhere"}
 
 
 def test_the_shell_drops_a_queued_copy_of_a_clip_played_elsewhere():

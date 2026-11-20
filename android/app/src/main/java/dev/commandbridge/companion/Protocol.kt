@@ -62,10 +62,40 @@ object Protocol {
         return PairLink(base, lan, code)
     }
 
-    private fun httpsOrigin(s: String): String? {
+    /** `https://host[:port]` and nothing else: every path but the home Wi-Fi (spec 049 FR4). */
+    fun httpsOrigin(s: String): String? {
         val b = try { URI(s) } catch (e: Exception) { return null }
         if (b.scheme?.lowercase() != "https" || b.rawAuthority.isNullOrEmpty()) return null
         return "https://${b.rawAuthority}"
+    }
+
+    /**
+     * Do `a` and `b` share an origin (scheme, host, port, the default port filled in)? Vision slice 2: the camera is
+     * granted only to a page from one of his paired paths, never to a page that navigated elsewhere.
+     */
+    fun sameOrigin(a: String, b: String): Boolean {
+        fun key(s: String): Triple<String, String, Int>? {
+            val u = try { URI(s.trim()) } catch (e: Exception) { return null }
+            val scheme = u.scheme?.lowercase() ?: return null
+            val host = u.host?.lowercase() ?: return null
+            val port = if (u.port > 0) u.port else when (scheme) { "https" -> 443; "http" -> 80; else -> return null }
+            return Triple(scheme, host, port)
+        }
+        val ka = key(a) ?: return false
+        return ka == key(b)
+    }
+
+    /**
+     * Vision slice 2, the app's own lock (vela 2026-11-18 14:23): the WebView grants the camera ONLY while the shell has
+     * said a camera_still is in flight (`cameraWanted`), until it says `cameraDone` or [CameraGate.MAX_MS] pass. A
+     * lost Permissions-Policy header alone then still opens nothing.
+     */
+    class CameraGate {
+        private var until = 0L
+        fun open(nowMs: Long) { until = nowMs + MAX_MS }
+        fun close() { until = 0L }
+        fun allows(nowMs: Long): Boolean = nowMs < until
+        companion object { const val MAX_MS = 20_000L }       // the server waits 15 s; a little more for the prompt
     }
 
     /** `http://<RFC 1918 IPv4>:<port>` and nothing else (spec 034 FR6). */
@@ -233,6 +263,10 @@ class SessionFlags {
         private set
     @Volatile var channelOpen = true
         private set
+    /** His tap changed the channel and the server never got it (the socket was down). */
+    @Volatile private var unsent = false
+    /** This connect carried that tap, so the ack (written before the server read it) is stale. */
+    @Volatile private var assertedOnConnect = false
 
     /** Apply a server control message; returns true when it was one of ours. */
     fun apply(type: String, value: Boolean): Boolean = when (type) {
@@ -241,16 +275,49 @@ class SessionFlags {
         else -> false
     }
 
-    /** May a captured frame leave the phone? The page's onChunk gates on exactly these. */
-    fun shouldSend(connected: Boolean): Boolean = connected && channelOpen && !muted
+    /** His tap on THIS phone. `delivered` = it went out on a live socket. */
+    fun tapped(open: Boolean, delivered: Boolean) {
+        channelOpen = open
+        unsent = !delivered
+    }
 
     /**
-     * What the app re-asserts on every (re)connect, in order. `muted` is deliberately absent.
-     * `capturing` follows the channel (spec 043): with the orb off the microphone is released, so
-     * claiming to capture would be a lie.
+     * May a captured frame leave the phone? The page's onChunk gates on exactly these. MUTED STILL SENDS
+     * (spec 064, JJ 2026-10-28: "the only thing you have to listen for while muted is hey Magnus unmute"):
+     * the server keeps nothing while muted and listens only for that phrase. Muted sends no level and no
+     * speaking signal, and a closed channel sends nothing at all.
      */
-    fun onConnect(): List<Pair<String, Boolean>> =
-        listOf("capturing" to channelOpen, "channel" to channelOpen, "speaking" to false)
+    fun shouldSend(connected: Boolean): Boolean = connected && channelOpen
+
+    /**
+     * What the app sends the moment a socket opens, in order. `muted` is deliberately absent.
+     *
+     * 🔴 THE CHANNEL IS NOT RE-ASSERTED, unless he tapped while no socket was up. JJ, 2026-10-21:
+     * "even though the UI on the phone was showing that the orb was off, somehow [it] triggered for
+     * it to listen to me." The page closes the channel on ITS socket and the server broadcasts it;
+     * a service socket that was down then still read open, and its next reconnect re-opened his mic.
+     * The server's state arrives on the `hello_ack` (see [onAck]).
+     */
+    fun onConnect(): List<Pair<String, Boolean>> {
+        assertedOnConnect = unsent
+        unsent = false
+        return if (assertedOnConnect)
+            listOf("capturing" to channelOpen, "channel" to channelOpen, "speaking" to false)
+        else listOf("speaking" to false)
+    }
+
+    /**
+     * The `hello_ack`'s `channel` (null from a server older than this fix). Adopt it, then report
+     * capture to match: `capturing` follows the channel (spec 043), since with the orb off the
+     * microphone is released and claiming to capture would be a lie. An older server gets the old
+     * re-assert, which is all it understands.
+     */
+    fun onAck(serverChannel: Boolean?): List<Pair<String, Boolean>> {
+        if (assertedOnConnect) { assertedOnConnect = false; return emptyList() }
+        if (serverChannel == null) return listOf("capturing" to channelOpen, "channel" to channelOpen)
+        channelOpen = serverChannel
+        return listOf("capturing" to channelOpen)
+    }
 }
 
 /**

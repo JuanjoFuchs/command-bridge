@@ -36,7 +36,19 @@ classifiers = [
 dependencies = [
     "aiohttp>=3.9",
     "numpy>=1.24",
-    "faster-whisper>=1.0",
+    # 1.2.1 is the first release shipping silero_vad_v6.onnx, which voicecheck.py runs. Below it the tool
+    # falls back to the energy rule and `doctor` says so, but that's the bug this check fixes.
+    "faster-whisper>=1.2.1",
+    # OS change notifications for the canvas folder watcher (spec 055): ReadDirectoryChangesW on
+    # Windows, inotify / FSEvents elsewhere, instead of stat-scanning every lane folder 5x a second.
+    "watchdog>=4.0",
+    # The OS connection table and process tree, for the page harnesses in scripts/ (netstat's text is translated on
+    # a non-English Windows). A small wheel with no native runtime of its own; core, not an extra (vela, 2026-11-14).
+    "psutil>=5.9",
+    # Screen capture for `still --source screen` (vision slice 1, vela 2026-11-15): a pure-Python ctypes grabber with
+    # multi-monitor geometry and its own PNG writer, so no Pillow. PINNED: it reads his screen, so an upgrade is a
+    # decision, not a drift. Installed into his venv only at merge, after mizar's PASS (as psutil went in).
+    "mss==10.2.0",
 ]
 
 [project.optional-dependencies]
@@ -76,6 +88,9 @@ turn = ["onnxruntime>=1.17", "transformers>=4.40"]
 all = ["piper-tts>=1.6", "kokoro-onnx>=0.4", "sherpa-onnx>=1.10", "onnxruntime>=1.17", "transformers>=4.40"]
 dev = [
     "build>=1.0.0",
+    # Property tests (tests/test_props_*.py): the turn log's exactly-once contract and lane routing,
+    # stated as rules and searched for counterexamples rather than pinned to hand-picked rows.
+    "hypothesis>=6.100",
     "playwright>=1.40",
     "pytest>=8.0",
     # Reads .github/workflows/release.yml, so the gate keeping a red suite off PyPI is asserted
@@ -102,7 +117,8 @@ include = ["command_bridge*"]
 # in, and the failure mode is the entire user interface returning 500 while every test on a
 # developer's machine passes.
 [tool.setuptools.package-data]
-command_bridge = ["web/*.html"]
+# The vendored libraries are the same kind of data: the canvas draws nothing properly without them.
+command_bridge = ["web/*.html", "web/vendor/*", "web/vendor/*/*"]
 
 [tool.ruff]
 line-length = 100

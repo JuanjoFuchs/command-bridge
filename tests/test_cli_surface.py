@@ -85,7 +85,9 @@ def test_the_variables_that_cannot_be_settings_are_still_documented():
 def test_describe_carries_exit_codes_and_the_error_shape():
     """An agent branches on the exit code before it parses anything, so the codes have to be
     part of the published contract, not folklore."""
-    assert set(cli.DESCRIBE["exit_codes"]) == {"0", "1", "2", "3"}
+    # 5: a superseded watch (2026-11-13), so an agent re-arming in the turn it reads a result can skip it.
+    # 4: a planned restart (2026-11-14), so a consumer keeps its lanes instead of reading "no server".
+    assert set(cli.DESCRIBE["exit_codes"]) == {"0", "1", "2", "3", "4", "5"}
     assert set(cli.DESCRIBE["errors"]) == {"error", "code", "remedy"}
 
 
@@ -295,7 +297,7 @@ def test_reading_the_log_of_an_idle_session_is_success_not_failure(capsys, tmp_s
     """A quiet tunnel is the normal state, and an agent that treats it as an error stops
     listening."""
     code, payload, _ = run(["turns", "--session", "quiet"], capsys)
-    assert code == cli.EXIT_OK and payload["count"] == 0
+    assert code == cli.EXIT_OK and payload["turns"] == []
 
 
 # ------------------------------------------------------------------- doctor

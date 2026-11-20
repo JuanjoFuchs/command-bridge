@@ -56,15 +56,15 @@ one, which is what makes silent enrolment viable.
 Worth noting: the agent's own synthesized replies score 0.00-0.16, so the tunnel cannot mistake
 itself for him even when echo cancellation lets its own voice back in."""
 
-STRANGER_MAX = 0.15
+STRANGER_MAX = config.WINDOW_STRANGER_MAX
 """At or below this, the speaker is CONFIDENTLY not the owner — enough to overrule the
-conversation window, and nothing else.
+conversation window, and nothing else. The number and the replay behind it: config.WINDOW_STRANGER_MAX.
 
 The same measurements that set AUTO_THRESHOLD bound this one from the other side: three other
 human speakers scored 0.035, 0.055 and 0.096, and the agent's own synthesized voice 0.000-0.132,
 while the owner's worst genuine score was 0.711 on a full turn (and 0.20 on a one-second
-fragment). 0.15 sits above every impostor ever measured here and far below any genuine score,
-which leaves the whole 0.15-0.50 band as "unsure" — and unsure keeps its attention.
+fragment). It sits above every impostor ever measured here and far below any genuine full turn,
+which leaves the band up to 0.50 as "unsure" — and unsure keeps its attention.
 
 **This is the ONE case where identity may withhold attention, and it is deliberately narrow.**
 It cannot override a spoken wake phrase; it only overrides the conversation window, which is an
@@ -74,7 +74,7 @@ Found live on 2026-08-07 when another person nearby speaking landed as an addres
 
 Why this does not reopen the false-negative risk the additive rule was protecting against: being
 ignored mid-sentence requires the gate to be confident you are a stranger, and the margin between
-0.15 and a genuine 0.711 is the same 5x that makes the positive direction safe.
+this and a genuine 0.711 is the same 3-5x that makes the positive direction safe.
 """
 
 ENROLL_MIN_SECONDS = 1.0
@@ -83,6 +83,11 @@ ENROLL_MIN_SECONDS = 1.0
 MAX_CENTROID_COUNT = 200
 """Cap the running-average weight so the print keeps adapting to how he sounds *now* — a cold,
 a different headset, a new room — instead of being frozen by its first hundred samples."""
+
+
+PROFILE_MIN = 10
+"""A microphone's profile (spec 066) joins matching once it holds this many confirmed turns. Until then the
+older `all` centroid carries him, so one noisy turn can't become a print."""
 
 
 def gallery_path() -> str:
@@ -173,6 +178,15 @@ class Embedder:
             return None
         if samples.size < int(sample_rate * ENROLL_MIN_SECONDS):
             return None
+        # AT MOST THE MIDDLE N SECONDS when COMMAND_BRIDGE_VOICEPRINT_MAX_S is set (0 = whole): the
+        # extractor's memory pool keeps the size of the longest audio it embeds, so one long turn held
+        # the server's memory up until a restart (measured 2026-11-13). Never under ENROLL_MIN_SECONDS: live
+        # turns ENROLL into his gallery, and a shorter cut would teach it from fragments (mizar).
+        max_s = config.voiceprint_max_s()
+        cap = int(sample_rate * max(max_s, ENROLL_MIN_SECONDS)) if max_s > 0 else 0
+        if 0 < cap < samples.size:
+            start = (samples.size - cap) // 2
+            samples = samples[start:start + cap]
         with self._lock:
             ex = self._ensure()
             stream = ex.create_stream()
@@ -183,43 +197,76 @@ class Embedder:
             return np.asarray(ex.compute(stream), dtype=np.float32)
 
 
-def enroll(name: str, embedding, path: str | None = None) -> dict:
-    """Merge an embedding into `name`'s running centroid and return that speaker's record."""
-    if embedding is None:
-        return {}
-    data = _load(path)
-    rec = data["speakers"].get(name)
-    vec = np.asarray(embedding, dtype=np.float32)
-    if rec is None:
-        rec = {"centroid": vec.tolist(), "count": 1}
+def _merge(rec: dict | None, vec: np.ndarray) -> dict:
+    """One running centroid, with its count and time."""
+    if rec is None or "centroid" not in rec:
+        rec = {**(rec or {}), "centroid": vec.tolist(), "count": 1}
     else:
         prev = np.asarray(rec["centroid"], dtype=np.float32)
         n = min(int(rec.get("count", 1)), MAX_CENTROID_COUNT)
         rec["centroid"] = ((prev * n + vec) / (n + 1)).tolist()
         rec["count"] = int(rec.get("count", 1)) + 1
     rec["updated"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    return rec
+
+
+def enroll(name: str, embedding, path: str | None = None, profile: str | None = None) -> dict:
+    """Merge an embedding into `name`'s running centroid, or into that one microphone's profile (spec 066),
+    and return the record it went into. A record from before profiles keeps its centroid as the profile `all`."""
+    if embedding is None:
+        return {}
+    data = _load(path)
+    rec = data["speakers"].get(name)
+    vec = np.asarray(embedding, dtype=np.float32)
+    if profile:
+        rec = rec if rec is not None else {}
+        profiles = rec.setdefault("profiles", {})
+        profiles[profile] = _merge(profiles.get(profile), vec)
+        data["speakers"][name] = rec
+        _save(data, path)
+        return profiles[profile]
+    rec = _merge(rec, vec)
     data["speakers"][name] = rec
     _save(data, path)
     return rec
 
 
+def match_profile(embedding, path: str | None = None) -> tuple[str | None, float, str | None]:
+    """Best (name, similarity, profile) across every speaker's every profile, or (None, 0.0, None). A profile
+    with fewer than PROFILE_MIN samples doesn't count yet: one noisy turn is not a print."""
+    if embedding is None:
+        return None, 0.0, None
+    data = _load(path)
+    best, best_sim, best_profile = None, 0.0, None
+    for name, rec in data.get("speakers", {}).items():
+        options = [("all", rec)] if "centroid" in rec else []
+        options += [(p, r) for p, r in rec.get("profiles", {}).items() if int(r.get("count", 0)) >= PROFILE_MIN]
+        for prof, r in options:
+            sim = cosine(embedding, np.asarray(r["centroid"], dtype=np.float32))
+            if sim > best_sim:
+                best, best_sim, best_profile = name, sim, prof
+    return best, best_sim, best_profile
+
+
+def has_print(name: str, path: str | None = None) -> bool:
+    """Does `name` have a print `match_profile` would count (a centroid, or a profile of PROFILE_MIN samples or more)?
+    Not 'did anyone match': a voice scoring 0 or less against him also matches nobody (mizar on 8811dfe)."""
+    rec = _load(path).get("speakers", {}).get(name) or {}
+    return "centroid" in rec or any(int(r.get("count", 0)) >= PROFILE_MIN for r in rec.get("profiles", {}).values())
+
+
 def match(embedding, path: str | None = None) -> tuple[str | None, float]:
     """Best (name, similarity) in the gallery, or (None, 0.0)."""
-    if embedding is None:
-        return None, 0.0
-    data = _load(path)
-    best, best_sim = None, 0.0
-    for name, rec in data.get("speakers", {}).items():
-        sim = cosine(embedding, np.asarray(rec["centroid"], dtype=np.float32))
-        if sim > best_sim:
-            best, best_sim = name, sim
-    return best, best_sim
+    name, sim, _ = match_profile(embedding, path)
+    return name, sim
 
 
 def known(path: str | None = None) -> list[dict]:
     data = _load(path)
     return [
-        {"name": n, "count": r.get("count", 0), "updated": r.get("updated")}
+        {"name": n, "count": r.get("count", 0), "updated": r.get("updated"),
+         "profiles": {p: {"count": v.get("count", 0), "updated": v.get("updated")}
+                      for p, v in sorted(r.get("profiles", {}).items())}}
         for n, r in sorted(data.get("speakers", {}).items())
     ]
 
@@ -269,6 +316,7 @@ def enroll_from_wav(
     channel: int = 0,
     max_windows: int = 25,
     gallery: str | None = None,
+    profile: str | None = None,
 ) -> dict[str, int]:
     """Learn a voice from one recording's channel. Returns `{windows, enrolled}`.
 
@@ -301,7 +349,7 @@ def enroll_from_wav(
     for w_ in windows:
         emb = embedder.embed(np.ascontiguousarray(w_))
         if emb is not None:
-            enroll(name, emb, path=gallery)
+            enroll(name, emb, path=gallery, profile=profile)
             enrolled += 1
     return {"windows": len(windows), "enrolled": enrolled}
 

@@ -56,8 +56,14 @@ def test_a_played_receipt_is_recorded_for_the_lane_that_spoke_it(state):
     state.lanes.switch("atlas")
     clip = asyncio.run(server._speak(state, "tests are green", None, lane="atlas"))
     _played(state, clip["id"])
-    assert state.lane_played["atlas"] == [
-        {"clip": clip["id"], "text": "tests are green", "played_at": state.lane_played["atlas"][0]["played_at"]}]
+    # The fields this test is about, not dict equality: a receipt also carries `played_on` (heard_via, where he
+    # heard it), and equality broke on main when that field arrived (mizar's triage, vela 10:26, item 6).
+    recs = state.lane_played["atlas"]
+    assert len(recs) == 1, recs
+    rec = recs[0]
+    assert rec["clip"] == clip["id"] and rec["text"] == "tests are green"
+    assert isinstance(rec["played_at"], float)
+    assert "played_on" in rec, "where he heard it rides every receipt"
     assert "magnus" not in state.lane_played            # another lane is told nothing
     assert clip["id"] not in state.clip_text             # the text is handed over, not kept forever
 
@@ -83,12 +89,14 @@ def test_a_clip_that_played_to_the_end_carries_no_cut(state):
 
 
 def test_the_watch_next_leads_with_the_cut_clip():
+    import types
+
     from command_bridge import cli
-    result = {"next": "run `command-bridge watch --since 5`",
+    result = {"next": "command-bridge watch --lane atlas --since 5",
               "played": [{"clip": "c1", "text": "x", "cut": "barge_in", "heard_s": 1.8, "duration_s": 9.3}]}
-    cli._lead_next_with_reissue(result, "atlas")
-    assert result["next"].startswith("NOTE — 1 clip of yours WAS CUT OFF (he talked over it after 1.8s of 9.3s")
-    assert result["next"].endswith("run `command-bridge watch --since 5`")
+    cli._lead_next_with_reissue(result, types.SimpleNamespace(session="main", lane="atlas"))
+    assert result["next"] == 'command-bridge say --lane atlas --now "…"'
+    assert result["next_why"].startswith("1 clip of yours WAS CUT OFF (he talked over it after 1.8s of 9.3s")
 
 
 def test_the_shell_marks_a_barge_in_before_it_stops_the_clip():

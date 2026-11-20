@@ -194,7 +194,19 @@ def test_show_accepts_a_bare_frame_id(monkeypatch):
 
     cli.cmd_say(_args("see [point:#bar-0]Q3", show="plan"))
 
-    assert ops[0] == ("look", {"id": "plan", "all": False}, "magnus")
+    assert ops[0] == ("look", {"id": "plan", "all": False, "clip": True}, "magnus")
+
+
+def test_show_without_marks_still_brings_the_frame_on_screen(monkeypatch):
+    """JJ, 2026-10-15: "whenever you say something, you want to show something, you need to open the
+    canvas and focus whatever you wanted to see" — `say --show` was silently ignored without marks."""
+    ops = []
+    _stub_say(monkeypatch, {"running": True})
+    _stub_cue(monkeypatch, {"ok": True}, ops)
+
+    cli.cmd_say(_args("here is the board", show="week-kanban"))
+
+    assert ops == [("look", {"id": "week-kanban", "all": False, "clip": True}, "magnus")]
 
 
 def test_a_deixis_say_without_show_asks_the_cue_for_no_camera_move(monkeypatch):
@@ -208,6 +220,8 @@ def test_a_deixis_say_without_show_asks_the_cue_for_no_camera_move(monkeypatch):
 
 
 def test_a_bad_show_source_refuses_before_a_word_is_spoken(monkeypatch):
+    monkeypatch.setattr(cli, "_canvas_view", lambda session: None)   # reads what he sees, says nothing
+    monkeypatch.setattr(cli, "_stamp_cli_refusal", lambda a, r: None)  # writes the refusal down, says nothing
     monkeypatch.setattr(cli, "_request",
                         lambda *a, **k: pytest.fail("a bad --show must refuse before speaking"))
 
@@ -221,6 +235,8 @@ def test_a_show_file_outside_the_lane_folder_is_refused_with_where_to_write_it(m
     (that copy was the duplication the spec removed) — it is refused, naming the folder."""
     f = tmp_path / "scratch.mmd"
     f.write_text("graph TD; a-->b", encoding="utf-8")
+    monkeypatch.setattr(cli, "_canvas_view", lambda session: None)   # reads what he sees, says nothing
+    monkeypatch.setattr(cli, "_stamp_cli_refusal", lambda a, r: None)  # writes the refusal down, says nothing
     monkeypatch.setattr(cli, "_request",
                         lambda *a, **k: pytest.fail("a bad --show must refuse before speaking"))
 
@@ -262,6 +278,8 @@ def test_no_words_degrades_to_estimated_then_immediate_never_a_measured_claim():
 # ============================================================ --now is incompatible with measured timing
 
 def test_marks_with_now_are_refused_because_now_returns_before_the_schedule(monkeypatch):
+    monkeypatch.setattr(cli, "_canvas_view", lambda session: None)   # reads what he sees, says nothing
+    monkeypatch.setattr(cli, "_stamp_cli_refusal", lambda a, r: None)  # writes the refusal down, says nothing
     monkeypatch.setattr(cli, "_request", lambda *a, **k: pytest.fail("must refuse before speaking"))
 
     out = cli.cmd_say(_args("point [point:#x]there", now=True))

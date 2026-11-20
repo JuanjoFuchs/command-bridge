@@ -43,6 +43,8 @@ def hermetic_settings(tmp_path, monkeypatch):
     """
     monkeypatch.setenv("COMMAND_BRIDGE_ENV_FILE", str(tmp_path / "no-such.env"))
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path / "sessions"))
+    # nor the machine's real agent-state file: a test that wants one writes it and points here
+    monkeypatch.setenv("COMMAND_BRIDGE_AGENT_STATE_FILE", str(tmp_path / "no-agent-state.json"))
     before = {k: v for k, v in os.environ.items() if k.startswith("COMMAND_BRIDGE_")}
     config._LOAD_REPORT = {}
     yield
@@ -51,6 +53,50 @@ def hermetic_settings(tmp_path, monkeypatch):
             del os.environ[key]
     os.environ.update(before)
     config._LOAD_REPORT = {}
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "voice_check: run with the real COMMAND_BRIDGE_VOICE_CHECK, so the test may "
+                                       "warm its ONNX model (a model load, heavy); a light run deselects them with "
+                                       "-m 'not voice_check'")
+
+
+@pytest.fixture(autouse=True)
+def voice_check_off(request, monkeypatch):
+    """No test warms the voice-check ONNX model unless it asks (procyon, 2026-11-14; vela 14:02). `cmd_doctor` and
+    the server's voice check call `VoiceModel().warm()`, a model load on the CPU, so a "light" run that reached a
+    full doctor (test_download.py, test_serve_url_handoff.py) was a heavy run on his working machine. A test that
+    needs the real setting carries `@pytest.mark.voice_check`."""
+    if request.node.get_closest_marker("voice_check") is None:
+        monkeypatch.setenv("COMMAND_BRIDGE_VOICE_CHECK", "0")
+
+
+@pytest.fixture(autouse=True)
+def fresh_board(monkeypatch):
+    """The board's 1 s cache is reset, so no test inherits another's board."""
+    from command_bridge import fleet
+    monkeypatch.setattr(fleet, "_CACHE", {"ts": 0.0, "hours": None, "data": None})
+
+
+@pytest.fixture(autouse=True, scope="module")
+def no_canvas_subscriber_left_behind():
+    """A test module must leave the canvas's `/events` subscribers as it found them (mizar, 2026-11-13).
+
+    Page tests run the canvas app on a loop they stop at module teardown; stopped without cancelling its tasks,
+    the `/events` handler never reached the `finally` that removes its queue, so each such module left one
+    behind and a later test counting subscribers failed only after them. Module scope because a module-scoped
+    server's handler legitimately lives until that module's teardown, which runs before this check (autouse
+    fixtures are set up first, so torn down last). Fix a failure here with `tests.aio_loop.stop_loop`."""
+    from command_bridge.canvas import server as canvas
+
+    # Counted as the publisher counts them: a stream's end marks its queue dead, and the count drops it.
+    before = canvas.subscriber_count()
+    yield
+    after = canvas.subscriber_count()
+    if after > before:
+        del canvas._subscribers[before:]          # so one leaker doesn't fail every module after it
+        pytest.fail(f"this module left {after - before} canvas /events subscriber(s) behind "
+                    f"({before} -> {after}): stop its server loop with tests.aio_loop.stop_loop", pytrace=False)
 
 
 @pytest.fixture(autouse=True)
@@ -72,6 +118,21 @@ def no_live_tunnel(monkeypatch):
 
     monkeypatch.setattr(cli, "_ngrok_fronts", lambda port: None)
     monkeypatch.delenv("COMMAND_BRIDGE_PUBLIC_URL", raising=False)
+    # An asserted front is checked live by the server (a GET of its /health): never from a test. "Not answering" unless
+    # a test says, and no server result left over from another test.
+    if hasattr(cli, "_front_check"):
+        monkeypatch.setattr(cli, "_front_check", lambda url: False)
+    # ...and `doctor`'s own live probe of it (a DNS lookup of the front's name): never from a test either.
+    if hasattr(cli, "_front_resolves"):
+        monkeypatch.setattr(cli, "_front_resolves", lambda url: False)
+    # ...nor ask the real Tailscale, nor open a TLS connection to a tailnet IP
+    if hasattr(cli, "_tailscale_ips"):
+        monkeypatch.setattr(cli, "_tailscale_ips", lambda host: None)
+    if hasattr(cli, "_pinned_health"):
+        monkeypatch.setattr(cli, "_pinned_health", lambda host, ip, port: False)
+    from command_bridge import server as _server
+    if hasattr(_server, "FRONT_CHECK"):
+        monkeypatch.setattr(_server, "FRONT_CHECK", {})
 
 
 @pytest.fixture(autouse=True)
@@ -88,7 +149,8 @@ def draw_shots(monkeypatch):
     from command_bridge.canvas import server as canvas
 
     calls: list = []
-    monkeypatch.setattr(canvas, "_spawn_draw_shot", lambda lane, out: calls.append((lane, out)))
+    monkeypatch.setattr(canvas, "_spawn_draw_shot",
+                        lambda lane, out, session=None: calls.append((lane, out)))
     return calls
 
 

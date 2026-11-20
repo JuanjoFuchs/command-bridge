@@ -173,9 +173,10 @@ class TurnDetector:
         return self.describe()
 
     def describe(self) -> dict:
+        have = installed()   # once: it is two file checks, and /status asks this every call (spec 056)
         return {
-            "installed": installed(),
-            "available": self.unavailable_reason is None and installed(),
+            "installed": have,
+            "available": self.unavailable_reason is None and have,
             "reason": self.unavailable_reason,
             "threshold": self.threshold,
             "calls": self.calls,

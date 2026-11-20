@@ -31,7 +31,9 @@ class _Seen(Exception):
 @pytest.fixture
 def state(monkeypatch, tmp_path):
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
-    return server.TunnelState("t", token=None)
+    st = server.TunnelState("t", token=None)
+    st.channel_open = True   # a closed channel drops every frame (test_audio_privacy_gate.py)
+    return st
 
 
 def _hello(state, ws, rate):

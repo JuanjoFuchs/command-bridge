@@ -75,8 +75,9 @@ def test_the_version_badge_renders_only_a_dotted_version():          # AC4, FR8
     ok = re.compile(rule.replace("\\\\", "\\"))
     assert ok.match("0.4.0") and ok.match("1.2")
     assert not ok.match("0.4.0<img src=x>") and not ok.match("") and not ok.match("v1")
-    # never innerHTML; the path word (spec 034 FR7) only from a fixed pair
-    assert 'el.textContent = "v" + v + (via === "home" || via === "tunnel" ? " · " + via : "");' in PAGE
+    # never innerHTML; the path word (spec 034 FR7, spec 049 FR6) only from a fixed list
+    assert 'const VIAS = ["home", "ngrok", "tailscale", "tunnel"];' in PAGE
+    assert 'el.textContent = "v" + v + (VIAS.includes(via) ? " · " + via : "");' in PAGE
 
 
 def test_the_app_has_one_title_and_follows_the_system_theme():       # AC5, FR2

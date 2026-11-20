@@ -40,8 +40,8 @@ def test_the_held_guidance_still_leads_with_do_not_repeat(monkeypatch, capsys):
     """The nudge is an ADDITION, not a replacement: the original held-clip guidance — it is not
     lost, do not repeat it, keep waiting — must survive intact."""
     payload = _say(monkeypatch, capsys)
-    assert "HELD" in payload["next"]
-    assert "Do not repeat" in payload["next"]
+    assert "HELD" in payload["next_why"]
+    assert "Do not repeat" in payload["next_why"]
 
 
 def test_the_describe_prompts_when_to_use_intent():

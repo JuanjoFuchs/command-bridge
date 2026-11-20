@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import colorsys
 import itertools
+import re
 from collections.abc import Iterable
 
 
@@ -30,8 +31,31 @@ def _palette() -> list[str]:
 PALETTE = _palette()
 
 
-def _lab(hex_colour: str) -> tuple[float, float, float]:
-    h = hex_colour.strip().lstrip("#")
+_HEX = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
+
+
+def hex_colour(value: object) -> str | None:
+    """THE one colour rule: `#rgb` or `#rrggbb`, nothing else (spec 029 NFR1: colour is arithmetic on hex), and
+    the colour trimmed of surrounding whitespace (CSS paints ' #abc ', so a stray space must not recolour a lane:
+    mizar, vela 14:24); None for anything else. Every reader of a hue uses it (the roster in config.lane_colors,
+    resolve, clashes, doctor), so a colour on the page is always one that was compared. Before, the rule was
+    whatever `_lab` happened to parse: `abc`, `#fffff`, `#fffffff` and `#+f+f+f` passed, and `red` was skipped by
+    `clashes` but still painted (procyon, 2026-11-14)."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value if _HEX.fullmatch(value) else None
+
+
+def is_hex(value: object) -> bool:
+    return hex_colour(value) is not None
+
+
+def _lab(colour: str) -> tuple[float, float, float]:
+    trimmed = hex_colour(colour)
+    if trimmed is None:
+        raise ValueError(f"not a #rgb or #rrggbb colour: {colour!r}")
+    h = trimmed[1:]
     if len(h) == 3:
         h = "".join(c * 2 for c in h)
     rgb = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
@@ -49,17 +73,9 @@ def _lab(hex_colour: str) -> tuple[float, float, float]:
 
 
 def delta_e(a: str, b: str) -> float:
-    """CIE76 distance between two hex colours. Raises ValueError on a non-hex string."""
+    """CIE76 distance between two hex colours. Raises ValueError on anything `is_hex` rejects."""
     la, lb = _lab(a), _lab(b)
     return sum((p - q) ** 2 for p, q in zip(la, lb, strict=True)) ** 0.5
-
-
-def _is_hex(value: str) -> bool:
-    try:
-        _lab(value)
-        return True
-    except (ValueError, IndexError):
-        return False
 
 
 def resolve(lanes: Iterable[str], roster: dict[str, str],
@@ -72,13 +88,13 @@ def resolve(lanes: Iterable[str], roster: dict[str, str],
     assigned = dict(assigned)
     colours: dict[str, str] = {}
     for name in lanes:
-        if roster.get(name):
-            colours[name] = roster[name]
+        # A roster hue the rule rejects is no hue at all: the lane takes an assigned one, so it is painted in a
+        # colour that was compared (doctor names the bad hue for fixing in the roster).
+        own = hex_colour(roster.get(name)) or hex_colour(assigned.get(name))
+        if own:
+            colours[name] = own
             continue
-        if name in assigned and _is_hex(assigned[name]):
-            colours[name] = assigned[name]
-            continue
-        taken = [c for c in list(roster.values()) + list(assigned.values()) if _is_hex(c)]
+        taken = [c for c in list(roster.values()) + list(assigned.values()) if is_hex(c)]
         best = max(PALETTE, key=lambda c: min((delta_e(c, t) for t in taken), default=1e9))
         assigned[name] = best
         colours[name] = best
@@ -90,7 +106,7 @@ def clashes(colours: dict[str, str], min_de: float) -> list[dict]:
     repainted: a roster clash is fixed in the roster."""
     out = []
     for (a, ca), (b, cb) in itertools.combinations(colours.items(), 2):
-        if not (_is_hex(ca) and _is_hex(cb)):
+        if not (is_hex(ca) and is_hex(cb)):
             continue
         d = delta_e(ca, cb)
         if d < min_de:

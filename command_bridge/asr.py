@@ -19,6 +19,7 @@ unit-testable without faster-whisper installed.
 """
 from __future__ import annotations
 
+import gc
 import sys
 import threading
 from collections import deque
@@ -166,6 +167,9 @@ class UtteranceBuffer:
         self._buf = np.zeros(0, dtype=np.float32)
         self._trailing_silence = 0
         self._seen_speech = False
+        self._voiced_samples = 0
+        """Samples in windows over the threshold, this utterance. See `speech_confirmed`."""
+        self.confirm_samples = int(sr * config.SPEECH_CONFIRM_MS / 1000)
         self._total_fed = 0
         self._utterance_start_sample = 0
         self._buf_start_total = 0
@@ -184,6 +188,15 @@ class UtteranceBuffer:
         """Samples trimmed off the FRONT of the buffer in the last utterance `feed` returned (the
         silent runway before speech). A piece committed mid-turn is indexed in buffer samples, so
         this is what maps its end into the returned utterance."""
+        self.last_speech_s = 0.0
+        """Seconds from his first sound to his last in the utterance `feed` just returned: no preroll and
+        no end-of-utterance silence. `t_end - t_start` holds both."""
+
+    @property
+    def speech_threshold(self) -> float:
+        """The level a 20 ms window must reach to count as speech right now (the room's measured floor times the
+        margin). The server decides which socket holds the floor with this same rule (server._floor_admits)."""
+        return self._threshold
 
     @property
     def seconds_buffered(self) -> float:
@@ -255,6 +268,22 @@ class UtteranceBuffer:
         because … you haven't read what I … have just said or I am saying")."""
         return self._seen_speech
 
+    @property
+    def speech_confirmed(self) -> bool:
+        """The open utterance holds SPEECH_CONFIRM_MS of voiced audio — enough that it is a person
+        talking and not a click. `speech_active` / `utterance_open` stay the raw segmenter state
+        (the lane latch and turn boundaries read them); what gates a reply reads this as well."""
+        return self._seen_speech and self._voiced_samples >= self.confirm_samples
+
+    @property
+    def voiced_samples(self) -> int:
+        """Samples in windows over the threshold, this utterance."""
+        return self._voiced_samples
+
+    @property
+    def buffered_samples(self) -> int:
+        return self._buf.size
+
     def feed(self, samples: np.ndarray) -> tuple[np.ndarray, float, float] | None:
         """Add audio. Returns `(samples, t_start, t_end)` when an utterance completes."""
         if samples is None or samples.size == 0:
@@ -274,6 +303,7 @@ class UtteranceBuffer:
                     self._utterance_start_sample = self._total_fed + i
                 self._seen_speech = True
                 self._trailing_silence = 0
+                self._voiced_samples += chunk.size
             elif self._seen_speech:
                 self._trailing_silence += chunk.size
 
@@ -351,19 +381,38 @@ class UtteranceBuffer:
             # value was almost always None by the time anything read it.
             return None
 
-        out = self._buf
-        t_start = self._utterance_start_sample / float(self.sr)
-        t_end = self._total_fed / float(self.sr)
         # Read the trailing-silence count BEFORE resetting — _reset_buffer() zeroes it, and
         # measuring the whole buffer instead of just the speech lets a 50 ms click through
         # as a turn (regression: test_a_click_shorter_than_the_minimum_is_discarded).
-        trailing = self._trailing_silence if ended else 0
+        return self._close(self._buf, self._trailing_silence if ended else 0, self._total_fed)
+
+    def close_on_voice(self, voice_end: int) -> tuple[np.ndarray, float, float] | None:
+        """Close the open utterance where his voice stopped; the noise after it isn't part of his turn
+        (JJ, 2026-11-08). `voice_end` is a buffer index, from the voice check."""
+        if not self._seen_speech:
+            return None
+        self.last_end_reason = "voice-stopped"
+        end = min(self._buf.size, voice_end + int(self.sr * config.VOICE_CLOSE_TAIL_MS / 1000))
+        return self._close(self._buf[:end], 0, self._buf_start_total + end)
+
+    def _close(self, out: np.ndarray, trailing: int, end_total: int) -> tuple[np.ndarray, float, float] | None:
+        """Hand off `out` as the finished utterance and start the next one; None if it was no turn."""
+        t_start = self._utterance_start_sample / float(self.sr)
+        t_end = end_total / float(self.sr)
         buf_start = self._buf_start_total          # capture BEFORE reset overwrites it
         onset = self._utterance_start_sample - buf_start
         self._reset_buffer()
 
-        speech_samples = out.size - trailing
-        if speech_samples < self.min_samples or is_silent(out, self.silence_floor):
+        # BOTH TESTS MEASURE THE SPEECH, NOT THE BUFFER (2026-10-28). The buffer also holds the silent
+        # run-up since the last turn (up to MAX_UTTERANCE_MS), and measuring that with it went wrong
+        # both ways: soft speech after a quiet stretch averaged below the floor and was thrown away
+        # (turn 16295's continuation, 2026-10-27: JJ, "Somehow the transcription didn't pick that
+        # up"), and a click after one counted the run-up as its length and became a turn. Spec 027
+        # fixed the same averaging for pieces (`has_speech`); this is the whole turn.
+        speech_end = out.size - trailing
+        self.last_speech_s = max(0, speech_end - max(0, onset)) / float(self.sr)
+        span = out[max(0, onset - self.preroll_samples):speech_end]
+        if speech_end - max(0, onset) < self.min_samples or is_silent(span, self.silence_floor):
             return None  # too short, or nothing but noise — not a turn
 
         # Trim the silent runway ahead of speech. Measured 2026-07-29: the first utterance of a
@@ -385,11 +434,18 @@ class UtteranceBuffer:
         self._buf = np.zeros(0, dtype=np.float32)
         self._trailing_silence = 0
         self._seen_speech = False
+        self._voiced_samples = 0
         # Per-UTTERANCE, not per-session: the extension budget and the ask-rate limiter both
         # have to start fresh, or one long thought would spend the budget for every turn after it.
         self._extended_samples = 0
         self._last_asked_silence = -10**9
         self._buf_start_total = self._total_fed
+
+    def discard(self) -> None:
+        """Drop whatever is buffered, unheard: the mute's path (2026-10-29). Unlike `flush`, nothing is
+        returned, so the words in flight can never become a turn."""
+        self.last_cut = 0
+        self._reset_buffer()
 
     def flush(self) -> tuple[np.ndarray, float, float] | None:
         """End of stream: emit whatever is buffered if it looks like speech."""
@@ -422,6 +478,15 @@ def parakeet_files(d: str) -> dict[str, str]:
 def _add_cuda_dll_dirs() -> int:
     """See `config.add_cuda_dll_dirs` (spec 041); a name here so tests can stub it."""
     return config.add_cuda_dll_dirs()
+
+
+LENT_NOTE = "GPU lent: on the cpu int8 model until `command-bridge gpu restore`"
+
+
+def cpu_override_note(why: str | None) -> str:
+    """`provider_note` while the recognizer is held on the CPU: a lend says "GPU lent"; any other reason (a
+    failed GPU recycle's fallback, vela 2026-11-13) says what happened instead, since nothing was lent."""
+    return f"on the cpu int8 model: {why}" if why else LENT_NOTE
 
 
 def _sherpa_has_cuda() -> bool:
@@ -481,11 +546,15 @@ class Recognizer:
         self.device = device
         self.compute_type = compute_type
         self._model = None
-        self._hotwords = ""  # set by _ensure_parakeet; "" means no biasing / preview streams
+        self._biased = False  # set by _ensure_parakeet: beam search + bpe.vocab, so final decodes take hotwords
         # Spec 041: the provider the model ACTUALLY loaded on (cuda can fall back to cpu), and why
         # when it did. None until the model loads.
         self.provider_effective: str | None = None
         self.provider_note: str | None = None
+        # Spec 053: "cpu" while the GPU is lent to another process, else None (the configured one).
+        self._provider_override: str | None = None
+        # Why the override is "cpu" when it ISN'T a lend (a failed GPU recycle's fallback); None = lent.
+        self._provider_why: str | None = None
         # One recognizer, potentially two callers: the live partial preview and the real
         # end-of-utterance transcription, both dispatched to a thread pool. Neither
         # sherpa-onnx nor faster-whisper promises thread safety on a shared model, and
@@ -516,11 +585,11 @@ class Recognizer:
             files = parakeet_files(d)
             encoder, decoder, joiner, tokens = (files[k] for k in ("encoder", "decoder", "joiner", "tokens"))
             threads = config.asr_threads()
-            # CONTEXTUAL BIASING, opt-in and gated on config.parakeet_hotwords() — see there for
-            # why (bpe.vocab, phrases, modified_beam_search) must line up. When it returns None the
+            # CONTEXTUAL BIASING, opt-in and gated on config.parakeet_biasing() — see there for
+            # why (bpe.vocab, modified_beam_search) must line up. When it returns None the
             # plain branch runs greedy, byte-identical to before. Measured 2026-08-31.
             #
-            # 🔴 THE HOTWORDS ARE NOT BAKED INTO THE MODEL. They are held on `self._hotwords` and
+            # 🔴 THE HOTWORDS ARE NOT BAKED INTO THE MODEL. The current list (config.hotword_phrases) is
             # applied PER STREAM, on final decodes only — because the live preview transcribes a
             # partial utterance repeatedly, and on a short partial the hotword over-boosts into
             # "Claude Claude Claude" (he saw exactly this in the live window). So the model is built
@@ -531,8 +600,8 @@ class Recognizer:
             provider = config.asr_provider()
             # Force-greedy bypasses hotword biasing, which needs modified_beam_search — documented to
             # hallucinate / return empty ~20% on NeMo TDT (sherpa-onnx#3267) and heavier on CPU than greedy.
-            hw = None if config.asr_force_greedy() else config.parakeet_hotwords()
-            self._hotwords = hw["phrases"] if hw else ""
+            hw = None if config.asr_force_greedy() else config.parakeet_biasing()
+            self._biased = hw is not None
 
             def build(provider, encoder, decoder, joiner, tokens):
                 if hw:
@@ -552,18 +621,27 @@ class Recognizer:
 
             self.provider_note = None
 
-            def on_cpu(why: str):
-                # NEVER A DEAD ASR, AND NEVER A FAKE GPU. Back to the CPU on the int8 model it is
-                # fast on, with the reason in the serve log and on `provider_note`.
-                self.provider_note = f"cuda unavailable, on cpu: {why}"
-                print(f"command-bridge ASR: {self.provider_note}", file=sys.stderr, flush=True)
+            def cpu_model():
+                # The int8 model the CPU is fast on, whatever directory the GPU build lives in.
                 cpu_dir = os.path.join(config.models_dir(),
                                        "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8")
                 cpu = parakeet_files(cpu_dir if os.path.isdir(cpu_dir) else d)
                 self.provider_effective = "cpu"
                 return build("cpu", cpu["encoder"], cpu["decoder"], cpu["joiner"], cpu["tokens"])
 
-            if provider == "cuda" and not _sherpa_has_cuda():
+            def on_cpu(why: str):
+                # NEVER A DEAD ASR, AND NEVER A FAKE GPU. Back to the CPU on the int8 model it is
+                # fast on, with the reason in the serve log and on `provider_note`.
+                self.provider_note = f"cuda unavailable, on cpu: {why}"
+                print(f"command-bridge ASR: {self.provider_note}", file=sys.stderr, flush=True)
+                return cpu_model()
+
+            if self._provider_override == "cpu":
+                # Spec 053: the GPU is lent (to a transcription tool's reprocess), or a GPU recycle's reload
+                # failed and this is its fallback; the note says which.
+                self.provider_note = cpu_override_note(self._provider_why)
+                self._model = cpu_model()
+            elif provider == "cuda" and not _sherpa_has_cuda():
                 self._model = on_cpu("the installed sherpa-onnx is the CPU build (no "
                                      "onnxruntime_providers_cuda.dll); install the +cuda12.cudnn9 wheel")
             elif provider == "cuda":
@@ -595,12 +673,13 @@ class Recognizer:
     def _transcribe_parakeet(self, samples: np.ndarray, final: bool) -> str:
         model = self._ensure_parakeet()
         # Hotwords only on the FINAL decode. The preview passes none, so a short partial cannot
-        # over-boost a hotword — see _ensure_parakeet. `self._hotwords` is "" unless biasing is
-        # configured, in which case the plain create_stream() path is still greedy-equivalent.
-        if final and self._hotwords:
-            stream = model.create_stream(self._hotwords)
-        else:
-            stream = model.create_stream()
+        # over-boost a hotword — see _ensure_parakeet.
+        # Always the CURRENT list (config.hotword_phrases, re-read when the roster or either list changes), so an
+        # agent joining or leaving reaches the next final decode with no restart, and an empty list is a plain
+        # stream, never the list the model was loaded with (mizar, 2026-11-14). `self._biased` says only whether
+        # biasing is on at all: greedy forced, or no bpe.vocab, leaves it False.
+        phrases = config.hotword_phrases() if final and getattr(self, "_biased", False) else ""
+        stream = model.create_stream(phrases) if phrases else model.create_stream()
         stream.accept_waveform(config.TARGET_SR, samples)
         model.decode_stream(stream)
         return stream.result.text or ""
@@ -635,6 +714,21 @@ class Recognizer:
         samples = np.asarray(samples, dtype=np.float32)
         with self._lock:
             return self._run(samples, final=True, piece=piece)
+
+    def set_provider(self, provider: str | None, why: str | None = None) -> None:
+        """Spec 053: rebuild the model on `provider` ("cpu" while the GPU is lent; None = the
+        configured one). Under the model lock, so a decode in flight finishes on the old model and
+        the next runs on the new one. The old session is dropped and collected FIRST, so its GPU
+        memory is free before (and whether or not) the new one loads, and the new one loads here
+        rather than on his next turn. `why` names a cpu move that is NOT a lend (a failed GPU
+        recycle's fallback), so `provider_note` doesn't read "GPU lent" when nothing was lent."""
+        with self._lock:
+            self._model = None
+            self._provider_override = provider
+            self._provider_why = why
+            gc.collect()
+            if self.engine == "parakeet":
+                self._ensure_parakeet()
 
     def try_transcribe(self, samples: np.ndarray) -> str | None:
         """Transcribe only if the model is free; return None if it is busy.

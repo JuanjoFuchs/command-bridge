@@ -12,25 +12,25 @@ from aiohttp import web
 
 from command_bridge import lan, pairing, server
 
-LAN = {"ip": "192.168.1.20", "subnet": "192.168.1.0/24", "port": 8765, "url": "http://192.168.1.20:8765"}
+LAN = {"ip": "192.168.1.169", "subnet": "192.168.1.0/24", "port": 8765, "url": "http://192.168.1.169:8765"}
 
-# A synthetic multi-adapter laptop (Get-NetAdapter shape), the case the rule exists for.
+# THIS PC's adapters on 2026-10-09 (Get-NetAdapter), the case the rule exists for.
 THIS_PC = [
-    {"ip": "169.254.10.1", "prefix": 16, "alias": "Local Area Connection* 4", "medium": 0, "status": ""},
+    {"ip": "169.254.73.243", "prefix": 16, "alias": "Local Area Connection* 4", "medium": 0, "status": ""},
     {"ip": "172.26.80.1", "prefix": 20, "alias": "vEthernet (Default Switch)", "medium": 0, "status": "Up"},
-    {"ip": "169.254.10.2", "prefix": 16, "alias": "Bluetooth Network Connection", "medium": 10,
+    {"ip": "169.254.244.176", "prefix": 16, "alias": "Bluetooth Network Connection", "medium": 10,
      "status": "Disconnected"},
-    {"ip": "169.254.10.3", "prefix": 16, "alias": "Tailscale", "medium": 0, "status": "Up"},
-    {"ip": "169.254.10.4", "prefix": 16, "alias": "Ethernet", "medium": 14, "status": "Disconnected"},
-    {"ip": "192.168.1.20", "prefix": 24, "alias": "Wi-Fi", "medium": 9, "status": "Up"},
-    {"ip": "10.8.0.35", "prefix": 27, "alias": "VPN Adapter", "medium": 0,
+    {"ip": "169.254.83.107", "prefix": 16, "alias": "Tailscale", "medium": 0, "status": "Up"},
+    {"ip": "169.254.142.2", "prefix": 16, "alias": "Ethernet", "medium": 14, "status": "Disconnected"},
+    {"ip": "192.168.1.169", "prefix": 24, "alias": "Wi-Fi", "medium": 9, "status": "Up"},
+    {"ip": "172.22.161.35", "prefix": 27, "alias": "AWS Client VPN TAP-Windows Adapter V9 #1", "medium": 0,
      "status": "Up"},
 ]
 
 
 def test_only_the_wifi_adapter_is_chosen():                                     # AC1
     got = lan.choose(THIS_PC)
-    assert got == {"ip": "192.168.1.20", "prefix": 24, "subnet": "192.168.1.0/24", "alias": "Wi-Fi"}
+    assert got == {"ip": "192.168.1.169", "prefix": 24, "subnet": "192.168.1.0/24", "alias": "Wi-Fi"}
 
 
 def test_no_wifi_means_nothing_never_another_adapter():                        # AC1
@@ -109,7 +109,7 @@ def test_the_token_or_a_device_key_is_served_on_the_lan(env):                  #
 
 def test_a_peer_outside_the_wifi_subnet_is_refused_even_with_the_token(env):   # AC2
     state = server.TunnelState("t", token="tok")
-    for outsider in ("10.0.0.7", "10.8.0.40", "127.0.0.1"):
+    for outsider in ("10.0.0.7", "172.22.161.40", "127.0.0.1"):
         assert _gate(_Req(state, local=LAN["ip"], remote=outsider, query={"token": "tok"})).status == 403
 
 
@@ -153,7 +153,7 @@ class _Mint(_Req):
         super().__init__(state, **kw)
         self._body = body
         self.scheme = "http"
-        self.host = "192.168.1.20:8765"
+        self.host = "192.168.1.169:8765"
 
     async def json(self):
         return self._body
@@ -166,12 +166,12 @@ def test_pairing_carries_the_lan_address(env):                                 #
                             remote="127.0.0.1", query={"token": "tok"})
     body = _json(asyncio.run(server.handle_pair_new(via_tunnel)))
     assert body["lan"] == LAN["url"] and body["base"] == "https://abc.ngrok-free.app"
-    assert "base=https%3A%2F%2Fabc.ngrok-free.app&lan=http%3A%2F%2F192.168.1.20%3A8765&code=" in body["link"]
+    assert "base=https%3A%2F%2Fabc.ngrok-free.app&lan=http%3A%2F%2F192.168.1.169%3A8765&code=" in body["link"]
     # Minted from a page opened over the LAN: no https origin, so the LAN address alone.
-    via_lan: Any = _Mint(state, {"base": "http://192.168.1.20:8765"}, local=LAN["ip"],
+    via_lan: Any = _Mint(state, {"base": "http://192.168.1.169:8765"}, local=LAN["ip"],
                          remote="192.168.1.50", query={"token": "tok"})
     body = _json(asyncio.run(server.handle_pair_new(via_lan)))
-    assert body["base"] is None and body["link"].startswith("commandbridge://pair?lan=http%3A%2F%2F192.168.1.20")
+    assert body["base"] is None and body["link"].startswith("commandbridge://pair?lan=http%3A%2F%2F192.168.1.169")
 
 
 ANDROID = __import__("pathlib").Path(__file__).resolve().parents[1] / "android" / "app"

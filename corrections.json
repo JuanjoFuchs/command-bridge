@@ -1,0 +1,26 @@
+{
+  "_about": "Post-ASR corrections for JJ's MEASURED mishearings (vela 2026-11-15 14:30, from mizar's read-script scoring; beam plus hotwords inserted names he never said, so greedy stays on). Every entry is context-bound: `where` lists the conditions, any one of which lets it fire: start (the turn's first word, after an optional greeting), address (start AND followed by a comma), before:<words> / after:<words> (the next / previous word is one of these; #digit = a number), anywhere (only for a token with no English reading). `unless` (optional) lists conditions of the same kinds that stop it even when a `where` holds. `lane: true` means `to` are roster agents and the one that is UP is used; with none or several up, the raw text stays. Before adding an entry: `command-bridge corrections check` over his logged turns must show it changes no turn that was right (tests/test_corrections.py holds the must-fix and must-not-touch lines).",
+  "entries": [
+    {"id": "mizar", "from": ["measure"], "to": ["Mizar"], "where": ["address"], "lane": true,
+     "why": "read script: 'Measure,' for Mizar. Address only (vela 14:32): 'Measure the latency' is an order."},
+    {"id": "herdr", "from": ["herder"], "to": ["Herdr"], "where": ["address", "after:in,on,open,with,use,in the,on the"],
+     "why": "herdr 0/8 in his turns 11-01..11-14 ('Herder'); herder is also an English word."},
+    {"id": "alcor", "from": ["altar"], "to": ["Alcor"], "where": ["address"], "lane": true,
+     "why": "read script: 'Altar' for Alcor. Directional as measured (mizar on acceea3): one spelling, one agent."},
+    {"id": "altair", "from": ["alter"], "to": ["Altair"], "where": ["address"], "lane": true,
+     "why": "read script: 'alter' for Altair; alter is a verb, so address only, and only with Altair up."},
+    {"id": "mira", "from": ["myra"], "to": ["Mira"], "where": ["start"], "lane": true,
+     "why": "read script: 'Myra' for Mira."},
+    {"id": "genie", "from": ["jeannie"], "to": ["Genie"], "where": ["start"], "lane": true,
+     "why": "read script: 'Jeannie' for Genie."},
+    {"id": "fable", "from": ["fabel"], "to": ["Fable"], "where": ["before:#digit,model"],
+     "why": "read script: 'Fabel' for Fable, the model name. 'Babel' dropped (mizar on acceea3): 'the tower of Babel model' is English."},
+    {"id": "c-drive", "from": ["sea dry"], "to": ["C drive"], "where": ["after:on the,in the,from the,to the,my"],
+     "why": "read script: 'sea dry' for C drive."},
+    {"id": "teams", "from": ["team's"], "to": ["Teams"], "where": ["before:chat,chats,message,messages,meeting,meetings,call,calls,channel,channels"],
+     "unless": ["after:my,our,your,his,her,their,the,a,this,that"],
+     "why": "read script: \"team's\" for Teams; the possessive is real English, so only before a Teams noun, and never after a determiner ('my team's meeting', mizar on acceea3)."},
+    {"id": "claude-code", "from": ["cloudcode"], "to": ["Claude Code"], "where": ["anywhere"],
+     "why": "read script: 'Cloudcode' for Claude Code; no English reading."}
+  ]
+}

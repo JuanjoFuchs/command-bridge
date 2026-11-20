@@ -121,7 +121,7 @@ def test_an_off_lane_return_reports_user_speaking_scoped_to_my_lane(monkeypatch,
     status it read said the mic was hot (session-wide), but that speech was not on magnus's lane."""
     result = _run(monkeypatch, tmp_path, _TALKING_TO_KEPLER, "magnus",
                   speech_max=0.05, timeout=0.6)
-    assert result["user_speaking"] is False, \
+    assert "user_speaking" not in result, \
         "an off-lane watch reported the session-wide flag as if the user were talking to it"
 
 

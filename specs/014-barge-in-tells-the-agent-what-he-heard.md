@@ -1,7 +1,8 @@
 ---
 id: "014"
 title: A barge-in tells the interrupted agent what he heard
-status: pending
+status: in_progress
+evidence: "audit 2026-11-13 (procyon; ACs checked against code, tests not run): built in 81c1357 in a different shape: watch returns played[] with cut barge_in, heard_s and duration_s, and next leads with it, instead of a barge field. FR5 fixed in efcf2cb: a cross-lane barge's stop receipt no longer records a cut, nor deletes the clip it returned to the hold. Outstanding: no AC4 test (barge and turn on one wait); AC2 manual"
 blocked_by: []
 blocks: []
 ---

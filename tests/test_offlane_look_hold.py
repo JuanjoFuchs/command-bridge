@@ -80,7 +80,9 @@ def traced_publish(monkeypatch, timeline):
 @pytest.fixture
 def state(monkeypatch, tmp_path, traced_publish, timeline):
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
-    st = server.TunnelState("t", token=None)
+    # The default session's voice state: its canvas is the module-level one these tests read (spec 059
+    # gave every session its own canvas).
+    st = server.TunnelState(canvas.default_session(), token=None)
     st.lanes = server.lanes_mod.LaneRegistry(LIVE)
     st.lanes.add(BG)
     st.channel_open = True

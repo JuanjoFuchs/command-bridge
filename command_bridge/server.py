@@ -2,7 +2,7 @@
 
 Endpoints
     GET  /              the phone client (single self-contained page)
-    GET  /health        liveness, no auth, no information leak
+    GET  /health        liveness and which server process (a random id), no auth, no information leak
     GET  /status        session state (token required)
     POST /say           synthesize text and push it to the connected client (token required)
     WS   /ws            the audio channel (token required, checked BEFORE the first frame)
@@ -13,26 +13,37 @@ turns text into audio. Everything else belongs to the agent driving it.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import datetime as _dt
 import heapq
 import itertools
 import json
+import math
+import mimetypes
 import os
 import pickle
+import re
+import secrets
 import signal
 import threading
 import time
 import wave
 import weakref
-from typing import Any
+from collections import deque
+from collections.abc import Callable
+from typing import Any, Literal
 
 import numpy as np
 from aiohttp import WSMsgType, web
+from yarl import URL
 
+from . import alerts as alerts_mod
 from . import asr as asr_mod
+from . import camera as camera_mod
 from . import colors as colors_mod
 from . import (
     config,
+    corrections,
     cues,
     guest,
     notices,
@@ -43,17 +54,31 @@ from . import (
     timing,
     tts,
     turndetect,
+    voice_mute,
+    voicecheck,
     voiceprint,
 )
+from . import heard_via as heard_via_mod
 from . import lanes as lanes_mod
 from . import liaison as liaison_mod
 from . import native as native_mod
+from . import paths as paths_mod
+from . import vision as vision_mod
 from .wake import WakeGate
 
 # Per-process counter that makes every clip id unique even within one millisecond (see `_speak`).
 _CLIP_SEQ = itertools.count(1)
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+# The static routes take a file's type from aiohttp's OWN `MimeTypes` table (web_fileresponse.CONTENT_TYPES),
+# seeded on Windows from the registry, which need not know WebP: an image came back
+# `application/octet-stream`. Registered on both tables.
+mimetypes.add_type("image/webp", ".webp")
+try:
+    from aiohttp import web_fileresponse as _wfr
+    _wfr.CONTENT_TYPES.add_type("image/webp", ".webp")
+except Exception:   # an aiohttp without that table falls back to `mimetypes`, registered above
+    pass
 """The client page ships INSIDE the package, not beside it.
 
 This used to resolve to the parent of the package — correct in a checkout, and in an installed
@@ -85,13 +110,339 @@ class _Pieces:
         return self.base == utterance_id and self.upto is not None and not self.failed
 
 
-class TunnelState:
-    """Everything the server knows. Deliberately small — state that grows is state that lies."""
+class AudioHub:
+    """WHAT THERE IS ONE OF IN A PROCESS, whichever session the page shows (spec 059).
+
+    The microphone, the page's sockets, speech recognition, turn detection, the voiceprint, the
+    voice and the GPU belong to the room, not to a conversation. JJ, 2026-10-21: *"the agents do not
+    belong to a particular session."* Every `TunnelState` in the process shares ONE of these, so a
+    second session adds no model load and no GPU memory (NFR1); it also holds the session registry
+    and which one is active. A `TunnelState` reads and writes these fields as if they were its own —
+    see `TunnelState.__getattr__` — so none of the ~800 `state.<field>` reads had to change."""
 
     def __init__(self, session: str, token: str | None, gate_enabled: bool = True) -> None:
-        self.session = session
+        # THE REGISTRY. `default` is where a request with no `session` goes; `active` is the one the
+        # page shows, the only one that gets his turns and plays clips (FR2). One server-wide fact
+        # (TC1): one microphone, one page holding it.
+        self.sessions: dict[str, TunnelState] = {}
+        self.default: str = session
+        self.active: str = session
+        # Pairing devices and the app's route pick were stored under the session the server started
+        # with; they are the room's, so they stay keyed to it whichever session is active.
+        self.home: str = session
+        # The last switch, `seq` monotonic so a watch can tell A→B→A from nothing (FR6).
+        self.switch: dict[str, Any] = {"seq": 0, "left": None, "active": session}
+        # {host, port, token, lan} once serving, so a session created later gets its runtime file.
+        self.runtime: dict[str, Any] | None = None
+        # Each session's one-line purpose (FR3), mirrored from `sessions/sessions.json`.
+        self.purposes: dict[str, str] = store.read_session_purposes()
         self.token = token
         self.started_at = time.time()
+        self.clients: set[web.WebSocketResponse] = set()
+        # THE FLOOR: the socket whose frame opened the utterance in flight, and that utterance's id (`_floor_admits`).
+        # With two pages capturing, the other's frames are dropped until it closes, and counted here per socket.
+        self.floor_ws: Any = None
+        self.floor_uid: Any = None
+        self.floor_drops: dict[Any, int] = {}
+        self.floor_idle_ws: Any = None                    # the one socket feeding the quiet while nobody holds it
+        self.floor_rings: dict[Any, deque] = {}           # each other socket's own recent audio (`_ring_keep`)
+        # When the last clip sent to his page could have finished playing: the next clip's receipt deadline counts
+        # from here (`_mark_due`). The HUB's, not a session's (mizar's F2, vela 09:57): one page plays every
+        # session's clips one at a time, so a per-session clock let a clip's deadline pass before the clips ahead
+        # of it in another session had played, and a clip he was about to hear came back unheard.
+        self.air_until: float = 0.0
+        # Each new socket whose connect flush has not run yet, with its no-hello fallback task (`_connect_flush`).
+        self.awaiting_hello: dict[Any, asyncio.Task] = {}
+        # The pages that said in their `hello` they can play a STREAMED clip (2026-10-07). Weak, so
+        # a closed socket drops out on its own without a second cleanup path to keep in step.
+        self.stream_clients: weakref.WeakSet = weakref.WeakSet()
+        # SPEC 044: the apps that declared the primitive protocol in their `hello`, each with what it
+        # last reported. Only these get `native` directives; a browser or an older app never does.
+        self.native_clients: dict[Any, native_mod.NativeClient] = {}
+        # His output pick on the app's caret, kept in the session dir so a restart keeps it.
+        self.native_pick: int | None = native_mod.load_pick(config.session_dir())
+        # SPEC 049: every address the app can reach this server on, in the order it tries them.
+        # Seeded with the home Wi-Fi in build_app, refreshed by `_refresh_paths` while serving.
+        self.paths: list[dict[str, str]] = []
+        self.wake = WakeGate(enabled=gate_enabled)
+        self.recognizer = asr_mod.Recognizer()
+        # Spec 053: when the GPU is lent (speech-to-text and the voice on the CPU), the epoch the
+        # lease runs out; None while held. The lock serializes release / restore / the lease check.
+        self.gpu_lent_until: float | None = None
+        # The recognizer recycle (gpu_recycle.py): the GPU's used MB once the models were loaded, re-measured after
+        # each recycle, and when the last one ran.
+        self.gpu_base_mib: int | None = None
+        self.gpu_last_recycle: float = float("-inf")
+        self.gpu_lock = threading.Lock()
+        # Spec 057: the event that asks the status pump to re-check now, made on the server's loop at
+        # startup. ONE pump serves every session's subscribers (each session keeps its own set).
+        self.status_dirty: asyncio.Event | None = None
+        # The one place the model meets the pure segmenter. Injected rather than imported
+        # so UtteranceBuffer stays testable without an 8 MB download — see its docstring.
+        self.turn = turndetect.TurnDetector() if config.turn_detect_enabled() else None
+        self.buffer = asr_mod.UtteranceBuffer(
+            turn_detector=(self.turn.complete if self.turn else None)
+        )
+        # Is there a voice in the utterance in flight (voicecheck.py)? Reads `buffer`, so there is one of
+        # each. Not loaded until `serve` warms it: until then, and on any failure, the energy rule decides.
+        self.voice_model = voicecheck.VoiceModel() if config.voice_check_enabled() else None
+        self.voice_check = voicecheck.VoiceCheck(self.voice_model)
+        # While muted, the ONLY audio path: its own segmenter, listening for "hey <lane> unmute" (spec 064)
+        self.mute_buffer: asr_mod.UtteranceBuffer | None = None
+        # Each open UI page's reported signature (POST /page/seen), so `status` can say which run the code on disk
+        self.page_seen: dict[str, dict[str, Any]] = {}
+        self.frames_received = 0
+        self.samples_received = 0
+        self.last_played: str | None = None
+        self.last_error: str | None = None
+        """The most recent error from ANY subsystem. Kept for compatibility, and it is the field
+        that misleads: see `errors` below."""
+
+        self.errors: dict[str, str] = {}
+        """The most recent error PER SUBSYSTEM — tts, asr, voiceprint, transport, client, turn.
+
+        Twelve places write `last_error` and they share one slot, so the last one to fail wins.
+        On 2026-08-10 that meant a `voiceprint: No module named 'sherpa_onnx'` — an optional
+        subsystem nobody was asking about — sat in the field while the TTS failure being actively
+        diagnosed had already been overwritten. The person debugging was reading a true statement
+        about the wrong component.
+
+        Keyed by subsystem so an unrelated failure can never hide the one you are chasing."""
+        self.client_sr: int = config.TARGET_SR
+        """The rate from the most recent `hello`, kept for `status`. NOT used to resample: see
+        `client_srs`."""
+        self.client_srs: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+        # Each socket's microphone profile (spec 066), and the one the latest audio frame came through
+        self.client_profiles: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+        self.voice_profile: str = "other"
+        # ...and each socket's microphone LABEL as the page reported it, and the latest one's, for the
+        # `voice_scored` stamp (vela, 2026-11-14: the review of the voiceprint window needs the device).
+        self.client_devices: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+        self.voice_device: str | None = None
+        """Each socket's own announced rate (spec 030 review). One session-wide rate let whichever
+        client said `hello` last decide how EVERY client's frames were resampled — the Android app's
+        16 kHz audio reached ASR at a third of its speed the moment a 48 kHz canvas page opened."""
+        self.client_seen: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+        """Each socket's peer address and when it connected, for the `channel` stamp: which client
+        opened or closed his conversation, and whether it was a reconnect re-assert or a tap."""
+        self.vision_grants: dict[str, dict] = {}
+        """His consent to screen captures, PER LANE, for THIS server run only (vision.py): lane -> {at, turn, text}.
+        Granted only by his own words caught here ('hey <lane>, look at my screen'), never by an agent (mizar, on
+        214ece5); consent each session, as he ruled for the phone screen 11-14 12:57:08; never persisted."""
+        self.camera_grants: dict[str, dict] = {}
+        """His consent to PHONE CAMERA stills, per lane, apart from the screen's (vela 2026-11-18 14:04: the camera sees
+        his room): 'hey <lane>, look through my camera'. Same rules: his voice only, revoked by the orb off, lapses."""
+        self.vision_watches: dict[tuple[str, str], dict] = {}
+        """Keep an eye (JJ 2026-11-14 12:57:08; vela 2026-11-18 14:35): (lane, source) -> {every, interval, last_hash,
+        wakes, started, last_change, task}. Each needs a live grant for its source and ends with it."""
+        self.camera_clients: dict[Any, bool] = {}
+        """The pages whose hello said they have a camera -> whether that page is the shell inside the app's WebView
+        (`in_app`). camera.py asks one of them, the app's first. The app's own service socket has no camera."""
+        # WHERE HE IS SPEAKING FROM (JJ, 2026-11-15 11:32): per socket, what the server saw of its path (`net`), what
+        # the page or app reported of itself (`report`: mobile, connection, visible, mic + output labels, the app's
+        # network), and the paired device key it came with (only to pair the app with its own WebView, never shown).
+        # `via` caches the built `heard_via`, dropped on every change, because every audio frame reads it.
+        self.client_net: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+        self.client_report: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+        self.client_key: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+        self.client_via: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+        self.utterance_via: dict | None = None
+        """The `heard_via` of the socket whose frame OPENED the utterance in flight: what its turn is stamped with."""
+        self.utterance_via_for: int | None = None
+        """The buffer's `utterance_id` that `utterance_via` was taken for: a later edge in the same utterance keeps it."""
+        self.pairing = pairing.Pairing(session)
+        """Live one-time pairing codes and the bad-code lockout (spec 031); devices live on disk."""
+        self.client_mic: dict = {}
+        """The page mic's actual processing settings, from its `hello` (see handle of "hello")."""
+        self.cues_enabled: bool = config.cues_enabled()
+        self.speech_speed: float = config.speech_speed()
+        """Live speech speed, in the SPEED unit (higher is faster). Held in server state rather
+        than read from env per call, so "talk faster" can be honoured mid-conversation instead of
+        requiring a restart — and seeded from the settings file, so the value tuned by ear last
+        session is the value this session starts with."""
+        self.sentence_pause: float = config.sentence_pause()
+        """Live too, and persisted for the same reason: this is a pacing preference tuned by ear,
+        and re-setting it on every server start meant the right value lived only in a running
+        process."""
+        self.undelivered: list = []
+        """Clips synthesized while nobody was connected, waiting for the phone to come back.
+
+        Android suspends a backgrounded tab, so the socket drops every time the phone locks — and
+        `/say` used to answer 409 and throw the reply away. Over one session that silently ate
+        several answers, and from the owner's side he had simply asked a question and never been told
+        anything. Live, 2026-08-01: "whenever the client is disconnected or you detect that my
+        phone is locked or whatever, you should queue up your reply back to me. So whenever I
+        reconnect, they all send down to me."
+
+        Bounded by BOTH count and age, because the failure mode of an unbounded queue is worse
+        than the one it fixes: reconnecting after a long break and being read a stack of stale
+        answers to questions you have stopped caring about.
+
+        Shared by every session (spec 059): it is the PAGE's queue. Each clip records its session,
+        and the flush parks one whose session is no longer active on that session's hold."""
+        self._clip_lock = asyncio.Lock()
+        """Held across a clip's header AND its bytes, so the pair cannot be split.
+
+        The protocol is "JSON header, then the binary frame it describes", and the client pairs
+        bytes with the most recent header. Concurrent `_speak` tasks broke that invariant: with
+        two replies in flight the wire could carry header1, header2, bytes1, bytes2, and the
+        second header overwrote the first before any audio arrived — so one reply played under
+        the other's identity and the other was dropped.
+
+        This is the SAME defect the owner heard on the move ("those two play together, overlapping one
+        on top of the other") surviving one layer deeper than the first fix. Queuing playback on
+        the client made the audio serial; it could not restore a pairing the server had already
+        scrambled. An invariant the client depends on has to be guaranteed by the sender.
+        """
+        # NO `verbose` HERE ANY MORE (JJ, 2026-09-02: "This mode should be the only mode"). It was a
+        # flag the server stored and published for the agent, defaulting OFF on a fresh install;
+        # narrating is now the only mode, so there is nothing to carry.
+        self.capturing: bool = False
+        """Has the client actually started its microphone, or is it just *connected*?
+
+        These look identical from the agent's side and are not the same thing at all. A page that
+        has loaded but never been tapped holds an open WebSocket, reports `clients: 1`, and sends
+        no audio — so an agent sits in `watch` believing someone is listening to it. Live
+        2026-08-03: "I just refreshed the UI and I didn't hit tap to start, you should have a way
+        to be aware of that."
+
+        Reported by the client rather than guessed, and backed up by `last_audio_at` so a wedged
+        page that claims to be capturing is still detectable.
+        """
+        self.last_audio_at: float = 0.0
+        """`time.monotonic()` of the most recent audio frame. 0 means none ever arrived."""
+        self.last_speech_at: float = 0.0
+        """`time.monotonic()` of the last frame the segmenter called speech (or an open utterance).
+        0 means never. The pre-speech grace measures his silence from here instead of starting a
+        fresh 0.8 s wait every time."""
+        self.muted: bool = store.read_muted(session)
+        """Whether he has muted his microphone. ENFORCED HERE, in `_on_audio`, and RESTORED from disk at
+        start (2026-10-29): a restart that came back unmuted put someone else's words in the log on 10-28
+        22:17. Every change goes through `_apply_mute`, which persists it.
+
+        **Mute is one direction only.** He cannot be heard; he can still hear. That is the whole
+        difference from `channel_open` below, and separating them is what lets him silence his
+        own microphone in a meeting without also losing the reply he is waiting for."""
+        self.channel_open: bool = False
+        """Is the conversation live AT ALL — the orb.
+
+        Off means neither direction carries: no audio up, and **nothing plays down**. Replies
+        synthesized while it is closed go to `undelivered` and arrive when he reopens it.
+
+        Live, 2026-08-06: *"the orb should control whether or not this interaction is live...
+        if I turn off the orb, that means that you cannot talk to me either. And your responses
+        get queued up server side until I turn the orb back on."*
+
+        **Why this is not the same flag as `capturing`.** `capturing` answers "is the microphone
+        running", which is a fact about hardware and permissions. This answers "is he in the
+        conversation", which is a decision he made. They coincided while the orb did both jobs,
+        and that is exactly why the orb could not express "listen to me but do not talk yet"."""
+        self.barge_buf: np.ndarray | None = None
+        """Audio accumulated WHILE THE AGENT IS SPEAKING, for the barge-in identity check.
+
+        Separate from the utterance buffer on purpose: that one is segmenting a turn, this one is
+        answering a different question — "is the person talking over me actually him". Discarded
+        the moment the agent stops speaking, so it never grows without bound."""
+        self.speaking_lane: str | None = None
+        """WHOSE CLIP IS CURRENTLY IN THE AIR (spec 016 FR3).
+
+        The `played` receipt arrives from the client carrying a clip id and nothing else, and it is
+        the only party that knows when audio actually STOPPED — the server knows only when it
+        finished sending. So the receipt is what returns a lane to rest, and by the time it lands
+        the conversation may have moved to somebody else. Recording the owner when the clip goes
+        out is what stops that receipt releasing the wrong agent."""
+        # clip id -> the text spoken, so a `played` receipt (which carries only the id) can report
+        # WHAT was heard. Popped on the receipt.
+        self.clip_text: dict[str, str] = {}
+        # The echo guard's memory (echo.py): recent clips as {id, text, sent_at, played_at}. Kept
+        # apart from `clip_text`, which is popped on the receipt — the echo can still be arriving
+        # after it.
+        self.recent_spoken: list[dict] = []
+        # Clips between `say` and being stored (synthesizing, or holding for his speech), for the
+        # graceful-shutdown drain; and the moment the page confirmed the shutdown notice played.
+        self.synth_inflight: int = 0
+        self.shutdown_notice_played: asyncio.Event | None = None
+        # The lane that was live when he opened his mouth, or None between utterances. Routing
+        # reads THIS rather than `lanes.current`, so a switch made while he is still being
+        # transcribed does not redirect what he already said (spec 023).
+        self.utterance_lane: str | None = None
+        # 🔴 WHICH LANE EACH IN-FLIGHT CLIP BELONGS TO (spec 024). `speaking_lane` is ONE slot for
+        # N agents, so a second clip going out overwrites the first, and the first `played`
+        # receipt then releases the wrong lane and nulls the slot — leaving the real speaker on
+        # "speaking" with nothing left that can clear it. JJ, 2026-08-26: *"I see an agent lane
+        # that has its hand raised. And when I switch to it, it doesn't start playing. And another
+        # lane says speaking."* The receipt has always carried a clip id; this is what lets it
+        # name a lane.
+        self.clip_owner: dict[str, str] = {}
+        # A monotonic ticket per clip handed to the browser, in send order. The browser plays them
+        # in the order it received them, so the OLDEST ticket still in flight is the one on the
+        # speaker — which is what `playing_clip` derives from. A counter rather than a timestamp
+        # because a flush sends clips that were composed minutes ago, and when they were WRITTEN
+        # says nothing about when they were SENT.
+        self._sent_seq: int = 0
+        self.barges: int = 0
+        self.last_barge_score: float = 0.0
+        self.user_speaking: bool = False
+        """The CLIENT's own report that he is talking right now.
+
+        The server already infers this from `buffer.speech_active`, and that inference is what let
+        the agent cut across him: it is derived from audio that has already crossed the network
+        and been segmented, so it lags the actual sound by a buffer plus a hop. The client knows
+        from the microphone level, immediately.
+
+        Used ADDITIVELY with the server-side signal — hold if either says he is talking. A false
+        positive costs a moment of delay; a false negative costs interrupting him, which is the
+        failure this exists to prevent. Live, 2026-08-06, having just been interrupted: *"the
+        client needs to send a signal back to the server whenever it's detecting me speaking so
+        that you don't interrupt me."*"""
+        self.speech_pending: int = 0
+        """Utterances that have CLOSED and are not yet in the log — transcription in flight.
+
+        THE INVARIANT MADE OBSERVABLE. He stated it himself, 2026-08-17: *"the gist is making sure
+        that there's any speech drained before you speak."* A count of pending speech is that
+        sentence as a field.
+
+        It exists because there is a window in which both speech signals read false and he has
+        nevertheless just spoken: the segmenter has closed the utterance and the recognizer has not
+        finished. Measured 2026-08-05 at ~1-2 s, and ~13 s on long dictation. A wait that returned
+        in that window would hand back nothing while he sat waiting for an answer — the same
+        failure as interrupting him, wearing different clothes.
+
+        Incremented synchronously at the close, before any await, so no `/status` can be served
+        between the buffer emptying and this rising."""
+        self.noise_pending: int = 0
+        """How many of `speech_pending` closed with no voice in them. Still counted there, so a restart's
+        drain waits for them like any turn in transcription; not published as him speaking."""
+        self.embedder = voiceprint.Embedder()
+        self.voice_samples: int = 0
+        self.partial_busy: bool = False
+        self.last_partial_at: float = 0.0
+        self.partial_text: str = ""
+        self.pieces = _Pieces()
+        """The in-flight turn's pieces, transcribed at his pauses while he is still talking. See
+        `_maybe_commit`."""
+        # Failsafe capture: everything the server actually received, at 16 kHz. Borrowed from
+        # a sibling project, where it repeatedly turned "the ASR is bad" into a question you can
+        # answer by listening — is the audio quiet, clipped, or fine and the model just wrong?
+        self._wav: wave.Wave_write | None = None
+
+
+class TunnelState:
+    """One CONVERSATION's state — its log, lanes, cursors, holds, liaisons (spec 059).
+
+    Deliberately small — state that grows is state that lies. What there is one of per process
+    (the microphone, recognizer, voice, sockets) is the shared `AudioHub`, reached through the same
+    attribute names: `state.clients` IS `state.hub.clients` for every session in the process."""
+
+    hub: AudioHub
+    last_error: str | None        # the hub's (spec 059); annotated so `fail()` does not narrow it
+
+    def __init__(self, session: str, token: str | None, gate_enabled: bool = True,
+                 hub: AudioHub | None = None) -> None:
+        # The hub first: every shared name assigned below would otherwise land on this instance.
+        object.__setattr__(self, "hub", hub if hub is not None else AudioHub(session, token, gate_enabled))
+        self.hub.sessions.setdefault(session, self)
+        self.session = session
 
         # WHERE THE LOG STOOD WHEN THIS PROCESS STARTED — the debt line for `unanswered_s`.
         #
@@ -104,16 +455,6 @@ class TunnelState:
             self.baseline_turn_id = store.last_turn_id(session)
         except OSError:
             self.baseline_turn_id = -1
-        self.clients: set[web.WebSocketResponse] = set()
-        # The pages that said in their `hello` they can play a STREAMED clip (2026-10-07). Weak, so
-        # a closed socket drops out on its own without a second cleanup path to keep in step.
-        self.stream_clients: weakref.WeakSet = weakref.WeakSet()
-        # SPEC 044: the apps that declared the primitive protocol in their `hello`, each with what it
-        # last reported. Only these get `native` directives; a browser or an older app never does.
-        self.native_clients: dict[Any, native_mod.NativeClient] = {}
-        # His output pick on the app's caret, kept in the session dir so a restart keeps it.
-        self.native_pick: int | None = native_mod.load_pick(config.session_dir())
-        self.wake = WakeGate(enabled=gate_enabled)
         self.lanes = lanes_mod.LaneRegistry(lanes_mod.lane_name_for_wake(config.wake_name()))
         """Who is in the meeting, and who is being talked to (spec 012 FR1).
 
@@ -150,150 +491,25 @@ class TunnelState:
         _live = store.read_live_lane(session)
         if _live and _live in self.lanes.names:
             self.lanes.current = _live
-        self.recognizer = asr_mod.Recognizer()
-        # The one place the model meets the pure segmenter. Injected rather than imported
-        # so UtteranceBuffer stays testable without an 8 MB download — see its docstring.
-        self.turn = turndetect.TurnDetector() if config.turn_detect_enabled() else None
-        self.buffer = asr_mod.UtteranceBuffer(
-            turn_detector=(self.turn.complete if self.turn else None)
-        )
+        # Spec 057: subscribers to `/status/stream` (one queue each) — per session, because each
+        # session's snapshot is its own. The pump and its wake event are the hub's.
+        self.status_subs: set[asyncio.Queue] = set()
+        # What each of his open pages says it shows (`canvas_view`). In memory on purpose: after a restart
+        # nothing is known until a page says so again, never a value from before.
+        self.page_views: dict[str, dict[str, Any]] = {}
         self.turns_logged = 0
-        self.frames_received = 0
-        self.samples_received = 0
-        self.last_played: str | None = None
-        self.last_error: str | None = None
-        """The most recent error from ANY subsystem. Kept for compatibility, and it is the field
-        that misleads: see `errors` below."""
-
-        self.errors: dict[str, str] = {}
-        """The most recent error PER SUBSYSTEM — tts, asr, voiceprint, transport, client, turn.
-
-        Twelve places write `last_error` and they share one slot, so the last one to fail wins.
-        On 2026-08-10 that meant a `voiceprint: No module named 'sherpa_onnx'` — an optional
-        subsystem nobody was asking about — sat in the field while the TTS failure being actively
-        diagnosed had already been overwritten. The person debugging was reading a true statement
-        about the wrong component.
-
-        Keyed by subsystem so an unrelated failure can never hide the one you are chasing."""
-        self.client_sr: int = config.TARGET_SR
-        """The rate from the most recent `hello`, kept for `status`. NOT used to resample: see
-        `client_srs`."""
-        self.client_srs: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-        """Each socket's own announced rate (spec 030 review). One session-wide rate let whichever
-        client said `hello` last decide how EVERY client's frames were resampled — the Android app's
-        16 kHz audio reached ASR at a third of its speed the moment a 48 kHz canvas page opened."""
-        self.pairing = pairing.Pairing(session)
-        """Live one-time pairing codes and the bad-code lockout (spec 031); devices live on disk."""
-        self.client_mic: dict = {}
-        """The page mic's actual processing settings, from its `hello` (see handle of "hello")."""
         self.consumed_cursor: int = store.read_consumed_cursor(session)
         """Seeded from disk, not from -1: the turn log survives a restart, so the read position
         must too, or a bounced server reports the whole log as pending (the 307-of-306 bug,
         2026-08-14). -1 still means "never consumed" — a fresh session has no file."""
-        self.cues_enabled: bool = config.cues_enabled()
-        self.speech_speed: float = config.speech_speed()
-        """Live speech speed, in the SPEED unit (higher is faster). Held in server state rather
-        than read from env per call, so "talk faster" can be honoured mid-conversation instead of
-        requiring a restart — and seeded from the settings file, so the value tuned by ear last
-        session is the value this session starts with."""
-        self.sentence_pause: float = config.sentence_pause()
-        """Live too, and persisted for the same reason: this is a pacing preference tuned by ear,
-        and re-setting it on every server start meant the right value lived only in a running
-        process."""
-        self.undelivered: list = []
-        """Clips synthesized while nobody was connected, waiting for the phone to come back.
-
-        Android suspends a backgrounded tab, so the socket drops every time the phone locks — and
-        `/say` used to answer 409 and throw the reply away. Over one session that silently ate
-        several answers, and from the owner's side he had simply asked a question and never been told
-        anything. Live, 2026-08-01: "whenever the client is disconnected or you detect that my
-        phone is locked or whatever, you should queue up your reply back to me. So whenever I
-        reconnect, they all send down to me."
-
-        Bounded by BOTH count and age, because the failure mode of an unbounded queue is worse
-        than the one it fixes: reconnecting after a long break and being read a stack of stale
-        answers to questions you have stopped caring about."""
-        self._clip_lock = asyncio.Lock()
-        """Held across a clip's header AND its bytes, so the pair cannot be split.
-
-        The protocol is "JSON header, then the binary frame it describes", and the client pairs
-        bytes with the most recent header. Concurrent `_speak` tasks broke that invariant: with
-        two replies in flight the wire could carry header1, header2, bytes1, bytes2, and the
-        second header overwrote the first before any audio arrived — so one reply played under
-        the other's identity and the other was dropped.
-
-        This is the SAME defect the owner heard on the move ("those two play together, overlapping one
-        on top of the other") surviving one layer deeper than the first fix. Queuing playback on
-        the client made the audio serial; it could not restore a pairing the server had already
-        scrambled. An invariant the client depends on has to be guaranteed by the sender.
-        """
-        self.verbose: bool = config.verbose_default()
-        """Does the owner want every action narrated? Toggled from the page or by voice, read by the agent.
-
-        **The SERVER is the source of truth, not the browser.** Each client used to push its own
-        localStorage value on connect, so opening the page on a phone silently reverted a
-        preference set on the laptop — last connection wins, which is the opposite of a shared
-        setting. Now the server sends its value on connect and the client adopts it.
-
-
-        The TOOL only stores and publishes this — it does not act on it. Deciding what counts as
-        "an action worth narrating" is exactly the unbounded judgment that belongs in the agent
-        (AGENTS.md rule 1), and a flag is the smallest thing that can carry the preference across
-        the boundary. Live, 2026-07-31: "a toggle that says a verbose mode for you so that I
-        don't have to ask you to describe the actions and we don't have to write it into the
-        guide. This button would toggle live how you respond."
-        """
-        self.capturing: bool = False
-        """Has the client actually started its microphone, or is it just *connected*?
-
-        These look identical from the agent's side and are not the same thing at all. A page that
-        has loaded but never been tapped holds an open WebSocket, reports `clients: 1`, and sends
-        no audio — so an agent sits in `watch` believing someone is listening to it. Live
-        2026-08-03: "I just refreshed the UI and I didn't hit tap to start, you should have a way
-        to be aware of that."
-
-        Reported by the client rather than guessed, and backed up by `last_audio_at` so a wedged
-        page that claims to be capturing is still detectable.
-        """
-        self.last_audio_at: float = 0.0
-        """`time.monotonic()` of the most recent audio frame. 0 means none ever arrived."""
-        self.last_speech_at: float = 0.0
-        """`time.monotonic()` of the last frame the segmenter called speech (or an open utterance).
-        0 means never. The pre-speech grace measures his silence from here instead of starting a
-        fresh 0.8 s wait every time."""
-        self.muted: bool = False
-        """Whether the client is holding its own microphone shut. Published for `status` only —
-        the mute is enforced ON THE CLIENT by not sending frames, because a mute that still
-        streams audio to a server that promises to ignore it is not a mute anyone should trust.
-
-        **Mute is one direction only.** He cannot be heard; he can still hear. That is the whole
-        difference from `channel_open` below, and separating them is what lets him silence his
-        own microphone in a meeting without also losing the reply he is waiting for."""
         self.guest_lanes: set[str] = guest.load(session)
         """Spec 042: lanes where a voice that is not his is still addressed (tagged `guest`)."""
         self.liaisons: dict[str, list[str]] = liaison_mod.load(session)
         """Specs 037/038: each liaison lane → the workers it manages explicitly; empty = mode off.
         Persisted. See `liaison.py` for the rules."""
-        self.channel_open: bool = False
-        """Is the conversation live AT ALL — the orb.
-
-        Off means neither direction carries: no audio up, and **nothing plays down**. Replies
-        synthesized while it is closed go to `undelivered` and arrive when he reopens it.
-
-        Live, 2026-08-06: *"the orb should control whether or not this interaction is live...
-        if I turn off the orb, that means that you cannot talk to me either. And your responses
-        get queued up server side until I turn the orb back on."*
-
-        **Why this is not the same flag as `capturing`.** `capturing` answers "is the microphone
-        running", which is a fact about hardware and permissions. This answers "is he in the
-        conversation", which is a decision he made. They coincided while the orb did both jobs,
-        and that is exactly why the orb could not express "listen to me but do not talk yet"."""
-        self.barge_buf: np.ndarray | None = None
-        """Audio accumulated WHILE THE AGENT IS SPEAKING, for the barge-in identity check.
-
-        Separate from the utterance buffer on purpose: that one is segmenting a turn, this one is
-        answering a different question — "is the person talking over me actually him". Discarded
-        the moment the agent stops speaking, so it never grows without bound."""
+        self.teams: dict[str, list[str]] = liaison_mod.load_teams(session)
+        """A worker that leads workers of its own → those workers (2026-10-27: Phoenix controls Mira).
+        Not liaisons — they never speak to him. Persisted in the same file; empty without liaisons."""
         self.watch_open: bool = False
         """Is an agent sitting in `watch` RIGHT NOW.
 
@@ -320,15 +536,6 @@ class TunnelState:
         for: *"I would like to be able to keep track of, still, see if one agent is thinking,
         transcribing, or synthesizing."*"""
 
-        self.speaking_lane: str | None = None
-        """WHOSE CLIP IS CURRENTLY IN THE AIR (spec 016 FR3).
-
-        The `played` receipt arrives from the client carrying a clip id and nothing else, and it is
-        the only party that knows when audio actually STOPPED — the server knows only when it
-        finished sending. So the receipt is what returns a lane to rest, and by the time it lands
-        the conversation may have moved to somebody else. Recording the owner when the clip goes
-        out is what stops that receipt releasing the wrong agent."""
-
         self.lane_spoke_at: dict[str, float] = {}
         """When each lane last SPOKE, as a wall clock, for `unanswered_s` (spec 013 FR8).
 
@@ -342,6 +549,16 @@ class TunnelState:
         about how long Claude has kept him waiting, and a session-wide stamp would report the most
         responsive lane's clock to every other one."""
 
+        self.barge_open_at: float = 0.0       # monotonic, when `barge_open` was last set (`_barge_holds`'s bound)
+        self.barge_open: bool = False
+        """A barge fired and his turn has not closed yet. The barge can fire on his voiceprint before the server's own
+        speech detector opens (the fourth verifier, 2026-11-17), so `reply_held` can read False while he is talking;
+        while this is set only his turn closing may release the live hold."""
+        self.lane_awaiting_read: dict[str, int] = {}
+        """Per lane, the id of his latest turn addressed to it, until that lane's OWN cursor reads past it.
+        While set, the lane's held clips stay held (`_release_live_hold`; magnus, 2026-11-17 16:44): a clip
+        older than his words must not answer them before the agent has read them. Keyed by the lane's own
+        cursor, never the session one, because any lane's read moves that."""
         self.lane_consumed: dict[str, int] = store.read_lane_consumed(session)
         """How far EACH lane has actually read (spec 015 FR1). Seeded from disk like
         `consumed_cursor`, so a restart does not bring every lane back having "read nothing" and
@@ -361,6 +578,9 @@ class TunnelState:
         from an older `--since` is re-reading, not un-reading, and a receipt that flickered back to
         grey would be worse than one that was never drawn."""
 
+        self._unanswered_scan: dict[str, Any] = {}
+        """`lane_unanswered`'s memory: per lane, the cursor it measured from, how far into the log it has
+        weighed, and the oldest debt found so far. Lets a snapshot weigh only new turns (2026-11-13)."""
         self.lane_read_through: dict[str, int] = {}
         """Per lane, the highest turn id that lane had in hand when it last SPOKE (013 FR7).
 
@@ -401,6 +621,10 @@ class TunnelState:
         # still held — which is what sent agents re-saying clips he had already heard. Bounded by the
         # same count cap, cleared on delivery.
         self.lane_played: dict[str, list] = {}
+        # Clips a CROSS-LANE barge put back on their hold (spec 014 FR5 / 026 FR3): the stop's own receipt,
+        # cut, is on its way and must neither retire the clip nor record a cut (2026-11-13 audit).
+        # Keyed by clip id, valued by when it went back (monotonic), so the cap drops the OLDEST.
+        self.cross_lane_returned: dict[str, float] = {}
         # THE IDLE ANCHOR (spec 024). Each lane's newest played receipt — {clip, played_at} — kept
         # beside `lane_played` because that list is cleared when a watch takes it, while the anchor
         # must survive every re-arm: `watch --idle` measures his silence from it. A cut clip counts
@@ -410,43 +634,14 @@ class TunnelState:
         # The anchor clip whose silence was already reported to that lane (spec 024 FR4): one idle
         # wake per silence, shared by every watch on the lane so a re-arm cannot report it twice.
         self.lane_idle_fired: dict[str, str] = {}
-        # clip id -> the text spoken, so a `played` receipt (which carries only the id) can report
-        # WHAT was heard. Popped on the receipt.
-        self.clip_text: dict[str, str] = {}
-        # The echo guard's memory (echo.py): recent clips as {id, text, sent_at, played_at}. Kept
-        # apart from `clip_text`, which is popped on the receipt — the echo can still be arriving
-        # after it.
-        self.recent_spoken: list[dict] = []
         # lane -> the id of the ONE watch that owns it (the newest). See handle_watching.
         self.lane_watch_ids: dict[str, str] = {}
-        # Clips between `say` and being stored (synthesizing, or holding for his speech), for the
-        # graceful-shutdown drain; and the moment the page confirmed the shutdown notice played.
-        self.synth_inflight: int = 0
-        self.shutdown_notice_played: asyncio.Event | None = None
         # 🔴 SENT TO THE CLIENT, NOT YET CONFIRMED PLAYED (spec 022). The flush used to POP from
         # `lane_held` and push straight to the browser — which walked the clips out of the one
         # store barge-in is documented never to touch, and into the playback queue it empties
         # wholesale. JJ lost three of Kepler's replies that way on 2026-08-26. Holding a copy here
         # until the `played` receipt arrives is what makes the client queue disposable again.
         self.lane_inflight: dict[str, list] = {}
-        # The lane that was live when he opened his mouth, or None between utterances. Routing
-        # reads THIS rather than `lanes.current`, so a switch made while he is still being
-        # transcribed does not redirect what he already said (spec 023).
-        self.utterance_lane: str | None = None
-        # 🔴 WHICH LANE EACH IN-FLIGHT CLIP BELONGS TO (spec 024). `speaking_lane` is ONE slot for
-        # N agents, so a second clip going out overwrites the first, and the first `played`
-        # receipt then releases the wrong lane and nulls the slot — leaving the real speaker on
-        # "speaking" with nothing left that can clear it. JJ, 2026-08-26: *"I see an agent lane
-        # that has its hand raised. And when I switch to it, it doesn't start playing. And another
-        # lane says speaking."* The receipt has always carried a clip id; this is what lets it
-        # name a lane.
-        self.clip_owner: dict[str, str] = {}
-        # A monotonic ticket per clip handed to the browser, in send order. The browser plays them
-        # in the order it received them, so the OLDEST ticket still in flight is the one on the
-        # speaker — which is what `playing_clip` derives from. A counter rather than a timestamp
-        # because a flush sends clips that were composed minutes ago, and when they were WRITTEN
-        # says nothing about when they were SENT.
-        self._sent_seq: int = 0
 
         self.ambiguous: int = 0
         """How many summons this session could not route (TC2). Monotonic, never reset.
@@ -467,21 +662,6 @@ class TunnelState:
         cursor silently falls behind. But N agents watching N lanes is the NORMAL case here, and a
         session-wide flag would refuse every agent after the first — the feature would not work at
         all for its second user."""
-        self.barges: int = 0
-        self.last_barge_score: float = 0.0
-        self.user_speaking: bool = False
-        """The CLIENT's own report that he is talking right now.
-
-        The server already infers this from `buffer.speech_active`, and that inference is what let
-        the agent cut across him: it is derived from audio that has already crossed the network
-        and been segmented, so it lags the actual sound by a buffer plus a hop. The client knows
-        from the microphone level, immediately.
-
-        Used ADDITIVELY with the server-side signal — hold if either says he is talking. A false
-        positive costs a moment of delay; a false negative costs interrupting him, which is the
-        failure this exists to prevent. Live, 2026-08-06, having just been interrupted: *"the
-        client needs to send a signal back to the server whenever it's detecting me speaking so
-        that you don't interrupt me."*"""
         self.agent_holds_turns: bool = False
         """Has the agent been handed turns it has not yet answered?
 
@@ -556,27 +736,10 @@ class TunnelState:
         carry the ids alone). Published as `refusal_repeat` so the agent can see how many times it
         has now tried to speak over the same unread turn — a number that is itself a signal, since
         a rising count means the recovery `watch` is not being run."""
-        self.speech_pending: int = 0
-        """Utterances that have CLOSED and are not yet in the log — transcription in flight.
-
-        THE INVARIANT MADE OBSERVABLE. He stated it himself, 2026-08-17: *"the gist is making sure
-        that there's any speech drained before you speak."* A count of pending speech is that
-        sentence as a field.
-
-        It exists because there is a window in which both speech signals read false and he has
-        nevertheless just spoken: the segmenter has closed the utterance and the recognizer has not
-        finished. Measured 2026-08-05 at ~1-2 s, and ~13 s on long dictation. A wait that returned
-        in that window would hand back nothing while he sat waiting for an answer — the same
-        failure as interrupting him, wearing different clothes.
-
-        Incremented synchronously at the close, before any await, so no `/status` can be served
-        between the buffer emptying and this rising."""
-        self.embedder = voiceprint.Embedder()
-        self.voice_samples: int = 0
-        self.partial_busy: bool = False
-        self.last_partial_at: float = 0.0
-        self.partial_text: str = ""
-        self.pieces = _Pieces()
+        # Spec 058: alerts about the workers under a lead, queued for that lead's watch, and the
+        # episodes they report (so a stale one is dropped at take and none fires twice).
+        self.lane_alerts: dict[str, list[dict[str, Any]]] = {}
+        self.alert_tracker = alerts_mod.Tracker()
         self.lane_briefs: dict[str, list[dict[str, Any]]] = {}
         """Context posted for a lane's VOICE agent by the agent thinking behind it (2026-10-06).
 
@@ -585,12 +748,44 @@ class TunnelState:
         voice agent is always inside a blocking `watch` — so the context sat queued until he spoke.
         `listen` is `watch` that ALSO returns when context lands here; `brief` posts it. Taken
         (and cleared) on delivery, like `expired` and `played`. In memory: a restart drops it."""
-        """The in-flight turn's pieces, transcribed at his pauses while he is still talking. See
-        `_maybe_commit`."""
-        # Failsafe capture: everything the server actually received, at 16 kHz. Borrowed from
-        # a sibling project, where it repeatedly turned "the ASR is bad" into a question you can
-        # answer by listening — is the audio quiet, clipped, or fine and the model just wrong?
-        self._wav: wave.Wave_write | None = None
+
+    # --- the shared half (spec 059) -------------------------------------------------------------
+    # A name the hub holds is READ from and WRITTEN to the hub, so `state.clients`, `state.buffer`,
+    # `state.muted` … mean the same object in every session of the process. Only names the hub
+    # actually has are routed; everything else is this session's own.
+
+    def __getattr__(self, name: str) -> Any:
+        hub = self.__dict__.get("hub")
+        if hub is None:
+            raise AttributeError(name)
+        return getattr(hub, name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        hub = self.__dict__.get("hub")
+        if hub is not None and name in hub.__dict__:
+            setattr(hub, name, value)
+        else:
+            object.__setattr__(self, name, value)
+
+    @property
+    def is_active(self) -> bool:
+        """Is this the session the page shows — the one that gets his turns and plays clips (FR2)?"""
+        return self.hub.active == self.session
+
+    def active_state(self) -> TunnelState:
+        """The active session's state (this one when the registry does not know the active name)."""
+        return self.hub.sessions.get(self.hub.active, self)
+
+    def session_state(self, name: str) -> TunnelState:
+        """The state for session `name`, created on first use and kept for the life of the process
+        (FR1). A new session gets its runtime file at once, so `--session <name>` reaches it."""
+        name = store.resolve_session(name)
+        found = self.hub.sessions.get(name)
+        if found is not None:
+            return found
+        made = TunnelState(name, self.hub.token, hub=self.hub)
+        _write_session_runtime(made)
+        return made
 
     def hand_to_client(self, clip: dict) -> dict:
         """Stamp a clip with its place in the send order and return it (spec 026 F6).
@@ -621,6 +816,8 @@ class TunnelState:
         oldest = None
         for clips in self.lane_inflight.values():
             for c in clips:
+                if c.get("sent") is False:       # still waiting for the clip lock: not on any speaker
+                    continue
                 if oldest is None or c.get("seq", 0) < oldest.get("seq", 0):
                     oldest = c
         return (oldest.get("header") or {}).get("id") if oldest else None
@@ -720,7 +917,20 @@ class TunnelState:
             return True
         if not self.last_audio_at:
             return True
-        return (time.monotonic() - self.last_audio_at) > (config.END_OF_UTTERANCE_MS / 1000.0)
+        # Plus the margin by which `_close_stale_utterances` closes an open utterance FIRST, so his words go
+        # from open to pending with no snapshot in between that reads him as finished (2026-11-07).
+        return (time.monotonic() - self.last_audio_at) > (config.END_OF_UTTERANCE_MS / 1000.0
+                                                          + config.STALE_CLOSE_MARGIN_S)
+
+    def frames_stopped_mid_sentence(self) -> bool:
+        """His page is connected and capturing, an utterance is open, and no frame has come for
+        END_OF_UTTERANCE_MS: the silence that would have closed it had frames kept coming. Nothing else
+        will ever close it (2026-11-07)."""
+        if not self.clients or not self.capturing or self.muted or not self.channel_open:
+            return False
+        if not self.last_audio_at or not getattr(self.buffer, "utterance_open", False):
+            return False
+        return (time.monotonic() - self.last_audio_at) >= config.END_OF_UTTERANCE_MS / 1000.0
 
     def speaking_now(self) -> dict[str, Any]:
         """The three facts a wait gates on, decided in ONE place.
@@ -736,12 +946,17 @@ class TunnelState:
         asymmetry that matters: the lagging one may END a wait, the leading one may only EXTEND it.
         """
         stale = self.frames_stale()
+        # A CLICK IS NOT HIM SPEAKING (2026-10-28). One 20 ms window over the threshold opens an
+        # utterance; until it holds SPEECH_CONFIRM_MS of voiced audio neither segmenter signal is
+        # published, so a blip the buffer will discard cannot refuse or hold a reply. The amplitude
+        # lead (`user_speaking`) is untouched and still extends a wait on the paths that read it.
+        heard = not stale and bool(getattr(self.buffer, "speech_confirmed", True))
         return {
-            "speech_active": False if stale else bool(self.buffer.speech_active),
+            "speech_active": heard and bool(self.buffer.speech_active),
             "user_speaking": False if stale else bool(self.user_speaking),
             "speech_pending": max(0, int(self.speech_pending)),
             # An utterance not yet closed, even through a pause the turn model is waiting out.
-            "utterance_open": False if stale else bool(getattr(self.buffer, "utterance_open", False)),
+            "utterance_open": heard and bool(getattr(self.buffer, "utterance_open", False)),
         }
 
     def talking(self, *, amplitude: bool = True) -> bool:
@@ -754,17 +969,34 @@ class TunnelState:
         `amplitude=False` DROPS `user_speaking` and trusts the segmenter alone (`speech_active` +
         `speech_pending`). `user_speaking` is the client reading its own microphone LEVEL, which
         rises on any room sound — a fan, a door, another voice — while `speech_active` is energy
-        above an ADAPTIVE noise floor and absorbs steady noise instead of firing on it. The SAY-HOLD
-        passes this so a synthesized clip stops being held back by ambient noise the segmenter never
-        called speech: nothing here knows in real time that a sound is HIM (the voiceprint scores an
-        utterance only after it closes), so for a clip already protected by barge-in the honest hold
-        is the noise-robust one. Live 2026-09-04: *"are we just checking amplitude?"* — the hold was.
-        Left ON (the default) for the lane-latch and everywhere else, where the amplitude lead is the
-        earliest warning and a moment's over-hold costs nothing.
+        above an ADAPTIVE noise floor and absorbs steady noise instead of firing on it. What keeps his
+        words passes this: a restart's wait, a session switch, a mute. A clip does not read this at all
+        unless the voice check has no opinion; it reads `reply_held`. Left ON (the default) for the
+        lane-latch and everywhere else, where the amplitude lead is the earliest warning and a moment's
+        over-hold costs nothing.
         """
         s = self.speaking_now()
         speech = s["speech_active"] or s["speech_pending"] or s.get("utterance_open")
         return bool(speech or s["user_speaking"]) if amplitude else bool(speech)
+
+    def reply_held(self) -> bool:
+        """Must a clip wait for him? The `say` refusal, the clip hold and a `--reply` watch read this and
+        nothing else does: `talking` keeps his words (a restart's wait, a session switch, a mute), and it
+        reads only energy, so nothing the voice check answers can lose a turn. Noise may be let through
+        here because the worst it costs is a clip he hears over a tool.
+
+        JJ, 2026-11-06, soldering: *"I don't know why Command Bridge keeps refusing your speak. This is
+        just noise."* An utterance that held a voice is pending until it's transcribed, however it ended; one
+        that never did isn't. `verdict` None is no opinion, and that is the energy rule."""
+        if int(self.speech_pending) - int(self.noise_pending) > 0:
+            return True
+        voice = self.voice_check.verdict(self.buffer)
+        if voice is not None:
+            return voice and not self.frames_stale()
+        if self.noise_pending:          # `talking` counts it, and a noise close has nothing to wait for
+            s = self.speaking_now()
+            return bool(s["speech_active"] or s["utterance_open"])
+        return self.talking(amplitude=False)
 
     def capture(self, samples) -> None:
         """Append to the failsafe WAV, opening it on first audio."""
@@ -859,6 +1091,20 @@ class TunnelState:
             turns = store.read_turns(self.session)
         except OSError:
             return out
+        # 🔴 **WEIGH EACH TURN ONCE, NOT ONCE PER LANE PER SNAPSHOT (2026-11-13).** This walked the whole
+        # log for every lane on every snapshot: 22,303 turns x 15 lanes, ~70 ms, and the status pump takes
+        # a snapshot every second (five a second while he talks) plus one per `/status`. py-spy found the
+        # server's event loop here in 6 of 10 dumps while JJ watched the machine sit near 100% CPU. Each
+        # lane now keeps (cursor it measured from, turns weighed, oldest debt) and weighs only what was
+        # appended since; a moved cursor restarts from the cursor by bisect (ids are in log order), never
+        # from the top. A rewritten log or a new default lane starts the memory over.
+        memo = self._unanswered_scan
+        head = turns[0] if turns else None
+        if (memo.get("head") is not head or memo.get("n", 0) > len(turns)
+                or memo.get("default") != self.lanes.default):
+            memo.clear()
+            memo.update(head=head, default=self.lanes.default, lanes={})
+        memo["n"] = len(turns)
         for lane in self.lanes.names:
             # WHICH turns are outstanding is decided by ID, and only HOW LONG is decided by a
             # clock. The first version compared the turn's `wall` against a float baseline and
@@ -885,7 +1131,13 @@ class TunnelState:
             # unanswered turn" and was right about a lane joining a live session and wrong about a
             # process meeting a history — the same sentence, two situations, one of them absurd.
             oldest: float | None = None
-            for turn in turns:
+            prev = memo["lanes"].get(lane)
+            if prev is not None and prev[0] == since_id:
+                start, oldest = prev[1], prev[2]
+            else:
+                start = bisect.bisect_right(turns, since_id, key=lambda t: int(t.get("id", -1)))
+            for i in range(start, len(turns)):
+                turn = turns[i]
                 if not turn.get("addressed"):
                     continue
                 if int(turn.get("id", -1)) <= since_id:
@@ -896,6 +1148,7 @@ class TunnelState:
                 if at is None:
                     continue
                 oldest = at if oldest is None else min(oldest, at)
+            memo["lanes"][lane] = (since_id, len(turns), oldest)
             if oldest is not None:
                 out[lane] = round(max(0.0, now - oldest), 1)
         return out
@@ -907,7 +1160,17 @@ class TunnelState:
         last_id = store.last_turn_id(self.session)
         return {
             "session": self.session,
+            # Which code this serve runs (vela, 2026-11-14 13:08).
+            "code": SERVE_CODE,
+            "server_id": SERVER_ID,     # the same one `/health` gives, with no token (SERVER_ID)
+            # SPEC 059: which session the page shows, whether it is this one, and the last switch —
+            # Read-only facts: a switch wakes no `watch` (FR6, revised 2026-10-21).
+            "session_active": self.is_active,
+            "active_session": self.hub.active,
+            "session_switch": dict(self.hub.switch),
+            "purpose": self.hub.purposes.get(self.session),
             "uptime_s": round(time.time() - self.started_at, 1),
+            "canvas_view": page_view_now(self.page_views, time.time()),   # what `say` and `watch` carry
             # THE LIVE WAKE NAME. `command-bridge wake` reads this to show what the running gate
             # actually accepts, as distinct from what is persisted — the two differ for the whole
             # life of a server started before the name was changed. `wake_phrases` was here from
@@ -951,24 +1214,55 @@ class TunnelState:
             # true. See `frames_stale`. `user_speaking` had the same hole from the other side —
             # nothing server-side ever reset it, so a socket that died mid-word left it true.
             **self.speaking_now(),
+            "reply_held": self.reply_held(),
+            # The open utterance has held no voice, so a listening watch doesn't wait on it (2026-11-08).
+            "noise_only": self.voice_check.never_voiced(self.buffer),
             "last_played": self.last_played,
+            "voice_engine": tts.engine_state(),
             "last_error": self.last_error,
             # Read THIS when diagnosing: `last_error` is whichever subsystem failed most
             # recently, which is not the same question as "what is wrong with the thing I am
             # debugging".
             "errors": dict(self.errors),
-            "verbose": self.verbose,
             "muted": self.muted,
             "capturing": self.capturing,
             "channel_open": self.channel_open,
+            # Spec 053: "lent" while speech-to-text and the voice run on the CPU so another process
+            # can have the GPU; the lease restores them at `gpu_lent_until` if nobody does sooner.
+            "gpu": "lent" if self.gpu_lent_until is not None else "held",
+            "gpu_lent_until": self.gpu_lent_until,
             # Spec 044: each connected app driven by the primitive protocol — its version, the ops it
             # supports and what it last reported (mic, call, route, in front or not).
             "native_clients": [c.as_status() for c in self.native_clients.values()],
+            # herdr processes started since the server did, by subcommand (each is a process Defender scans)
+            "herdr_calls": _herdr_calls(),
+            # Where he can be heard from, one per connected socket (heard_via; JJ 2026-11-15 11:32).
+            "heard_via": _clients_via(self),
             "native_route_pick": self.native_pick,
+            # His screen-capture consent for this server run (vision.py): never on by default.
+            # live grants only, each with its seconds left (a lapsed one is revoked on the next touch; never shown)
+            "vision": {"granted": sorted(k for k, v in self.vision_grants.items() if _vision_left(v, time.time()) > 0),
+                       "grants": {k: {**v, "left_s": round(_vision_left(v, time.time()))}
+                                  for k, v in self.vision_grants.items() if _vision_left(v, time.time()) > 0},
+                       # the phone camera's own grant (vision slice 2), and whether a page with a camera is connected
+                       "camera": {"granted": sorted(k for k, v in self.camera_grants.items()
+                                                    if _vision_left(v, time.time()) > 0),
+                                  "grants": {k: {**v, "left_s": round(_vision_left(v, time.time()))}
+                                             for k, v in self.camera_grants.items()
+                                             if _vision_left(v, time.time()) > 0},
+                                  "pages": len(self.camera_clients)},
+                       # the watches running now (keep an eye): each wakes its lane on a change, never speaks
+                       "watches": [{"lane": w["lane"], "source": w["source"], "every": w["every"],
+                                    "interval": w["interval"], "wakes": len(w["wakes"]),
+                                    "last_change": w["last_change"]} for w in self.vision_watches.values()]},
+            # Spec 049: the addresses handed to the app (home Wi-Fi, ngrok, Tailscale), in its order.
+            "paths": [dict(p) for p in self.paths],
             # Specs 037/038: who speaks for the fleet. `liaison` is the first (back-compat); `liaisons`
             # the whole map, liaison → its explicit workers ({} when every lane speaks for itself).
             "liaison": next(iter(self.liaisons), None),
             "liaisons": {k: list(v) for k, v in self.liaisons.items()},
+            # Team lead → its workers: a worker leading workers, not a liaison (2026-10-27).
+            "teams": {k: list(v) for k, v in self.teams.items()},
             # Spec 042: lanes where someone else's voice is addressed too (tagged speaker: guest).
             "guest_lanes": sorted(self.guest_lanes),
             "watch_open": self.watch_open,
@@ -976,16 +1270,37 @@ class TunnelState:
             "lane_watch_ids": dict(self.lane_watch_ids),
             # Context posted for a lane's voice agent and not yet collected (`brief` / `listen`).
             "lane_briefs_pending": {name: len(b) for name, b in self.lane_briefs.items() if b},
+            # Spec 058: alerts about a lead's workers waiting for its watch.
+            "lane_alerts_pending": {name: len(a) for name, a in self.lane_alerts.items() if a},
+            # …and how many of those wake the lead's watch on their own (blocked / stalled, 2026-11-11).
+            "lane_alerts_urgent": {name: n for name, n in (
+                (lane, sum(1 for a in q if a.get("kind") in alerts_mod.WAKE_KINDS))
+                for lane, q in self.lane_alerts.items()) if n},
+            "lane_say_failed": {name: n for name, n in (
+                (lane, sum(1 for e in notices if e.get("why") == "synthesis_failed"))
+                for lane, notices in self.lane_expired.items()) if n},
             "lane_waiting": {name: len(clips) for name, clips in self.lane_held.items() if clips},
             # The same backlog split intent vs regular (2026-09-22 idea #2), alongside the total so
             # every existing count-consumer is untouched; the orb badge reads this to de-emphasise
             # intent and make the regular count the thing that pulls his attention.
             "lane_waiting_split": self.lane_waiting_split(),
+            # The ids behind `lane_waiting`, oldest first — what `say --replaces` / `retract` take.
+            # which code each open UI page runs (POST /page/seen): `current` false = it has not reloaded yet
+            "pages": _pages_seen(self),
+            "lane_held_ids": {name: [str((c.get("header") or {}).get("id")) for c in clips]
+                              for name, clips in self.lane_held.items() if clips},
+            # The clips said while no page was connected, by lane, oldest first: they raise no hand, so without this
+            # an agent could not tell its clip survived a restart (procyon, 2026-11-14 19:15).
+            "undelivered_ids": _undelivered_ids(self.undelivered, self.lanes.default),
+            # The server's last live check of an asserted public front ({url, ok, at}), None before one: what
+            # `status.phone` reads, so the CLI never waits on the front itself (mizar, 2026-11-14).
+            "front_check": dict(FRONT_CHECK) if FRONT_CHECK else None,
             "lane_states": dict(self.lane_states),
             "lane_unanswered": self.lane_unanswered(),
             "lane_read_through": dict(self.lane_read_through),
             "lane_consumed": dict(self.lane_consumed),
             "client_mic": dict(self.client_mic),
+            "voice_profile": self.voice_profile,
             "ambiguous": self.ambiguous,
             "last_ambiguous": list(self.last_ambiguous),
             "agent_holds_turns": self.agent_holds_turns,
@@ -1000,6 +1315,7 @@ class TunnelState:
             "barges": self.barges,
             "last_barge_score": self.last_barge_score,
             "turn_detection": (self.turn.describe() if self.turn else {"enabled": False}),
+            "voice_check": (self.voice_model.describe() if self.voice_model else {"enabled": False}),
             "last_end_reason": self.buffer.last_end_reason,
             # `user_speaking` is published above, from `speaking_now`, alongside the two facts it
             # is only meaningful next to. It used to sit here on its own reporting the client's
@@ -1039,8 +1355,9 @@ def _request_token(request: web.Request) -> str | None:
         return auth[7:]
     # THE LAN LISTENER'S COOKIE (spec 034 FR2). Only the LAN listener sets it, after a `?token=`
     # request, so a browser page opened over the home Wi-Fi still authenticates its own sub-requests.
-    if _on_lan(request):
-        return (getattr(request, "cookies", None) or {}).get(LAN_TOKEN_COOKIE) or None
+    cookies = getattr(request, "cookies", None) or {}
+    if _on_lan(request) and cookies.get(LAN_TOKEN_COOKIE):
+        return cookies[LAN_TOKEN_COOKIE]
     return None
 
 
@@ -1070,13 +1387,277 @@ def _check(request: web.Request, state: TunnelState) -> tuple[bool, str]:
     # to its page's sub-requests or its WebSocket, but it does send a cookie with every one of them.
     device = (request.headers.get(pairing.DEVICE_HEADER)
               or (getattr(request, "cookies", None) or {}).get(pairing.DEVICE_COOKIE))
-    if device and pairing.device_ok(state.session, device):
+    # The devices were paired against the session the server started with — the room's, not a
+    # conversation's — so a request for any session checks them there (spec 059).
+    home = getattr(getattr(state, "hub", None), "home", None) or state.session
+    if device and pairing.device_ok(home, device):
         token = state.token
     return gate.check(
         _peer_ip(request),
         token,
         request.headers.get("X-Forwarded-For"),
     )
+
+
+# --- sessions side by side (spec 059) ---------------------------------------------------------------
+# One process holds a TunnelState per session; exactly one is active (the page shows it, it gets his
+# turns, its clips play). A request names its session with `?session=`; absent means the DEFAULT
+# session, never the active one — so an agent that passes no flag acts exactly as before (FR5).
+
+
+def _active(state: Any) -> Any:
+    """The active session's state. A stand-in state with no registry is its own."""
+    fn = getattr(state, "active_state", None)
+    return fn() if callable(fn) else state
+
+
+def _session_of(request: web.Request) -> TunnelState:
+    """THE ONE PLACE A ROUTE RESOLVES ITS SESSION: the `session` query parameter, else the default.
+
+    An unknown name is created on first use (FR1) — but only for a caller that passes the auth gate,
+    since creating one writes a runtime file holding the token. An unauthenticated caller gets the
+    default session, whose handler then refuses it as before."""
+    base = request.app["state"]
+    hub = getattr(base, "hub", None)
+    if hub is None:
+        return base
+    name = request.query.get("session")
+    if not name:
+        return hub.sessions.get(hub.default, base)
+    name = store.canonical_session(name)               # `dev` is `main` (spec 059 FR8)
+    found = hub.sessions.get(name)
+    if found is not None:
+        return found
+    if not store.SESSION_NAME_RE.match(name):
+        raise web.HTTPBadRequest(
+            text=json.dumps({"error": f"invalid session name {name!r}", "code": "invalid_input",
+                             "remedy": "a session name is lowercase letters, digits and dashes"}),
+            content_type="application/json")
+    ok, _reason = _check(request, base)
+    if not ok:
+        return hub.sessions.get(hub.default, base)
+    return base.session_state(name)
+
+
+def _write_session_runtime(state: TunnelState) -> None:
+    """`sessions/<name>.server.json` for a session this server hosts (spec 059 TC2), pointing at THIS
+    server, so `--session <name>` reaches it with no per-command change. Inert until serving.
+
+    ⚠ NOT CONTRACT: a file already pointing at a DIFFERENT live server is left alone and the skip is
+    recorded — a second server started on another port must not have its sessions taken from it."""
+    rt = state.hub.runtime
+    if not rt:
+        return
+    from . import cli as _cli
+    existing = _cli.read_runtime(state.session)
+    if (existing and existing.get("port") != rt["port"] and existing.get("pid") != os.getpid()
+            and _cli._server_alive(existing)):
+        state.fail("transport", f"left {state.session}{_cli.RUNTIME_SUFFIX} alone: it points at "
+                                f"another live server on port {existing.get('port')}")
+        return
+    try:
+        _cli.write_runtime(state.session, rt["host"], rt["port"], rt["token"], rt.get("lan"))
+    except OSError as exc:
+        state.fail("transport", f"writing the runtime file for {state.session!r} failed: {exc}")
+
+
+def _session_list(hub: AudioHub) -> list[dict[str, Any]]:
+    """Every hosted session — the default first — with its purpose, lanes, turn count and whether it
+    is the active one (FR3)."""
+    out = []
+    for name in sorted(hub.sessions, key=lambda n: (n != hub.default, n)):
+        st = hub.sessions[name]
+        try:
+            turns = len(store.read_turns(name))
+        except OSError:
+            turns = 0
+        out.append({"name": name, "purpose": hub.purposes.get(name), "lanes": list(st.lanes.names),
+                    "turns": turns, "active": name == hub.active})
+    return out
+
+
+def _session_reply(hub: AudioHub) -> dict[str, Any]:
+    """The `GET /session` shape (spec 059 contract)."""
+    return {"default": hub.default, "active": hub.active, "sessions": _session_list(hub)}
+
+
+def _canvas_follow_session(state: TunnelState) -> None:
+    """THE CANVAS SEAM (spec 059). Every session keeps its own canvas (FR7) and the page re-points to
+    the entered one itself, so nothing moves here; this only makes sure the entered session's canvas
+    agrees with its voice live lane and liaison map (it may never have been touched before)."""
+    from .canvas import server as _canvas
+    _canvas.set_live(state.lanes.current, session=state.session)
+    _canvas.set_liaisons(state.liaisons, session=state.session)
+
+
+async def switch_session(state: TunnelState, name: str) -> TunnelState:
+    """Make `name` the active session (created if new) and tell everyone (FR2, FR6).
+
+    No turn is consumed and no cursor moves: the page is told over `/ws`, every watch learns it from
+    `session_switch` on its session's `/status`, and the entered session's held clips for the lane
+    he is on play now — exactly what a lane switch does for a lane's hold."""
+    hub = state.hub
+    new = state.session_state(name)
+    left = hub.active
+    if left == name:
+        return new
+    hub.active = name
+    hub.switch = {"seq": int(hub.switch.get("seq") or 0) + 1, "left": left, "active": name,
+                  "purpose": hub.purposes.get(name)}
+    timing.stamp(name, "session_switch", left=left, active=name)
+    # WHAT THE SESSION HE LEFT STILL HAD ON THE PAGE STOPS NOW (059-B review): a main clip must not
+    # finish playing into a public demo. The server keeps every one — the clip on the speaker too,
+    # since he did not finish hearing it — back on its lane's hold, so it replays when he returns.
+    old = hub.sessions.get(left or "")
+    if old is not None and any(old.lane_inflight.values()):
+        ids = [str((c.get("header") or {}).get("id")) for cs in old.lane_inflight.values() for c in cs]
+        await _return_inflight(old, keep_playing=False)
+        for cid in ids:
+            hub.clip_owner.pop(cid, None)
+        hub.speaking_lane = None
+        await _broadcast_json(new, {"type": "stop_playback", "reason": "session_switch"})
+    for st in list(hub.sessions.values()):
+        notify_status(st)
+    await _broadcast_json(new, {"type": "session", "active": name, "left": left,
+                                "sessions": _session_list(hub)})
+    # THE NEW SESSION'S AGENTS, not the old one's. The page builds its agent cards from the lane
+    # list, and only a `ready` or a `lane` message replaces it, so after a switch it kept the
+    # session it left. JJ, 2026-10-21, in tinkerers (only magnus there): "I see you, Rigel, Sirius,
+    # Dexter, Polaris, Orion. On the tinkerers' session." A demo session must not show private agents.
+    # Its hierarchy FIRST, so the cards never paint ungrouped: JJ, switching back to main, "briefly at
+    # the beginning I saw all the agents at the same level as you … but then they switched to under you."
+    await _broadcast_json(new, {"type": "liaison",
+                                "liaisons": {k: list(v) for k, v in new.liaisons.items()},
+                                "teams": {k: list(v) for k, v in new.teams.items()}})
+    await _broadcast_json(new, {"type": "lane", "lane": new.lanes.current, "lanes": list(new.lanes.names),
+                                "why": "session_switch", "default_lane": new.lanes.default,
+                                "lane_colors": _lane_colors(new), "lane_roles": config.lane_roles(),
+                                "waiting": {n: len(c) for n, c in new.lane_held.items() if c},
+                                "waiting_split": new.lane_waiting_split()})
+    try:
+        _canvas_follow_session(new)
+    except Exception as exc:                          # the canvas must never block a switch
+        new.fail("canvas", f"canvas follow on session switch failed: {exc}")
+    try:
+        await _flush_lane_held(new, new.lanes.current)
+    except Exception as exc:
+        new.fail("transport", f"flush lane hold on session switch failed: {exc}")
+    return new
+
+
+async def handle_session_get(request: web.Request) -> web.Response:
+    """`GET /session` — every session, its purpose, lanes and turns, and which is active (FR3)."""
+    state: TunnelState = request.app["state"]
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    return web.json_response(_session_reply(state.hub))
+
+
+async def handle_session_post(request: web.Request) -> web.Response:
+    """`POST /session {name, purpose?}` — create if new, set the purpose if given, make it active.
+    Refused while he is speaking, switching nothing (contract; the same wait a graceful stop has)."""
+    state: TunnelState = request.app["state"]
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    name, purpose = body.get("name"), body.get("purpose")
+    if isinstance(name, str) and name:
+        name = store.canonical_session(name)           # `dev` is `main` (spec 059 FR8)
+    hub = state.hub
+    if not isinstance(name, str) or not (name in hub.sessions or store.SESSION_NAME_RE.match(name)):
+        return web.json_response({"error": f"invalid session name {name!r}", "code": "invalid_input",
+                                  "remedy": "command-bridge session <name>  (lowercase letters, "
+                                            "digits and dashes)"}, status=400)
+    if purpose is not None and not isinstance(purpose, str):
+        return web.json_response({"error": "purpose must be text", "code": "invalid_input",
+                                  "remedy": f'command-bridge session {name} --purpose "<one line>"'},
+                                 status=400)
+    # `end: true` (2026-10-28): ARCHIVE a finished session, never delete it. JJ, 12:23: "there should
+    # only be one session, because the tinkerers one should be done." Its files move under
+    # `sessions/archive/`, its purpose goes (so the next serve does not host it again), and open pages
+    # are told, so the picker hides itself when one session is left. Never the one the page shows nor
+    # the default, where requests with no session land.
+    if body.get("end"):
+        if name in (hub.active, hub.default):
+            other = hub.default if name != hub.default else None
+            return web.json_response(
+                {"error": f"refusing to end {name!r}: it is the "
+                          + ("session the page shows" if name == hub.active else "default session")
+                          + ". Nothing was ended.",
+                 "code": "session_in_use",
+                 "remedy": (f"command-bridge session {other}  (switch the page away first), then "
+                            f"command-bridge session {name} --end") if other else
+                           "the default session cannot be ended"}, status=409)
+        st = hub.sessions.get(name)
+        on_disk = any(e.startswith(name + ".") for e in os.listdir(config.session_dir()))
+        if st is None and not on_disk:
+            return web.json_response({"error": f"no session named {name!r}", "code": "no_such_session",
+                                      "remedy": "command-bridge session  (lists them)"}, status=404)
+        if st is not None:
+            try:
+                st.close_capture()                     # Windows will not move a file held open
+            except Exception:
+                pass
+        try:
+            dest, moved = store.archive_session(name)
+        except OSError as exc:
+            return web.json_response({"error": f"archiving {name!r} failed part-way: {exc}",
+                                      "code": "archive_failed",
+                                      "remedy": f"check sessions/archive/ and sessions/{name}.*, then "
+                                                f"command-bridge session {name} --end again"},
+                                     status=500)
+        store.drop_session_purpose(name)
+        hub.purposes.pop(name, None)
+        hub.sessions.pop(name, None)
+        timing.stamp(hub.default, "session_ended", name=name, archived_to=dest, moved=len(moved))
+        await _broadcast_json(hub.sessions[hub.active], {"type": "session", "active": hub.active,
+                                                         "left": None, "sessions": _session_list(hub)})
+        return web.json_response({**_session_reply(hub),
+                                  "ended": {"name": name, "archived_to": dest, "moved": moved}})
+    # `switch: false` (059-B review): create it and set its purpose — runtime file included, so
+    # `--session <name>` reaches it — WITHOUT moving the page. Nothing is switched, so his speaking
+    # does not refuse it.
+    if body.get("switch") is False:
+        if purpose is not None:
+            text = " ".join(purpose.split())
+            store.write_session_purpose(name, text)
+            hub.purposes[name] = text
+        state.session_state(name)
+        return web.json_response(_session_reply(hub))
+    if state.talking(amplitude=False):
+        return web.json_response({"error": "refusing to switch sessions: he is speaking. Nothing "
+                                           "was switched.",
+                                  "code": "user_speaking", "waiting_for_him": True,
+                                  "remedy": f"command-bridge session {name}  (again, once he has "
+                                            f"stopped speaking)"}, status=409)
+    # 🔴 HIS OPEN SENTENCE IS LOGGED WHERE HE SAID IT, BEFORE THE SWITCH (2026-11-07; magnus, 17:29: "his open
+    # sentence must follow him"). Past the refusal, an open utterance means his frames stopped
+    # (`frames_stale`). The segmenter is the hub's, one for every session, and a turn is logged in the
+    # session active when it CLOSES, so left open it was carried into the session he switched to and
+    # joined by the first thing he said there. Closed here, as the mute and the shutdown close it, and
+    # logged in the session he said it in, not carried: the verifier of 2026-11-06 counted "his words
+    # moved to the session he hadn't spoken in" as the failure, and a session is the boundary a public
+    # demo relies on (`switch_session` stops the old session's clips for that reason). The lane rule
+    # (your words follow you, `_emit`) is inside one session and still applies there.
+    here = _active(state)
+    closed = (_close_open_utterances([here]) if name != hub.active and here.frames_stale() else [])
+    flushed = _flushed(closed)
+    for entry in flushed:
+        timing.stamp(entry["session"], "switch_flushed", to=name, audio_s=entry["audio_s"])
+    if closed:
+        asyncio.ensure_future(_log_closed(closed))
+    if purpose is not None:
+        text = " ".join(purpose.split())
+        store.write_session_purpose(name, text)
+        hub.purposes[name] = text
+    await switch_session(state, name)
+    return web.json_response({**_session_reply(hub), **({"flushed": flushed} if flushed else {})})
 
 
 async def _set_agent_state(state: TunnelState, value: str, lane: str) -> None:
@@ -1175,8 +1756,10 @@ async def _set_lane(state: TunnelState, lane: str, why: str = "wake") -> None:
     # process, is what lets it follow with no `/status` poll. `set_live` is a quick lock + fan-out
     # and no-ops when the lane is unchanged, so it is safe on this hot path and harmless before the
     # canvas is initialised (a bare set on an inert store).
+    # Spec 059 FR7: each session has its own canvas, so this session's lane moves THIS session's
+    # canvas — whether or not it is the one the page shows.
     from .canvas import server as _canvas
-    _canvas.set_live(lane)
+    _canvas.set_live(lane, session=state.session)
     timing.stamp(state.session, "lane", lane=lane, why=why)
     await _broadcast_json(
         state,
@@ -1210,9 +1793,36 @@ async def _broadcast_routes(state: TunnelState) -> None:
     await _broadcast_json(state, _native_routes(state))
 
 
-async def _broadcast_json(state: TunnelState, payload: dict[str, Any]) -> None:
+def _listening(state: TunnelState) -> list:
+    """The sockets that may be sent AUDIO: every client but one still awaiting its `hello` (`_connect_flush`).
+
+    🔴 mizar's N4 (vela 2026-11-18 10:11): a socket joins `clients` at connect, so a live clip said between connect
+    and hello went to the app before the `hello_ack` whose channel it adopts (dropped while its channel read closed)
+    and played AHEAD of the older replies its flush was about to send. Until its hello it gets the page's events but
+    no audio, and a clip with no other listener waits in `undelivered`, to go out in order with the flush.
+
+    Accepted by design (mizar, vela 10:17): with a ready laptop page AND a phone in its connect-to-hello window (a few
+    ms), a live clip plays only on the laptop, and the laptop's receipt counts it heard."""
+    waiting = getattr(state, "awaiting_hello", None) or {}   # absent on the tests' minimal states
+    return [ws for ws in list(state.clients) if ws not in waiting]
+
+
+async def _broadcast_json(state: TunnelState, payload: dict[str, Any], to: list | None = None) -> None:
+    """Every client, or only `to` (a clip's sockets, `_listening`)."""
+    # Anything the pages are told is something a waiting `watch` may care about (spec 057).
+    notify_status(state)
+    # THE PAGE SHOWS ONE SESSION (spec 059). An event from a session it is not showing — a lane
+    # registered, an agent thinking, a hand raised — would paint that session's state over this one;
+    # the page re-reads a session's whole picture when it switches to it. A clip's header always
+    # passes: its bytes follow on the same sockets and the pair must never be split.
+    if not getattr(state, "is_active", True) and payload.get("type") != "audio_header":
+        return
     dead = []
-    for ws in list(state.clients):
+    # Spec 047: a hold changed, so a driven app's unread counts are rebuilt from the whole hold.
+    held = colours = None
+    if payload.get("type") == "lane_waiting" and state.native_clients:
+        held, colours = state.lane_held, _lane_colors(state)
+    for ws in (list(state.clients) if to is None else to):
         try:
             # SPEC 044: a driven app gets its directives for this event first (a notification for
             # a turn, the call released on a channel close). The policy is native_mod's; this is
@@ -1220,7 +1830,8 @@ async def _broadcast_json(state: TunnelState, payload: dict[str, Any]) -> None:
             client = state.native_clients.get(ws)
             if client is not None:
                 for d in native_mod.on_broadcast(payload, client, channel_open=state.channel_open,
-                                                 picked=state.native_pick):
+                                                 picked=state.native_pick, held=held,
+                                                 colours=colours):
                     await ws.send_json(d)
             await ws.send_json(payload)
         except Exception:
@@ -1241,24 +1852,59 @@ the derivation tails the session logs and shells git, and the fleet view reads a
 cadence. `fleet.cached_board`'s 1s TTL collapses a burst of readers (the ready frame + this loop)."""
 
 
-def _canvas_frame_lanes() -> set:
+def _canvas_frame_lanes(session: str | None = None) -> set:
     """Which lanes currently hold at least one canvas frame — the 'has something to point at' gate for
-    the on-demand canvas (spec 021 FR6). Read from the canvas store's per-lane frame map; best-effort
+    the on-demand canvas (spec 021 FR6). Read from `session`'s canvas (spec 059 FR7); best-effort
     (never fail the activity payload over it)."""
     try:
         from .canvas import server as canvas_server
-        return {ln for ln, frames in getattr(canvas_server, "_lanes", {}).items() if frames}
+        return {ln for ln, frames in canvas_server.state(session).lanes.items()
+                if canvas_server._rendered(frames)}
     except Exception:
         return set()
 
 
-def _fleet_activity() -> dict:
-    """Objective per-lane activity shaped for the page: {server_epoch, lanes:{name: activity}}.
-    Each lane also carries `has_frame` — whether it has a pointable canvas frame — so a card can mark
-    an openable canvas (FR6). SYNCHRONOUS (git + file IO) — always call it through an executor."""
+def _lane_context() -> dict:
+    """`{lane: {used, limit?, pct?, level?}}`, how full each Claude Code lane's context window is
+    (`context_fill`). Best-effort: a failure means no bar on the cards, never a broken push."""
+    from . import context_fill, fleet
+    try:
+        return context_fill.for_lanes(fleet._load_registry(),
+                                      lambda pane: fleet.herdr_pane_tail(pane, lines=8))
+    except Exception:
+        return {}
+
+
+def _lane_attention(session: str | None, names: list) -> dict:
+    """`{lane: {last_at, idle_s, level}}`, how long since his last word with each lane he can address
+    (`attention`). Best-effort: a failure means no cue on the cards, never a broken push."""
+    from . import attention
+    try:
+        return attention.for_session(session or config.DEFAULT_SESSION, names, time.time())
+    except Exception:
+        return {}
+
+
+def _lane_docs() -> dict:
+    """`{lane: [doc, ...]}`, the documents read into each Claude Code lane's window since its last
+    compaction (`context_fill.docs_for_lanes`), capped for the push. Best-effort, like `_lane_context`."""
+    from . import context_fill, fleet
+    try:
+        per = context_fill.docs_for_lanes(fleet._load_registry())
+    except Exception:
+        return {}
+    return {lane: docs[:context_fill.DOCS_PER_LANE_MAX] for lane, docs in per.items()}
+
+
+def _fleet_activity(session: str | None = None) -> dict:
+    """Objective per-lane activity shaped for the page: {server_epoch, lanes:{name: activity},
+    retain_since}. Each lane also carries `has_frame` — whether it has a pointable canvas frame — so a
+    card can mark an openable canvas (FR6). `retain_since` (spec 051) is the epoch before which the
+    page drops a repo file dot: his last FLEET_RETAIN_TURNS addressed turns or FLEET_RETAIN_MIN_S,
+    whichever reaches further back. SYNCHRONOUS (git + file IO) — always call it through an executor."""
     from . import fleet
-    board = fleet.cached_board()
-    framed = _canvas_frame_lanes()
+    board = fleet.cached_board(wait=False)
+    framed = _canvas_frame_lanes(session)
     lanes = {}
     for row in board.get("lanes", []):
         name = row.get("lane")
@@ -1274,25 +1920,65 @@ def _fleet_activity() -> dict:
         if prev is not None and (prev.get("last_activity_epoch") or 0) >= (act.get("last_activity_epoch") or 0):
             continue
         lanes[name] = {**act, "has_frame": name in framed}
+    # HOW FULL EACH AGENT'S CONTEXT WINDOW IS (JJ, 2026-10-16: "I need to see in each agent's context
+    # window"), for its card. Read from its own session log and status bar, whichever board source is on.
+    for name, ctx in _lane_context().items():
+        if name in lanes:
+            lanes[name]["context"] = ctx
+    # ...and which documents are in it since its last compaction (view 2; the card hover lists them).
+    for name, docs in _lane_docs().items():
+        if name in lanes and docs:
+            lanes[name].setdefault("context", {})["docs"] = docs
+    # HOW LONG SINCE HIS LAST WORD WITH EACH AGENT (JJ, 2026-09-22: "an indicator ... that shows when I
+    # haven't given attention to an agent in quite a while"), for the card's starvation cue.
+    for name, att in _lane_attention(session, list(lanes)).items():
+        if name in lanes:
+            lanes[name]["attention"] = att
     # Repos he asked to hide (spec 045) never reach the page: read from disk on every call, so a
     # `fleet hide` lands on the next broadcast (FLEET_REFRESH_S) with no restart and no refresh.
     lanes = fleet.filter_hidden(lanes, fleet.load_hidden())
-    return {"server_epoch": board.get("server_epoch"), "lanes": lanes}
+    now = board.get("server_epoch") or time.time()
+    try:
+        since: float | None = fleet.retain_since(session, now)
+    except Exception:
+        since = None   # best-effort: the page falls back to its 24h rule, never loses the payload
+    # Which reader's totals these are: `fleet`, this server's own session-log parser.
+    out = {"server_epoch": board.get("server_epoch"), "lanes": lanes, "retain_since": since,
+           "source": board.get("source"),
+           # Boxes he dragged (backlog 09-22 a): read from disk on every call like `hidden`, so a pin
+           # made on one device lands on the others at the next broadcast.
+           "pins": fleet.load_pins()}
+    for key in ("fallback", "error"):
+        if board.get(key):
+            out["fallback" if key == "fallback" else "board_error"] = board[key]
+    return out
+
+
+def _with_fleet_state(state: TunnelState, payload: dict) -> dict:
+    """`payload` plus `fleet_state`, each lane's state from the agent-state file
+    (`agent_state.snapshot`). `/fleet/state` returns the same answer and the page's
+    cards read it, so the two views cannot disagree. Unavailable: `fleet_state` is None and
+    `agent_state_error` says why; the page shows that rather than a state of its own."""
+    from . import agent_state
+    snap = agent_state.snapshot(list(state.lanes.names))
+    if "error" in snap:
+        return {**payload, "fleet_state": None, "agent_state_error": snap["error"]}
+    return {**payload, "fleet_state": snap["lanes"], "agent_state_t": snap.get("t")}
 
 
 async def _broadcast_fleet_activity(app: web.Application) -> None:
     """Push the objective activity map to every client on a fixed cadence, so the fleet home view
     updates without the page polling. A failure logs and the loop continues rather than taking the
     server down; it stays quiet while nobody is connected."""
-    state = app["state"]
     loop = asyncio.get_running_loop()
     while True:
         await asyncio.sleep(FLEET_REFRESH_S)
+        state = _active(app["state"])                 # spec 059: the page shows the active session
         if not state.clients:
             continue
         try:
-            payload = await loop.run_in_executor(None, _fleet_activity)
-            await _broadcast_json(state, {"type": "lane_activity", **payload})
+            payload = await loop.run_in_executor(None, _fleet_activity, state.session)
+            await _broadcast_json(state, {"type": "lane_activity", **_with_fleet_state(state, payload)})
         except Exception as exc:
             state.fail("fleet", f"activity broadcast failed: {exc}")
 
@@ -1354,7 +2040,7 @@ async def handle_meeting(request: web.Request) -> web.Response:
     Unauthenticated like the index — the token gates the socket, not the page — and never cached, so
     an edit during development is never chased through a stale copy."""
     from . import meeting
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     return web.Response(
         text=meeting.render(state),
         content_type="text/html",
@@ -1374,7 +2060,7 @@ def _public_base(request: web.Request, offered: Any) -> str:
 
 async def handle_guest(request: web.Request) -> web.Response:
     """`POST /guest {lane, on}` — guest mode on or off for one lane (spec 042). Token-gated."""
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -1396,10 +2082,22 @@ async def handle_guest(request: web.Request) -> web.Response:
     return web.json_response({"guest_lanes": sorted(state.guest_lanes)})
 
 
+async def _publish_liaisons(state: TunnelState) -> None:
+    """Persist the liaison map and tell the canvas and every page. One path for `liaison on|off` and
+    for a `lane remove` that changed the map, so the page never keeps a column for a gone lead."""
+    if not state.liaisons:
+        state.teams = {}                                 # a team only exists under a liaison
+    liaison_mod.save(state.session, state.liaisons, state.teams)
+    from .canvas import server as _canvas  # spec 059 FR7: this session's own canvas
+    _canvas.set_liaisons(state.liaisons, session=state.session)
+    await _broadcast_json(state, {"type": "liaison", "liaisons": state.liaisons, "teams": state.teams})
+    timing.stamp(state.session, "liaison", liaisons=list(state.liaisons), teams=list(state.teams))
+
+
 async def handle_liaison(request: web.Request) -> web.Response:
-    """`POST /liaison {on, liaisons: {lead: [workers]}}` (or `{on, lane}` for one) — turn liaison mode
-    on with that map, or off (specs 037/038). Token-gated."""
-    state: TunnelState = request.app["state"]
+    """`POST /liaison {on, liaisons: {lead: [workers]}, teams?: {team lead: [workers]}}` (or `{on,
+    lane}` for one) — turn liaison mode on with that map, or off (specs 037/038). Token-gated."""
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -1408,6 +2106,7 @@ async def handle_liaison(request: web.Request) -> web.Response:
     except Exception:
         body = {}
     body = body or {}
+    before = set(state.liaisons)
     if body.get("on"):
         raw = body.get("liaisons")
         if raw is None and isinstance(body.get("lane"), str):
@@ -1417,31 +2116,52 @@ async def handle_liaison(request: web.Request) -> web.Response:
                                       "code": "bad_request",
                                       "remedy": "command-bridge liaison on magnus phoenix=atlas,vega"},
                                      status=400)
+        raw_teams = body.get("teams") or {}
         try:
-            new = liaison_mod.parse([k + ("=" + ",".join(v) if v else "") for k, v in raw.items()])
+            if not isinstance(raw_teams, dict):
+                raise TypeError("teams must be {team lead: [workers]}")
+            new, new_teams = liaison_mod.parse_all(
+                [k + ("=" + ",".join(v) if v else "") for k, v in raw.items()]
+                + [k + ":" + ",".join(v or []) for k, v in raw_teams.items()])
         except (ValueError, TypeError) as exc:
             return web.json_response({"error": str(exc), "code": "bad_request",
-                                      "remedy": "command-bridge liaison on magnus phoenix=atlas,vega"},
+                                      "remedy": "command-bridge liaison on magnus phoenix:mira,nova"},
                                      status=400)
-        unknown = [n for lead, ws in new.items() for n in [lead, *ws] if not state.lanes.knows(n)]
+        unknown = [n for lead, ws in [*new.items(), *new_teams.items()] for n in [lead, *ws]
+                   if not state.lanes.knows(n)]
         if unknown:
             return web.json_response({"error": f"no lane named {unknown[0]!r}", "code": "unknown_lane",
                                       "remedy": "command-bridge lane list",
                                       "lanes": list(state.lanes.names)}, status=400)
         state.liaisons = new
+        state.teams = new_teams
     else:
         state.liaisons = {}
-    liaison_mod.save(state.session, state.liaisons)
-    from .canvas import server as _canvas
-    _canvas.set_liaisons(state.liaisons)
-    await _broadcast_json(state, {"type": "liaison", "liaisons": state.liaisons})
-    timing.stamp(state.session, "liaison", liaisons=list(state.liaisons))
+        state.teams = {}
+        # No lead is left to take a worker alert (spec 058), and a queued blocked one still counted as
+        # urgent and could wake an ex-lead's watch for an alert dropped as stale at take (mizar's gap
+        # on 3d3ebaa, 2026-11-13). The episodes go with the mode, as the alert loop forgets them.
+        if state.lane_alerts:
+            state.lane_alerts = {}
+            notify_status(state)
+    await _publish_liaisons(state)
+    # A LEAD DEMOTED WITH CLIPS HELD (JJ, 10-29 12:53: "Have them dropped, but first understand what Kepler
+    # was trying to say ... a normal part of normal operation when demoting an agent"): its words come
+    # back here, so the lead reads them before dropping them. As a worker it never speaks to him again.
+    demoted = {lane: _held_list(state, lane) for lane in sorted(before - set(state.liaisons))}
+    demoted = {lane: held for lane, held in demoted.items() if held}
+    extra = ({"demoted_held": demoted,
+              "demoted_remedy": "read them, relay what matters, then drop them: "
+                                + " ; ".join(f"command-bridge retract --lane {lane_} all" for lane_ in demoted)}
+             if demoted else {})
     return web.json_response({
+        **extra,
         "liaison": next(iter(state.liaisons), None),
         "liaisons": state.liaisons,
-        "groups": liaison_mod.groups(state.liaisons, list(state.lanes.names)),
+        "teams": state.teams,
+        "groups": liaison_mod.groups(state.liaisons, list(state.lanes.names), state.teams),
         "camera": ("only a liaison's explicit point --look moves it; edits never do" if state.liaisons
-                   else "edits on the live lane auto-focus again (spec 022)")})
+                   else "the live lane's explicit point --look moves it; edits never do")})
 
 
 _NOTICE_WAKE: dict[str, asyncio.Event] = {}
@@ -1462,7 +2182,7 @@ async def handle_notify_wait(request: web.Request) -> web.Response:
     """`GET /notify/wait?since=<seq>&wait=<s>` — the phone's light connection while the orb is off
     (spec 036). Returns every notice added or resolved after `since`, oldest change first, as soon as
     there is one, or an empty list after `wait` seconds. Token or device key, like everything."""
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -1483,8 +2203,217 @@ async def handle_notify_wait(request: web.Request) -> web.Response:
             pass
         items, latest = notices.since(state.session, since)
     colours = _lane_colors(state)
+    # `paths` (spec 049): the orb-off connection learns a new tunnel address without voice running.
     return web.json_response({"items": [{**i, "color": colours.get(i.get("lane", ""))} for i in items],
-                              "seq": latest})
+                              "seq": latest, "paths": [dict(p) for p in state.paths]})
+
+
+async def handle_paths(request: web.Request) -> web.Response:
+    """`GET /paths` — every address the app can reach this server on, in the order it tries them
+    (spec 049). Key or token, like `/status`."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    return web.json_response({"paths": [dict(p) for p in state.paths]},
+                             headers={"Cache-Control": "no-store"})
+
+
+async def handle_page_sigs(request: web.Request) -> web.Response:
+    """`GET /page/sigs` — the signatures of the two page documents on disk now (spec 048), so a page
+    that comes back from the background can tell whether it is the current one without waiting for a
+    `reload` event it may have missed. The same stamp the pages are served with; nothing secret, so
+    open like the pages (the LAN gate still applies on the home Wi-Fi)."""
+    from .canvas import aio as canvas_aio
+    return web.json_response({"shell_sig": canvas_aio.page_signature(canvas_aio.SHELL_PAGE),
+                              "ui_sig": canvas_aio.page_signature(canvas_aio.UI_PAGE)},
+                             headers={"Cache-Control": "no-store"})
+
+
+async def handle_page_seen(request: web.Request) -> web.Response:
+    """`POST /page/seen {ui_sig}`: an open UI page says which signature it is running (2026-10-29). magnus,
+    15:46: "how I can verify it myself next time. Don't claim it until you've seen his page's own
+    version." Nothing reported it before: `reload`'s `version` is the canvas page's, and a fresh headless
+    page always runs what is on disk. Open like `/page/sigs`: a signature is not a secret."""
+    state: TunnelState = _session_of(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    sig = (body or {}).get("ui_sig") if isinstance(body, dict) else None
+    if not isinstance(sig, str) or not (8 <= len(sig) <= 64):
+        return web.json_response({"error": "ui_sig must be the page's signature", "code": "bad_request"}, status=400)
+    key = f"{request.remote}|{(request.headers.get('User-Agent') or '')[:120]}"
+    seen = state.hub.page_seen
+    seen[key] = {"from": request.remote, "ui_sig": sig, "at": time.time(),
+                 "agent": (request.headers.get("User-Agent") or "")[:80]}
+    if len(seen) > 12:                                       # the newest dozen pages, nothing grows
+        for k, _ in sorted(seen.items(), key=lambda kv: kv[1]["at"])[:len(seen) - 12]:
+            del seen[k]
+    return web.json_response({"ok": True})
+
+
+def page_view_now(views: dict[str, dict[str, Any]], now: float) -> dict[str, Any] | None:
+    """`canvas_view`: what the page he is on shows, or None when no page can say.
+
+    A page counts while it has reported in the last PAGE_VIEW_STALE_S, is visible and has not said goodbye. A
+    hidden tab or a locked phone shows him nothing, so it is not an answer. Of those, the one he touched
+    last is the one he is on: a tap, a key, focus, the tab coming to the front. That is the page's own
+    evidence of him. His voice is no evidence, because every page with a mic hears it, and a page loading is
+    none either: a phone opening does not mean he has left the laptop."""
+    live = [v for v in views.values()
+            if v.get("visible") and not v.get("gone") and now - v.get("at", 0) <= config.PAGE_VIEW_STALE_S]
+    if not live:
+        return None
+    # With no touch to go on, the page opened last. Never the last to report: heartbeats would swap them.
+    best = max(live, key=lambda v: (v.get("touched", 0), v.get("since", 0)))
+    return {"open": bool(best.get("open")), "lane": best.get("lane"), "frame": best.get("frame")}
+
+
+def page_view_gone(views: dict[str, dict[str, Any]], pid: str, load: Any) -> None:
+    """A page's view stops counting: its goodbye, or its event stream ending. Only from the load that is
+    ending, because a reload's new page can have spoken first."""
+    old = views.get(pid)
+    if old is not None and load is not None and old.get("load") == load:
+        old["gone"] = True
+
+
+def watch_page_streams(app: web.Application) -> None:
+    """When a UI page's `/events` stream ends, its view ends with it (2026-11-10). A page that died without a
+    word (a crash, a killed browser) used to be believed for PAGE_VIEW_STALE_S, so `canvas_view` told agents
+    he could see a page that was gone; for those the 75 s is now only the backstop. A phone out of signal
+    behind a relay that still acknowledges is not proven to end sooner (mizar, 2026-11-10)."""
+    from .canvas import aio as canvas_aio
+
+    def closed(request: web.Request, view: str, load: str) -> None:
+        page_view_gone(_session_of(request).page_views, view, load)
+    app[canvas_aio.EVENTS_CLOSED] = closed
+
+
+CANVAS_OPEN_CAUSES = frozenset({"look", "replay", "clip", "clip_marks", "agent", "tap", "key", "restore"})
+"""What may open his canvas, as the page names it (index.html openCanvas). Anything else is stamped `unknown`."""
+
+
+def _canvas_view_stamps(session: str | None, pid: str, body: dict) -> None:
+    """EVERY OPEN AND HIS CLOSE, IN THE LOG, WITH WHY (JJ 2026-11-19 12:06:47: "I saw that you were showing me this
+    frame, but you didn't speak. Why?"; nothing had recorded what opened it; vela 13:38). Never fails a report."""
+    try:
+        lane = body.get("lane") if isinstance(body.get("lane"), str) else None
+        if body.get("opened"):
+            why = body["opened"] if body["opened"] in CANVAS_OPEN_CAUSES else "unknown"
+            timing.stamp(session or "main", "canvas_opened", lane=lane, why=why, page=pid)
+        elif body.get("closed"):
+            timing.stamp(session or "main", "canvas_closed", lane=lane, why="his", page=pid)
+    except Exception:  # noqa: BLE001 — diagnostics only
+        pass
+
+
+async def handle_page_view(request: web.Request) -> web.Response:
+    """`POST /page/view {id, load, visible, open, lane, frame, touch?, beat?, gone?}`: a page says what it
+    shows (JJ, 2026-11-06 16:55:22). `GET` is what `say` and `watch` read. Token-gated: which frame he is
+    reading is his, and a forged answer would steer every agent. The server stamps the times itself."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    if request.method == "GET":
+        return web.json_response({"view": page_view_now(state.page_views, time.time())})
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    pid = body.get("id") if isinstance(body, dict) else None
+    good = (isinstance(pid, str) and 1 <= len(pid) <= 64 and isinstance(body, dict)
+            and isinstance(body.get("lane"), (str, type(None))) and len(body.get("lane") or "") <= 64
+            and isinstance(body.get("frame"), (str, type(None))) and len(body.get("frame") or "") <= 200)
+    if not good:
+        return web.json_response({"error": "a report is {id, load, visible, open, lane, frame}",
+                                  "code": "bad_request",
+                                  "remedy": "this route is the page's own: reload the page"}, status=400)
+    assert isinstance(body, dict) and isinstance(pid, str)
+    now, views = time.time(), state.page_views
+    old = views.get(pid) or {}
+    if body.get("gone"):
+        page_view_gone(views, pid, body.get("load"))
+        return web.json_response({"ok": True})
+    # `at` in the reply is when this landed, on the clock a clip's `said_at` is on: the page's report of his
+    # closing the canvas needs it (`canvasClosedAt`). A report the network held back loses to a newer one: an
+    # older word says nothing about now, but his close did still happen, so the clock answer still goes back.
+    _canvas_view_stamps(state.session, pid, body)
+    if body.get("closed") and body.get("lane"):   # his tap: the look and marks of a say already sent stay off
+        from .canvas import server as _canvas
+        _canvas.state(state.session).closed_at[body["lane"]] = now
+    seq = body.get("seq")
+    if isinstance(seq, int) and isinstance(old.get("seq"), int) and seq <= old["seq"]:
+        return web.json_response({"ok": True, "at": now, "stale": True})
+    views[pid] = {"load": body.get("load"), "visible": bool(body.get("visible")), "open": bool(body.get("open")),
+                  "lane": body.get("lane"), "frame": body.get("frame"), "at": now, "seq": seq,
+                  "since": old.get("since", now),
+                  # A tab's place in line outlives its reload: a pushed reload lands on every page, and is
+                  # no sign that he moved to whichever reloaded last.
+                  "touched": now if body.get("touch") else old.get("touched", 0)}
+    if len(views) > 12:
+        for k, _ in sorted(views.items(), key=lambda kv: kv[1]["at"])[:len(views) - 12]:
+            del views[k]
+    return web.json_response({"ok": True, "at": now})
+
+
+def _pages_seen(state: TunnelState) -> list[dict[str, Any]]:
+    """The UI pages that reported in the last 10 minutes, newest first, each marked current or not."""
+    from .canvas import aio as canvas_aio
+    disk = canvas_aio.page_signature(canvas_aio.UI_PAGE)
+    now = time.time()
+    out = []
+    for p in sorted(state.hub.page_seen.values(), key=lambda p: -p["at"]):
+        if now - p["at"] > 600:
+            continue
+        out.append({**p, "age_s": round(now - p["at"]), "disk_sig": disk, "current": p["ui_sig"] == disk})
+    return out
+
+
+async def _push_paths(state: TunnelState) -> None:
+    """Hand every driven app the current path list, if it changed for that app (spec 049)."""
+    for ws, client in list(state.native_clients.items()):
+        try:
+            for d in native_mod.paths_directive(client, state.paths):
+                await ws.send_json(d)
+        except Exception:
+            pass
+
+
+async def _refresh_paths(app: web.Application) -> None:
+    """Re-detect the paths every PATHS_REFRESH_S (spec 049): a free ngrok URL changes on every ngrok
+    start, and the app can learn it only from a server it is connected to. Detection runs in a thread
+    (a loopback probe and the tailscale CLI); a failure keeps the last list."""
+    state: TunnelState = app["state"]
+    loop = asyncio.get_running_loop()
+    lan_url = (app.get("lan") or {}).get("url")
+    while True:
+        try:
+            found = await loop.run_in_executor(None, paths_mod.detect, app.get("port"), lan_url)
+            if found != state.paths:
+                state.paths = found
+                await _push_paths(state)
+        except Exception as exc:
+            state.fail("transport", f"path detection failed: {exc}")
+        await asyncio.sleep(config.PATHS_REFRESH_S)
+
+
+async def _start_paths(app: web.Application) -> None:
+    # Only on a real serve (run() sets the port): a test that builds the app never probes ngrok or
+    # runs the tailscale CLI.
+    if app.get("port") is not None:
+        app["paths_task"] = asyncio.create_task(_refresh_paths(app))
+
+
+async def _stop_paths(app: web.Application) -> None:
+    task = app.get("paths_task")
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 async def handle_pair_page(request: web.Request) -> web.Response:
@@ -1496,7 +2425,7 @@ async def handle_pair_page(request: web.Request) -> web.Response:
 async def handle_pair_new(request: web.Request) -> web.Response:
     """`POST /pair/new` — mint a one-time pairing code for the phone app (spec 031 FR1). Token-gated:
     only a page that already holds the token (and is behind the tunnel's sign-in) can mint one."""
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -1517,7 +2446,7 @@ async def handle_pair_new(request: web.Request) -> web.Response:
 async def handle_pair_exchange(request: web.Request) -> web.Response:
     """`POST /pair/exchange` — the app trades a one-time code for its device key (spec 031 FR2). No
     token: the code IS the credential, consumed on first use; bad codes count toward a lockout."""
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     cidrs = (request.app["lan"]["subnet"],) if _on_lan(request) else None
     if not security.peer_allowed(_peer_ip(request), request.headers.get("X-Forwarded-For"), cidrs=cidrs):
         return web.json_response({"error": "peer not in allowlist"}, status=403)
@@ -1534,7 +2463,7 @@ async def handle_android_apk(request: web.Request) -> web.StreamResponse:
     """`GET /android/command-bridge.apk` — the companion app (spec 030 FR9), token-gated like
     `/status`, so he installs it on his phone from the same link he already opens. A missing build is
     a 404 that names the command which produces it, not a bare not-found."""
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -1552,16 +2481,150 @@ async def handle_android_apk(request: web.Request) -> web.StreamResponse:
     })
 
 
+SERVER_ID = secrets.token_hex(8)
+"""Which server process this is, random per process: `/health` gives it with no token and `/status` with one, so a reader
+holding an address can tell "the same Command Bridge, only busy" from another process on the port, and see a restart's new
+server as a new id (mizar, 2026-11-14). Random rather than the pid, so `/health` still says nothing
+about the machine."""
+
+
 async def handle_health(request: web.Request) -> web.Response:
+    # What identifies this server goes to a DIRECT LOCAL caller only (security.direct_local): his https front makes
+    # /health reachable from the internet, and `service: command-bridge` would fingerprint a live-mic tool to any
+    # scanner (mizar, 2026-11-14). Everyone else gets what they always got.
+    if security.direct_local(_peer_ip(request), request.host, request.headers.keys()):
+        return web.json_response({"ok": True, "service": "command-bridge", "server_id": SERVER_ID})
     return web.json_response({"ok": True})
 
 
 async def handle_status(request: web.Request) -> web.Response:
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
     return web.json_response(state.snapshot())
+
+
+# --- `/status` pushed to a waiting `watch` (spec 057) ---------------------------------------------
+# JJ, 2026-10-15: "the agents would still open a watch command ... What we're changing is the
+# mechanisms within that watch command, which right now is a loop, and your change proposes a push
+# from the server." Every watch polled /status once a second (5x while he talked) and re-read the turn
+# log every 100 ms: ~120 file operations a second per agent. Now one shared snapshot is computed here and
+# pushed to every waiting watch when it changes; the watch reads the log only when `last_turn_id` moves.
+
+# Fields that move on their own; a change to only these is not worth a push (a keepalive refreshes them).
+_STATUS_VOLATILE = frozenset({"uptime_s", "frames_received", "audio_seconds", "lane_unanswered", "canvas",
+                              "canvas_view", "voice_check"})
+_SPEECH_KEYS = ("user_speaking", "speech_active", "speech_pending", "utterance_open", "reply_held")
+
+
+def _end_status_streams(state: TunnelState) -> None:
+    """Close every `/status/stream` (a shutdown or restart): each waiting `watch` sees the stream end
+    and falls back to polling, which reads the runtime file's restart mark as `server_restarting`."""
+    for q in list(state.status_subs):
+        if q.full():
+            try:
+                q.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        q.put_nowait(None)
+
+
+def notify_status(state: TunnelState) -> None:
+    """Ask the status pump to re-check now. Safe to call from the server's loop only. Tolerates a
+    stand-in state without the field (a broadcast with no pump running has nobody to tell)."""
+    ev = getattr(state, "status_dirty", None)
+    if ev is not None:
+        ev.set()
+
+
+def _sse_data(payload: dict[str, Any]) -> bytes:
+    return b"data: " + json.dumps(payload, default=str).encode() + b"\n\n"
+
+
+async def handle_status_stream(request: web.Request) -> web.StreamResponse:
+    """`GET /status/stream`: the `/status` snapshot at once, then each time it changes (SSE)."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    resp = web.StreamResponse(status=200, headers={
+        "Content-Type": "text/event-stream", "Cache-Control": "no-store", "Connection": "keep-alive"})
+    await resp.prepare(request)
+    q: asyncio.Queue = asyncio.Queue(maxsize=1)
+    state.status_subs.add(q)
+    try:
+        await resp.write(_sse_data(state.snapshot()))
+        while True:
+            snap = await q.get()
+            if snap is None:                         # the server is going down: end the stream
+                break
+            await resp.write(_sse_data(snap))
+    except (ConnectionResetError, asyncio.CancelledError, RuntimeError):
+        pass
+    finally:
+        state.status_subs.discard(q)
+    return resp
+
+
+async def _status_pump(app: web.Application) -> None:
+    """One snapshot for every subscriber: re-checked on a broadcast, every STATUS_TICK_SPEECH_S while
+    any speech signal is up, else every STATUS_TICK_IDLE_S; pushed only when it changed (ignoring the
+    volatile fields) or a keepalive is due."""
+    state: TunnelState = app["state"]
+    dirty = state.status_dirty
+    assert dirty is not None
+    # Per session (spec 059): each session's subscribers get THAT session's snapshot. The speech
+    # facts are shared, so `hot` is one answer for all of them.
+    last: dict[str, tuple[str | None, float]] = {}
+    hot = False
+    while True:
+        tick = config.STATUS_TICK_SPEECH_S if hot else config.STATUS_TICK_IDLE_S
+        try:
+            await asyncio.wait_for(dirty.wait(), tick)
+        except asyncio.TimeoutError:
+            pass
+        dirty.clear()
+        hot = False
+        for st in list(state.hub.sessions.values()):
+            if not st.status_subs:
+                last.pop(st.session, None)
+                continue
+            try:
+                snap = st.snapshot()
+            except Exception as exc:                 # noqa: BLE001 — a bad pass must not end the pump
+                st.fail("status", f"status stream snapshot failed: {exc}")
+                continue
+            hot = hot or any(bool(snap.get(k)) for k in _SPEECH_KEYS)
+            sig = json.dumps({k: v for k, v in snap.items() if k not in _STATUS_VOLATILE},
+                             sort_keys=True, default=str)
+            now = time.monotonic()
+            last_sig, last_sent = last.get(st.session, (None, 0.0))
+            if sig == last_sig and now - last_sent < config.STATUS_KEEPALIVE_S:
+                continue
+            last[st.session] = (sig, now)
+            for q in list(st.status_subs):
+                if q.full():
+                    try:
+                        q.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                q.put_nowait(snap)
+
+
+async def _start_status_pump(app: web.Application) -> None:
+    app["state"].status_dirty = asyncio.Event()
+    app["status_pump"] = asyncio.create_task(_status_pump(app))
+
+
+async def _stop_status_pump(app: web.Application) -> None:
+    task = app.get("status_pump")
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 # --- held clips survive a graceful restart (JJ, 2026-09-24; backlog 6277) ------------------------
@@ -1571,7 +2634,28 @@ async def handle_status(request: web.Request) -> web.Response:
 # runtime file and reload them on the next startup, so the hands stay raised across the restart. A
 # plain stop does not persist (the session is ending). The window is short — a stale file older than
 # this is ignored and cleaned up, so clips from a crash days ago never resurrect.
-_HELD_STALE_S = 120.0
+#
+# THE WINDOW IS THE RESTART MARK (procyon, 2026-11-14): it was 120 s, while a restart that loads the models may take
+# up to cli.RESTART_MARK_S (180 s), so a slow restart discarded the clips silently. A restart past the mark already
+# reads as down (exit 3), so that is the honest bound; a discard is stamped with what it held.
+
+
+def _held_stale_s() -> float:
+    from . import cli as _cli
+    return float(_cli.RESTART_MARK_S)
+
+
+def _undelivered_ids(clips: list | None, default_lane: str | None) -> dict[str, list[str]]:
+    """Clip ids by lane, oldest first: what `status` and the restore stamp name."""
+    out: dict[str, list[str]] = {}
+    for c in clips or []:
+        out.setdefault(str(c.get("lane") or default_lane), []).append(str((c.get("header") or {}).get("id")))
+    return out
+
+
+def _held_ids(held: dict | None) -> dict[str, list[str]]:
+    return {str(lane): [str((c.get("header") or {}).get("id")) for c in clips]
+            for lane, clips in (held or {}).items() if clips}
 
 
 def _held_path(session: str) -> str:
@@ -1583,14 +2667,24 @@ def _persist_held(state: TunnelState) -> None:
 
     The UNDELIVERED queue goes with them (JJ, 2026-09-29: held clips should *"survive restarts or
     toggles"*): a clip said while nobody was connected is as much his as one held for another lane,
-    and a restart used to drop it silently."""
-    if not state.lane_held and not state.undelivered:
+    and a restart used to drop it silently.
+
+    BRIEFS AND WORKER ALERTS NOT YET TAKEN GO TOO (vela, 2026-11-09): the sender was told `queued: true`.
+    The alert tracker rides along only when an alert does, because the take drops an alert whose episode
+    the tracker doesn't know. A crash or a plain stop still loses all of it (`describe` says so)."""
+    # The undelivered queue is the PAGE's, shared by every session (spec 059), so it rides in the
+    # default session's file only and is not restored once per session.
+    hub = getattr(state, "hub", None)
+    undelivered = state.undelivered if hub is None or state.session == hub.default else []
+    if not state.lane_held and not undelivered and not state.lane_briefs and not state.lane_alerts:
         return
     try:
         os.makedirs(config.session_dir(), exist_ok=True)
         with open(_held_path(state.session), "wb") as fh:
             pickle.dump({"saved_at": time.time(), "lane_held": state.lane_held,
-                         "undelivered": state.undelivered}, fh)
+                         "undelivered": undelivered, "lane_briefs": state.lane_briefs,
+                         "lane_alerts": state.lane_alerts,
+                         "alert_tracker": state.alert_tracker if state.lane_alerts else None}, fh)
     except Exception as exc:
         state.fail("transport", f"persist held clips failed: {exc}")
 
@@ -1598,16 +2692,36 @@ def _persist_held(state: TunnelState) -> None:
 async def _restore_held_on_startup(app: web.Application) -> None:
     """Reload held clips a graceful restart left behind, then delete the file (best-effort, inert in
     tests — no file, no-op). Only clips newer than the restart window are restored; anything older is
-    a stale leftover and is discarded."""
-    state: TunnelState = app["state"]
+    a stale leftover and is discarded. Every hosted session's file (spec 059)."""
+    base: TunnelState = app["state"]
+    hub = getattr(base, "hub", None)
+    for st in (list(hub.sessions.values()) if hub is not None else [base]):
+        _restore_held(st)
+
+
+def _restore_held(state: TunnelState) -> None:
+    """One session's half of `_restore_held_on_startup`."""
     path = _held_path(state.session)
+    if not os.path.exists(path):
+        return
     try:
-        if not os.path.exists(path):
-            return
         with open(path, "rb") as fh:
             data = pickle.load(fh)
+    except Exception as exc:
+        _set_held_file_aside(state, path, exc)
+        return
+    try:
         os.remove(path)
-        if not isinstance(data, dict) or (time.time() - float(data.get("saved_at") or 0)) > _HELD_STALE_S:
+        if not isinstance(data, dict):
+            return
+        age = time.time() - float(data.get("saved_at") or 0)
+        if age > _held_stale_s():
+            timing.stamp(state.session, "held_file_discarded_stale", age_s=round(age, 1), limit_s=_held_stale_s(),
+                         lane_held_ids=_held_ids(data.get("lane_held") if isinstance(data.get("lane_held"), dict)
+                                                 else {}),
+                         undelivered_ids=_undelivered_ids(data.get("undelivered")
+                                                          if isinstance(data.get("undelivered"), list) else [],
+                                                          state.lanes.default))
             return
         held = data.get("lane_held")
         if isinstance(held, dict) and held:
@@ -1616,8 +2730,36 @@ async def _restore_held_on_startup(app: web.Application) -> None:
         undelivered = data.get("undelivered")
         if isinstance(undelivered, list) and undelivered:
             state.undelivered = undelivered   # flushed on the next (re)connect, like any other
+            ids = _undelivered_ids(undelivered, state.lanes.default)
+            timing.stamp(state.session, "undelivered_restored", ids=ids, count=len(undelivered),
+                         age_s=round(age, 1))
+        briefs = data.get("lane_briefs")
+        if isinstance(briefs, dict) and briefs:
+            state.lane_briefs = briefs        # the file is already gone, so these are handed over once
+        alerts = data.get("lane_alerts")
+        tracker = data.get("alert_tracker")
+        if isinstance(alerts, dict) and alerts and isinstance(tracker, alerts_mod.Tracker):
+            state.lane_alerts = alerts
+            state.alert_tracker = tracker
     except Exception as exc:
         state.fail("transport", f"restore held clips failed: {exc}")
+
+
+def _set_held_file_aside(state: TunnelState, path: str, exc: Exception) -> None:
+    """Move a held file that won't load out of the boot's way, and say where it went.
+
+    Left in place, a torn or corrupt file failed every boot the same way until a graceful restart
+    happened to overwrite it (vela, 2026-11-09). It is renamed, not deleted, so whatever it held can
+    still be looked at; the boot carries on with nothing restored."""
+    aside = f"{path}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}"
+    try:
+        os.replace(path, aside)
+    except OSError as move_exc:
+        aside = ""
+        state.fail("transport", f"restore held clips failed: {exc}; could not set the file aside: {move_exc}")
+    else:
+        state.fail("transport", f"held clips file would not load ({exc}); set aside as {aside}")
+    timing.stamp(state.session, "held_file_set_aside", path=aside, error=str(exc)[:200])
 
 
 async def handle_shutdown(request: web.Request) -> web.Response:
@@ -1634,7 +2776,7 @@ async def handle_shutdown(request: web.Request) -> web.Response:
     followed `describe` into a background `serve` had to save the OS handle itself to get back
     out, and in a new session that handle is simply gone.
     """
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -1649,6 +2791,8 @@ async def handle_shutdown(request: web.Request) -> web.Response:
     except Exception:
         body = {}
     restart = bool((body or {}).get("restart"))
+    _hub = getattr(state, "hub", None)
+    _hosted: list[TunnelState] = list(_hub.sessions.values()) if _hub is not None else [state]
 
     async def _say_going_down() -> None:
         """A SHUTDOWN IS HEARD, on whatever lane he is on (JJ, 2026-09-30: *"I would also like that
@@ -1686,8 +2830,18 @@ async def handle_shutdown(request: web.Request) -> web.Response:
         process; a restart killed them after the agent had been told "queued" (dexter's "shipped and
         live") or after he had finished speaking. Wait for both to land — as a held clip, a sent
         clip, or a logged turn — then persistence carries them over. Capped at 60 s so a wedged
-        synthesis cannot block a restart forever."""
+        synthesis cannot block a restart forever.
+
+        HIS OPEN WORDS ARE CLOSED HERE, not left to the socket (`_close_open_utterances`): the ones whose
+        frames had already stopped were closed with the request, and anything still open once the wait
+        lets go (frames that stopped during it, or the wait's cap) is closed now and logged before the
+        process goes, because on Windows the kill below skips every `finally`."""
+        await early
         await _wait_for_him_to_finish(state)
+        late = _close_open_utterances([_active(state)])
+        for entry in _flushed(late):
+            timing.stamp(entry["session"], "shutdown_flushed", how="after_wait", audio_s=entry["audio_s"])
+        await _log_closed(late)
         deadline = time.monotonic() + 60.0
         while time.monotonic() < deadline and (state.synth_inflight > 0 or state.speech_pending > 0):
             await asyncio.sleep(0.2)
@@ -1704,27 +2858,50 @@ async def handle_shutdown(request: web.Request) -> web.Response:
             grace = 20.0
             try:
                 from . import cli as _cli
-                _cli.mark_restarting(state.session)
+                # Every hosted session's runtime file (spec 059): an agent on any of them must read
+                # the outage as a restart.
+                for st in _hosted:
+                    _cli.mark_restarting(st.session)
                 grace = _cli.RESTART_GRACE_S
             except Exception:
                 pass
             try:
-                await _broadcast_json(state, {"type": "server_restarting", "resume_after_s": grace})
+                await _broadcast_json(_active(state),
+                                      {"type": "server_restarting", "resume_after_s": grace})
             except Exception:
                 pass
-            # Persist held clips so the restart does not wipe the agents' pending reports (JJ,
-            # 2026-09-24). Only on restart — a plain stop is ending the session, not resuming it.
-            _persist_held(state)
             await asyncio.sleep(0.35)   # let the mark reach disk and the frame flush before we die
         else:
             await asyncio.sleep(0.15)
+        # After the restart mark is on disk: a waiting watch's stream ends, it falls back to polling,
+        # and the poll reads the mark as `server_restarting` (spec 057). Also keeps the open streams
+        # from holding up aiohttp's graceful shutdown.
+        for st in _hosted:
+            _end_status_streams(st)
+        await asyncio.sleep(0.05)
+        if restart:
+            # Keep what the next server has to carry: held clips (JJ, 2026-09-24), briefs and alerts. Only
+            # on restart, a plain stop is ending the session. NOTHING AWAITS BETWEEN THIS AND THE KILL, so
+            # no handler can run after the snapshot: a take there would be delivered twice, and a brief
+            # queued there lost after its sender was told `queued: true`.
+            for st in _hosted:
+                _persist_held(st)
         os.kill(os.getpid(), signal.SIGTERM)
 
     # Said up front, so the caller knows the stop may take until he finishes his sentence.
     waits = state.talking(amplitude=False)
+    # Words his page stopped sending in the middle of: no frame will ever close them, so they are closed
+    # with the request and transcribed while the stop proceeds, and the reply names them. Only those whose
+    # frames have stopped — a sentence still arriving is waited for, and ends the way he ends it.
+    closed_now = _close_open_utterances([st for st in [_active(state)] if st.frames_stale()])
+    flushed = _flushed(closed_now)
+    for entry in flushed:
+        timing.stamp(entry["session"], "shutdown_flushed", how="frames_stopped", audio_s=entry["audio_s"])
+    early = asyncio.ensure_future(_log_closed(closed_now))
     asyncio.ensure_future(_later())
     return web.json_response({"stopping": True, "restart": restart, "session": state.session,
-                              **({"waiting_for_him": True} if waits else {})})
+                              **({"waiting_for_him": True} if waits else {}),
+                              **({"flushed": flushed} if flushed else {})})
 
 
 async def _wait_for_him_to_finish(state: TunnelState) -> None:
@@ -1854,6 +3031,7 @@ async def _mark_read(state: TunnelState, lane: str | None, cursor: int) -> None:
          "read_through": dict(state.lane_read_through),
          "lane_consumed": dict(state.lane_consumed)},
     )
+    await _release_live_hold(state, "read")
 
 
 def _unread_refusal(state: TunnelState, unread: dict[str, Any],
@@ -1933,8 +3111,12 @@ def _unread_refusal(state: TunnelState, unread: dict[str, Any],
         # is this lane's own read cursor, published by `_unread_turns` for exactly this reason: a
         # remedy computed from a different number than the complaint delivers the wrong turns and
         # leaves the refusal unescapable, which is the trap documented below.
+        # CARRIES `--lane` (spec 061 FR3): on a multi-lane session a laneless watch is refused
+        # `no_lane`, so a remedy without it was not runnable verbatim for exactly the agents who
+        # pass `--lane`.
         "remedy": (
-            f"command-bridge watch --session {state.session} --since {unread['since']}"
+            f"command-bridge watch --session {state.session}" + (f" --lane {lane}" if lane else "")
+            + f" --since {unread['since']}"
         ),
         # Full turn objects the first time, ids alone on every repeat of the same identity. The
         # KEY does not change and neither does its type, so an agent that reads `unread[i]["id"]`
@@ -1969,12 +3151,71 @@ def _unread_refusal(state: TunnelState, unread: dict[str, Any],
 
 
 async def handle_say(request: web.Request) -> web.Response:
+    """`_handle_say`, and a stamp in the timing log for every refusal: one place, so no return path
+    can be missed. A refusal makes no audio, so `say_requested` never fires for it and nothing else
+    records it (magnus, 2026-11-06: the refused says of 11:41 had to be dated from the command log)."""
+    resp = await _handle_say(request)
+    if resp.status != 200:
+        _stamp_say_refusal(_session_of(request), resp, await _say_lane(request))
+    return resp
+
+
+async def _say_lane(request: web.Request) -> str | None:
+    try:
+        body = await request.json()
+        return (body or {}).get("lane") or None
+    except Exception:
+        return None
+
+
+def _stamp_say_refusal(state: TunnelState, resp: web.Response, lane: str | None) -> None:
+    """Only a refusal carries a `code`; a 403 or an unreadable body writes nothing to his log."""
+    try:
+        code = json.loads(resp.text or "{}").get("code")
+        if code:
+            timing.stamp(state.session, "say_refused", code=code, status=resp.status,
+                         lane=lane or state.lanes.default, reply_held=state.reply_held(), **state.speaking_now())
+    except Exception as exc:  # the stamp is diagnostics: it never turns a refusal into a 500
+        state.fail("timing", f"say_refused: {exc}")
+
+
+_CLI_REFUSAL_FIELDS = ("reason", "frame", "canvas_view")
+
+
+async def handle_say_refused(request: web.Request) -> web.Response:
+    """`POST /say/refused {code, lane?, reason?, frame?, canvas_view?}`: a say the CLI refused before asking
+    `/say` (the frame gate, a failed brief, bad input), stamped `say_refused` with `by: "cli"` beside the
+    server's own. Through here so the timing log keeps one writer (magnus, 2026-11-07: the refused say of
+    09:41:53 left nothing but its argv). Token-gated: this is his log."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    code = body.get("code") if isinstance(body, dict) else None
+    if not isinstance(body, dict) or not isinstance(code, str) or not code or len(code) > 64:
+        return web.json_response({"error": "a stamp is {code, lane?, reason?, frame?, canvas_view?}",
+                                  "code": "bad_request", "remedy": "this route is the CLI's own"}, status=400)
+    lane = body.get("lane") if isinstance(body.get("lane"), str) else None
+    extra = {k: body[k] for k in _CLI_REFUSAL_FIELDS if body.get(k) is not None}
+    try:
+        timing.stamp(state.session, "say_refused", code=code, by="cli", lane=lane or state.lanes.default,
+                     **extra, reply_held=state.reply_held(), **state.speaking_now())
+    except Exception as exc:  # diagnostics: a stamp that fails is reported, never a 500
+        state.fail("timing", f"say_refused: {exc}")
+    return web.json_response({"ok": True})
+
+
+async def _handle_say(request: web.Request) -> web.Response:
     """Synthesize and push to every connected client.
 
     Returns as soon as the audio is queued, not when playback finishes — the agent should not
     block on the speed of human hearing.
     """
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -1993,6 +3234,21 @@ async def handle_say(request: web.Request) -> web.Response:
                                   "remedy": "notify on the result, not on the announcement"}, status=400)
     if not isinstance(text, str) or not text.strip():
         return web.json_response({"error": "text is required"}, status=400)
+    # NO CLIP MAY SPEAK HIS CONSENT PHRASE (mizar on 48f007a): played on his speaker, it is the one sentence that turns
+    # his screen on for an agent. Refused before anything is synthesized; the echo guard is off by default.
+    if vision_mod.speaks_consent(text):
+        return web.json_response({
+            "error": "this clip speaks a screen-consent phrase, which could grant consent from his speaker",
+            "code": "consent_phrase",
+            "remedy": "describe it without saying it whole: 'say hey, my name, then look at my screen'"}, status=400)
+    # `--replaces`: this lane's held clips the new one makes stale (JJ, 2026-10-22). Validated here so
+    # a malformed value is refused before anything is dropped or synthesized.
+    replaces = _parse_clip_ids((body or {}).get("replaces"))
+    if replaces is False:
+        return web.json_response({"error": "replaces must be \"all\" or a list of clip ids",
+                                  "code": "bad_request",
+                                  "remedy": "command-bridge say --lane <yours> --replaces <clip-id>[,<clip-id>] \"…\""},
+                                 status=400)
 
     # AN AGENT MAY NOT SPEAK WHILE HE IS TALKING TO SOMEBODY ELSE (spec 012 FR9).
     #
@@ -2065,7 +3321,34 @@ async def handle_say(request: web.Request) -> web.Response:
     # synthesized, with the way to reach him through the liaison instead.
     _speaker = lane or state.lanes.default
     if liaison_mod.is_worker(state.liaisons, _speaker):
-        return web.json_response(liaison_mod.refusal(state.session, state.liaisons, _speaker), status=409)
+        return web.json_response(liaison_mod.refusal(state.session, state.liaisons, _speaker, state.teams),
+                                 status=409)
+
+    # `say --show <frame>`: THE FRAME THIS CLIP IS ABOUT RIDES THE CLIP (JJ, 2026-10-27, twice in one
+    # afternoon: *"You didn't focus the frame, so I didn't understand what you were saying ... That
+    # issue has happened multiple times already."*). Stored on the header, so wherever the clip goes —
+    # played now, held off-lane and flushed on his switch-back, parked for a reconnect — his page opens
+    # the canvas on that frame before the audio starts. A frame that is not on the lane is refused
+    # before synthesis: he must never hear "on screen" over nothing.
+    show = (body or {}).get("show") or None
+    # When this say was SENT, on this machine's clock (the CLI runs here). His page compares it with when he
+    # last closed the canvas: closed since, and this clip leaves it closed. Not acceptance: the gates and
+    # the camera's look all come after he could have tapped.
+    said_at = (body or {}).get("said_at")
+    said_at = float(said_at) if isinstance(said_at, (int, float)) and not isinstance(said_at, bool) else time.time()
+    if show is not None:
+        if not isinstance(show, str):
+            return web.json_response({"error": "show must be a frame id", "code": "bad_request",
+                                      "remedy": "command-bridge say --lane <yours> --show <frame> \"…\""},
+                                     status=400)
+        from .canvas import server as _canvas
+        _cst = _canvas.state(state.session)
+        # The canvas's own name for a laneless call (`main`), exactly as the CLI's look resolved it.
+        _flane = lane or _canvas.DEFAULT_LANE
+        # Only asks: a hidden frame comes back after the refusals below, when this say is accepted.
+        if not await asyncio.to_thread(_canvas._is_frame, _flane, show, _cst, False):
+            return web.json_response({**_canvas._no_frame(show, _flane, _cst), "spoke": False},
+                                     status=404)
 
     # No 409 when nobody is connected. The reply is synthesized and held; see
     # TunnelState.undelivered. Refusing here is what made a locked phone eat answers silently.
@@ -2099,6 +3382,9 @@ async def handle_say(request: web.Request) -> web.Response:
     # the same words is not a duplicate (TC2) — two agents may honestly reach the same sentence,
     # and they are different voices to him.
     _dup = _held_duplicate(state, lane, text)
+    if _dup is not None and (replaces == "all" or (
+            isinstance(replaces, list) and (_dup.get("header") or {}).get("id") in replaces)):
+        _dup = None   # the waiting copy is the one being replaced, so this is not a second copy
     if _dup is not None:
         return web.json_response(
             {"error": "refusing to speak: this lane is already holding that exact sentence, "
@@ -2108,8 +3394,12 @@ async def handle_say(request: web.Request) -> web.Response:
              "clip": (_dup.get("header") or {}).get("id"),
              "waiting_s": round(time.time() - _dup.get("at", time.time()), 1),
              "lane": lane,
-             "remedy": f"command-bridge watch --session {state.session} --lane {lane}",
-             "next": "IT IS ALREADY WAITING AND HE CAN SEE THE RAISED HAND. Say something NEW or "
+             # WITH its cursor (spec 061 FR3): the refusal knows exactly which turns are unread. Before
+             # 2026-11-13 a bare watch started at -1 and replayed the whole session; it now resumes
+             # from the lane's delivered cursor, but this cursor is still the precise one.
+             "remedy": f"command-bridge watch --session {state.session} --lane {lane} "
+                       f"--since {unread['since']}",
+             "hint": "IT IS ALREADY WAITING AND HE CAN SEE THE RAISED HAND. Say something NEW or "
                      "say nothing — keep waiting on the watch, which returns the moment his "
                      "attention is back on this lane."},
             status=428,
@@ -2175,11 +3465,12 @@ async def handle_say(request: web.Request) -> web.Response:
     # JJ, 2026-10-08: *"we are wasting turns on that extra watch … the say command can reject
     # immediately if I'm still speaking."*
     #
-    # The SEGMENTER predicate, never raw amplitude (TC1): room noise must not refuse a reply, and
-    # barge-in covers the segmenter's lag. Only a clip that would PLAY now is refused (FR2) — an
+    # The SEGMENTER predicate confirmed by the voice check, never raw amplitude (TC1): room noise must
+    # not refuse a reply, and barge-in covers the lag. Only a clip that would PLAY now is refused (FR2) — an
     # off-lane clip is held and cannot talk over him — and a muted mic cannot be mid-sentence.
-    _plays_now = not (bool(lane) and lane != state.lanes.current and lane != lanes_mod.BROADCAST)
-    if _plays_now and not state.muted and state.talking(amplitude=False):
+    _plays_now = (not (bool(lane) and lane != state.lanes.current and lane != lanes_mod.BROADCAST)
+                  and getattr(state, "is_active", True))   # spec 059: another session's clip is held, not played
+    if _plays_now and not state.muted and state.reply_held():
         _mine = lane or state.lanes.default
         return web.json_response(
             {"spoke": False,
@@ -2196,6 +3487,12 @@ async def handle_say(request: web.Request) -> web.Response:
              "live_lane": state.lanes.current},
             status=428,
         )
+    # PAST EVERY REFUSAL, SO A REFUSED SAY CHANGES NOTHING ON HIS BOARD: the frame this clip is about goes
+    # back on the page if it was hidden for age, counts as fresh, and the camera goes to it. The verifier
+    # of b1b8862 read the revive above the refusals, and an agent told "he is speaking" had still put an
+    # old frame up; the verifier of 6a8d8e9 measured the same for the camera, 100% in view to 0%.
+    if show:
+        await asyncio.to_thread(_show_clip_frame, state, lane, show, said_at)
     # THE LOG HEAD AT ACCEPTANCE (spec 028 FR4/TC2). A turn above it landed after the agent asked to
     # speak, so the clip no longer answers everything he said — `_speak_now` drops it rather than
     # play it into the conversation he has moved on in.
@@ -2225,6 +3522,15 @@ async def handle_say(request: web.Request) -> web.Response:
         state.lane_holds_turns[lane or state.lanes.default] = False
         state.agent_holds_turns = any(state.lane_holds_turns.values())
 
+    # A VOICE THAT CAN'T LOAD REFUSES HERE, last of the refusals and before anything is dropped or queued
+    # (2026-11-09: five clips answered `queued` and died in a background task).
+    no_voice = tts.cannot_speak()
+    if no_voice:
+        return web.json_response({"spoke": False, "code": "tts_unavailable",
+                                  "error": f"he did not hear this, the voice can't load: {no_voice}",
+                                  "remedy": "the server needs a restart through bin/command-bridge; "
+                                            "`command-bridge doctor` shows it under `server_voice`"}, status=503)
+
     # THE RESET HALF OF `unanswered_s` (spec 013 FR8), and its position is the whole point: it sits
     # AFTER every refusal, so a `say` that was declined does not clear a debt it never paid. A
     # refused agent still owes him an answer, and reporting otherwise would hide exactly the case
@@ -2247,22 +3553,199 @@ async def handle_say(request: web.Request) -> web.Response:
     # On a delivered or held clip it is redundant with `cursor`, and the agent acts on `next`, not on
     # it, so it is not carried on the non-refusal responses (JJ, 2026-09-15, informational-field prune).
     public_unread = {k: v for k, v in unread.items() if k != "since"}
+    # THE STALE CLIPS GO BEFORE SYNTHESIS, after every refusal: a refused say drops nothing, and
+    # dropping only once the new clip exists would leave the 1-6 s synth window in which he could
+    # switch here and hear the very clip the agent has just disowned.
+    replaced = (_report_drop(await _retract_held(state, _who, replaces), "replaced")
+                if replaces is not None else {})
     if fire_and_forget:
         # Return before synthesis so the agent can acknowledge and keep working in parallel,
         # instead of the user waiting out a TTS round trip before anything else starts.
         # The lane travels on the fire-and-forget path too. `--now` is exactly the path an
         # agent takes when it is in a hurry, which is when it would otherwise talk over him.
-        asyncio.get_running_loop().create_task(_speak(state, text, voice, lane=lane, intent=intent,
-                                                      accepted_head=accepted_head, notify=notify))
+        asyncio.get_running_loop().create_task(_speak_reporting(state, text, voice, lane=lane, intent=intent,
+                                                                accepted_head=accepted_head, notify=notify,
+                                                                show=show, said_at=said_at))
         return web.json_response({"queued": True, "async": True, **({"notify": True} if notify else {}),
-                                  **public_unread})
+                                  **replaced, **public_unread})
 
     try:
         result = await _speak(state, text, voice, lane=lane, timings=timings, intent=intent,
-                              accepted_head=accepted_head, notify=notify)
+                              accepted_head=accepted_head, notify=notify, show=show, said_at=said_at)
     except tts.TTSError as exc:
         return web.json_response({"error": str(exc)}, status=500)
-    return web.json_response({**result, **public_unread})
+    return web.json_response({**result, **replaced, **public_unread, "sent_to": _sent_to(state, result)})
+
+
+def _sent_to(state: TunnelState, result: Any) -> list[str] | None:
+    """Where a delivered clip was SENT: one compact heard_via line per connected socket, since a clip goes to every
+    one. Never "played": the app's WebView drops clip audio and one device plays (spec 032), so where it PLAYED is the
+    receipt's socket, on the watch's `played[].played_on` (mizar, 2026-11-15). None when it was not delivered (held,
+    the orb off, no page); the fire-and-forget path carries none, since nothing was sent when it returns."""
+    if not isinstance(result, dict) or result.get("delivered") is False or not result.get("spoke", True):
+        return None
+    return [line for line in (heard_via_mod.compact(v) for v in _clients_via(state)) if line] or None
+
+
+async def _speak_reporting(state: TunnelState, text: str, voice: Any, *, lane: str | None = None, **kw: Any) -> None:
+    """`_speak` for a `--now` clip, whose caller has already been told `queued`. Its failure used to end
+    in an unread task exception, so the agent believed he had heard it. Now it reaches the lane's next
+    watch, and wakes one already waiting (`lane_say_failed`)."""
+    try:
+        await _speak(state, text, voice, lane=lane, **kw)
+    except Exception as exc:
+        who = lane or state.lanes.default
+        if not isinstance(exc, tts.TTSError):      # `_speak` has already done both for a TTSError
+            state.fail("tts", f"{type(exc).__name__}: {exc}")
+            await _set_agent_state(state, "idle", who)
+        notice = state.lane_expired.setdefault(who, [])
+        notice.append({"text": text, "clip": None, "waited_s": 0.0, "why": "synthesis_failed",
+                       "error": str(exc)[:300]})
+        del notice[:-config.UNDELIVERED_MAX]
+        timing.stamp(state.session, "say_failed", lane=who, error=type(exc).__name__)
+
+
+def _parse_clip_ids(raw: Any) -> list[str] | str | None | Literal[False]:
+    """`replaces`/`clips` from a request: None when absent, "all", a list of ids, or False if malformed.
+    A comma-joined string is accepted as well as a list, so the CLI's `a,b` needs no reshaping."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    if not isinstance(raw, list) or not all(isinstance(p, str) for p in raw):
+        return False
+    ids = [p.strip() for p in raw if p.strip()]
+    if not ids:
+        return False
+    if "all" in ids:
+        return "all" if len(ids) == 1 else False
+    return ids
+
+
+async def _retract_held(state: TunnelState, lane: str, which: list[str] | str) -> dict[str, Any]:
+    """Drop clips THIS lane is holding that he has not heard — `which` is a list of ids or "all".
+
+    JJ, 2026-10-22: *"If I haven't heard it and the agent knows that that turn no longer makes sense,
+    they should be able to discard it and send a new one."* Before this only an `--intent` clip could
+    go (spec 012); deneb's held "Deneb here, ready" (2026-10-21) would have played before its own demo
+    explanation with no way to remove it.
+
+    Only `lane`'s own stores are searched, so an agent cannot drop another lane's clip: an id from
+    elsewhere is simply `not_found`. Both places an unheard clip waits are covered — the off-lane hold
+    and the undelivered queue (orb closed / no page) — and a dropped clip's phone heads-up is cleared
+    (spec 036). The hand and badge move exactly as a superseded intent's do."""
+    want_all = which == "all"
+    wanted = set() if want_all else set(which)
+
+    def hit(c: dict) -> bool:
+        return want_all or (c.get("header") or {}).get("id") in wanted
+
+    held = state.lane_held.get(lane, [])
+    gone = [c for c in held if hit(c)]
+    if gone:
+        kept = [c for c in held if not hit(c)]
+        if kept:
+            state.lane_held[lane] = kept
+        else:
+            state.lane_held.pop(lane, None)
+        await _broadcast_json(state, {"type": "lane_waiting", "lane": lane, "waiting": len(kept),
+                                      "split": state.lane_split_for(lane)})
+    default = state.lanes.default
+    undelivered = [c for c in state.undelivered
+                   if str(c.get("lane") or default) == lane
+                   and (c.get("session") or state.session) == state.session and hit(c)]
+    if undelivered:
+        state.undelivered = [c for c in state.undelivered if not any(c is u for u in undelivered)]
+    dropped = [str((c.get("header") or {}).get("id")) for c in gone + undelivered]
+    if dropped:
+        timing.stamp(state.session, "clip_retracted", lane=lane, clips=dropped)
+        try:
+            # every notice is resolved, so the list is built before `any` (a generator would stop at the first)
+            resolved = [notices.resolve(state.session, cid) for cid in dropped]
+            if any(resolved):
+                _notices_changed(state)
+        except OSError:
+            pass
+    missing = [] if want_all else [i for i in which if i not in dropped]
+    # Too late to drop: already sent to his speaker, or heard. Anything else was never this lane's
+    # unheard clip (another lane's, expired, or a typo).
+    out_of_reach = {(c.get("header") or {}).get("id") for c in state.lane_inflight.get(lane, [])}
+    out_of_reach |= {r.get("id") for r in state.recent_spoken if r.get("played_at")}
+    return {"dropped": dropped,
+            "already_played": [i for i in missing if i in out_of_reach],
+            "not_found": [i for i in missing if i not in out_of_reach],
+            "held": [str((c.get("header") or {}).get("id")) for c in state.lane_held.get(lane, [])]}
+
+
+def _report_drop(r: dict[str, Any], key: str) -> dict[str, Any]:
+    """`_retract_held`'s result as response fields: the dropped ids under `key`, the misses only
+    when there are any."""
+    return {key: r["dropped"],
+            **{k: r[k] for k in ("already_played", "not_found") if r[k]}}
+
+
+async def handle_retract(request: web.Request) -> web.Response:
+    """`retract`: `say --replaces` without a new clip — drop this lane's held, unheard clips."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"error": "body must be JSON"}, status=400)
+    which = _parse_clip_ids((body or {}).get("clips"))
+    if not which:
+        return web.json_response({"error": "name the clips to retract: clip ids, or all",
+                                  "code": "bad_request",
+                                  "remedy": "command-bridge retract --lane <yours> <clip-id>|all"},
+                                 status=400)
+    lane = (body or {}).get("lane") or None
+    if lane is None and len(state.lanes.names) > 1:
+        # Same rule as `say` (spec 013 FR1): with several agents the tool cannot tell whose clips.
+        return web.json_response({"error": "refusing to retract without a lane: several agents "
+                                           "share this session", "code": "no_lane",
+                                  "remedy": "command-bridge retract --lane <yours> <clip-id>|all",
+                                  "lanes": list(state.lanes.names)}, status=400)
+    # A lane that has LEFT the room may still hold clips (2026-10-29: nova's, from the morning, kept a
+    # raised hand nobody could lower): those can be dropped too, so a known lane or one with clips held.
+    if lane is not None and (not isinstance(lane, str)
+                             or not (state.lanes.knows(lane) or state.lane_held.get(lane))):
+        return web.json_response({"error": f"no lane named '{lane}'", "code": "unknown_lane",
+                                  "remedy": "command-bridge lane list",
+                                  "lanes": list(state.lanes.names)}, status=400)
+    r = await _retract_held(state, lane or state.lanes.default, which)
+    return web.json_response({**_report_drop(r, "retracted"), "held": r["held"]})
+
+
+def _held_list(state: TunnelState, lane: str) -> list[dict[str, Any]]:
+    """A lane's unheard clips, oldest first, with their words: what `held` and a demotion report."""
+    out = []
+    for c in state.lane_held.get(lane, []):
+        h = c.get("header") or {}
+        at = c.get("at")
+        out.append({"id": str(h.get("id")), "text": h.get("text"), "intent": bool(h.get("intent")),
+                    "at": (_dt.datetime.fromtimestamp(at).astimezone().isoformat(timespec="seconds")
+                           if isinstance(at, (int, float)) else at)})
+    return out
+
+
+async def handle_held(request: web.Request) -> web.Response:
+    """`GET /held?lane=<lane>`: that lane's unheard clips with their words, read-only (2026-10-29). JJ,
+    12:53, on demoting a lead with clips held: "Have them dropped, but first understand what [it] was
+    trying to say." Any lane may be read; only the owner can `retract` them."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    lane = request.query.get("lane") or ""
+    if not state.lanes.knows(lane):
+        return web.json_response({"error": f"no lane named '{lane}'", "code": "unknown_lane",
+                                  "remedy": "command-bridge lane list", "lanes": list(state.lanes.names)},
+                                 status=400)
+    held = _held_list(state, lane)
+    return web.json_response({"lane": lane, "held": held,
+                              **({"remedy": f"command-bridge retract --lane {lane} all"} if held else {})})
 
 
 def record_spoken(session: str, clip_id: str, text: str, held_for: float) -> str:
@@ -2343,7 +3826,8 @@ _SYNTH_GATE = _SynthGate()
 async def _speak(state: TunnelState, text: str, voice: str | None,
                  lane: str | None = None, timings: bool = False,
                  intent: bool = False, accepted_head: int | None = None,
-                 notify: bool = False) -> dict[str, Any]:
+                 notify: bool = False, show: str | None = None,
+                 said_at: float | None = None) -> dict[str, Any]:
     """`_speak_now`, counted in `state.synth_inflight` so a graceful shutdown can wait for it.
 
     🔴 A restart used to kill a clip mid-synthesis (2026-09-30): dexter's "shipped and live" was
@@ -2352,7 +3836,7 @@ async def _speak(state: TunnelState, text: str, voice: str | None,
     state.synth_inflight += 1
     try:
         return await _speak_now(state, text, voice, lane=lane, timings=timings, intent=intent,
-                                accepted_head=accepted_head, notify=notify)
+                                accepted_head=accepted_head, notify=notify, show=show, said_at=said_at)
     finally:
         state.synth_inflight -= 1
 
@@ -2360,7 +3844,8 @@ async def _speak(state: TunnelState, text: str, voice: str | None,
 async def _speak_now(state: TunnelState, text: str, voice: str | None,
                      lane: str | None = None, timings: bool = False,
                      intent: bool = False, accepted_head: int | None = None,
-                     notify: bool = False) -> dict[str, Any]:
+                     notify: bool = False, show: str | None = None,
+                     said_at: float | None = None) -> dict[str, Any]:
     """Synthesize, hold if the speaker is mid-sentence, then push the audio.
 
     Shared by the blocking and fire-and-forget paths so the interruption guard cannot be
@@ -2376,6 +3861,10 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
     # of real time, and he can move the conversation at any point inside it. Re-deriving the owner
     # at each step would say a different agent is talking than the one whose words are playing.
     owner = lane or state.lanes.current
+    # SPEC 059 FR2: A SESSION HE IS NOT IN IS OFF-LANE FOR EVERY LANE. Its clip takes the existing
+    # held path — counted on the owner lane's hand in THAT session — and plays when the session is
+    # active and he is on the lane. Resolved once, like `owner`.
+    elsewhere = not getattr(state, "is_active", True)
     await _set_agent_state(state, "synthesizing", owner)
     try:
         # THE UNTIMED CALL IS THE ORIGINAL ONE, deliberately. `synthesize` is what nine test
@@ -2394,7 +3883,8 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
         # SERIALIZED + PRIORITISED (JJ, 2026-09-22): one synth at a time, live lane first, regular
         # before intent — see `_SynthGate`. `owner` is this clip's lane, resolved above; the live
         # lane is whoever he is talking to right now.
-        synth_priority = (0 if owner == state.lanes.current else 1, 1 if intent else 0)
+        synth_priority = (0 if owner == state.lanes.current and not elsewhere else 1,
+                          1 if intent else 0)
         # 🎯 STREAMED WHEN HE WILL HEAR IT NOW (JJ, 2026-10-07: "better improvements over the whole
         # chain. End to end."). The whole clip used to wait on its LAST piece — 1-6 s — before he
         # heard its first, which alone takes ~0.2 s. A clip for the live lane synthesizes its first
@@ -2402,8 +3892,8 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
         # that will be HELD (off-lane) gains nothing from streaming, and `--timings` needs the
         # whole schedule, so both keep the one-shot path below unchanged.
         stream = None
-        if config.tts_stream() and not timings and state.clients and all(
-                c in state.stream_clients for c in state.clients) and not (
+        if config.tts_stream() and not timings and not elsewhere and _listening(state) and all(
+                c in state.stream_clients for c in _listening(state)) and not (
                 bool(lane) and lane != state.lanes.current and lane != lanes_mod.BROADCAST):
             gen = tts.synthesize_stream(text, voice=voice, speed=state.speech_speed,
                                         pause=state.sentence_pause)
@@ -2435,7 +3925,7 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
     # that an agent has a reply ready. On his live lane the reply plays right after (that is the
     # done signal); OFF his lane the reply is HELD, so this cue is the only audible "a reply is
     # waiting on that lane."
-    await _push_cue(state, "synthesized")
+    await _push_cue(state, "synthesized", lane=owner)
     # UNIQUE, not just a timestamp. Two replies synthesized inside the same millisecond (a fast
     # backend, two lanes at once) used to get the SAME id, and everything keyed on it — the
     # playing-clip filter, `played` receipts, clip_owner — then treated two clips as one: a barge
@@ -2462,6 +3952,8 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
     # finish speaking who has physically switched their microphone off. Live, 2026-08-01:
     # "whenever I mute, you say that you're listening and you're waiting for me to finish, but
     # I'm muted."
+    # Since 2026-11-06 the answer is `state.reply_held()`: this, confirmed by a voice check, so the
+    # segmenter's energy no longer holds a clip either (see its docstring).
     # THE SEGMENTER HOLDS THE CLIP, NOT THE MICROPHONE LEVEL. `state.talking(amplitude=False)`
     # drops `user_speaking` in this loop: it is the client's raw microphone level and rises on any
     # room sound, and holding a FINISHED clip on it made him wait out noise for whatever he wanted
@@ -2474,23 +3966,25 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
     # when the agent did not block. Everywhere else `talking()` keeps amplitude: the lane-latch and
     # `status` want the earliest possible warning, and a moment's over-hold there costs nothing.
     #
-    # STILL ONE PLACE, ONE ANSWER: it goes through `state.talking(...)` rather than re-deriving the
+    # STILL ONE PLACE, ONE ANSWER: it goes through `state.reply_held()` rather than re-deriving the
     # test inline. Two copies once existed — this one, which knew about mute, and `status`, which
     # did not — so the CLI carried a caveat telling every reader to apply the exception by hand. It
     # picks up `speech_pending` too: an utterance closed and still in transcription is speech nobody
-    # has heard.
+    # has heard, unless it never held a voice.
     # ONLY THE LANE HE IS TALKING TO WAITS FOR HIM (JJ, 2026-10-05: "that doesn't make sense for all
     # agents. Of course, it makes sense for the agent I am speaking to … Dexter has shown waiting
     # multiple times because I have been speaking with you"). A clip for any other lane is HELD for his
     # switch-back below, never played now, so there is nothing to talk over: it skips the hold, is
     # stored ready, and its card does not sit on "waiting".
-    off_lane_clip = owner != state.lanes.current
+    off_lane_clip = owner != state.lanes.current or elsewhere
     # 🔴 THE CAP WAS 15 s AND IT RELEASED INTO HIM (spec 028 FR3). Five of seven held clips measured
     # 10-05 → 10-08 went out at exactly 15.1 s while his utterance was still running, and his voice cut
     # each one within 1.4 s. A long turn is not a stuck VAD; the bound is now `SPEAK_HOLD_MAX_S`, and
     # reaching it while he is still talking DROPS the clip below instead of playing it.
     while not off_lane_clip and waited < config.SPEAK_HOLD_MAX_S and not state.muted:
-        if state.talking(amplitude=False):
+        # A barge holds this reply too, not only the speech detector: the barge can fire before the detector opens,
+        # and a brand-new reply then played over him (magnus, 2026-11-17 18:49; bounded by `_barge_holds`).
+        if state.reply_held() or _barge_holds(state):
             if not announced:
                 await _set_agent_state(state, "waiting", owner)
                 announced = True
@@ -2502,7 +3996,8 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
                              speech_active=bool(state.buffer.speech_active),
                              utterance_open=bool(state.buffer.utterance_open),
                              speech_pending=state.speech_pending,
-                             user_speaking=bool(state.user_speaking))
+                             user_speaking=bool(state.user_speaking),
+                             voice=state.voice_check.verdict(state.buffer))
             await asyncio.sleep(0.1)
             waited += 0.1
             continue
@@ -2520,18 +4015,32 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
             await asyncio.sleep(0.1)
             grace += 0.1
             waited += 0.1
-            if state.talking(amplitude=False):
+            if state.reply_held() or _barge_holds(state):
                 break
-        if not state.talking(amplitude=False):
+        if not (state.reply_held() or _barge_holds(state)):
             break
     if announced:
         timing.stamp(state.session, "speech_hold_end", clip=clip_id, lane=owner,
                      held_s=round(waited, 1), muted=state.muted)
+    # 🔴 THE ACTIVE SESSION IS RE-CHECKED HERE, AT SEND TIME (spec 059, 059-B review). It was read
+    # once, before synthesis — 1-6 s ago — so a main clip that started before he switched to the
+    # public demo played IN the demo. Now: a session he has left holds the clip (hand up there); a
+    # session he has entered plays it, unless he is mid-sentence, since this clip skipped the
+    # speech hold above when it thought it was elsewhere — then it waits as a raised hand.
+    hold_anyway = False
+    _elsewhere_now = not getattr(state, "is_active", True)
+    if _elsewhere_now != elsewhere:
+        elsewhere = _elsewhere_now
+        off_lane_clip = owner != state.lanes.current or elsewhere
+        if not elsewhere and not state.muted and state.reply_held():
+            hold_anyway = True
+        timing.stamp(state.session, "session_changed_mid_clip", clip=clip_id, lane=owner,
+                     active=not elsewhere, held=elsewhere or hold_anyway)
     # A CLIP THAT WOULD START INTO HIM, OR ANSWERS LESS THAN HE HAS NOW SAID, IS DROPPED (spec 028
     # FR3/FR4). Decided here — after the hold, immediately before the clip would go to the page — and
     # only for a clip that is about to PLAY: an off-lane clip is held and its fate is decided when he
     # comes back, never here.
-    _plays_now = (not off_lane_clip and bool(state.clients) and state.channel_open
+    _plays_now = (not off_lane_clip and not hold_anyway and bool(_listening(state)) and state.channel_open
                   and not (bool(lane) and lane != state.lanes.current
                            and lane != lanes_mod.BROADCAST))
     if _plays_now:
@@ -2569,6 +4078,13 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
         # held-queue append can recognise a stale one and the page could style it if it ever wanted.
         "intent": intent,
     }
+    if show:
+        # THE FRAME THIS CLIP IS ABOUT (`say --show`). On the header, so it is stored with the clip in
+        # every hold (off-lane, undelivered, in flight, across a restart) and arrives WITH the audio:
+        # the page opens the canvas on it and looks before it starts playing, whenever that is.
+        header["show"] = show
+        if said_at:
+            header["said_at"] = said_at   # closed after this, and the clip leaves it closed: see handle_say
     # TWO ways to have nobody to talk to, and they queue identically. A dropped socket is an
     # accident; a closed orb is a decision. Either way the reply is held rather than played to an
     # empty room, and arrives when he is back — which is what the undelivered queue was built for
@@ -2577,8 +4093,10 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
     # accident, a closed orb is a decision, and an off-lane agent is HIM TALKING TO SOMEBODY ELSE.
     # The third is not a failure at all — it is the feature — so it is held in its own store and
     # released when his attention comes back to this lane (FR7).
-    off_lane = bool(lane) and lane != state.lanes.current and lane != lanes_mod.BROADCAST
-    deliverable = bool(state.clients) and state.channel_open and not off_lane
+    off_lane = ((bool(lane) and lane != state.lanes.current and lane != lanes_mod.BROADCAST)
+                or elsewhere or hold_anyway)
+    # A socket still awaiting its hello is not listening yet (`_listening`): the clip waits for its flush.
+    deliverable = bool(_listening(state)) and state.channel_open and not off_lane
     if stream is not None and not deliverable:
         # Streamed for a live lane, but it will not go out now after all (he switched lanes during
         # the hold, the orb closed, the socket dropped): the held/undelivered stores keep WHOLE clips,
@@ -2621,19 +4139,56 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
         # tracked nowhere, so there was nothing to hand back if the browser's queue got dropped
         # before it played. The same guarantee, applied to one of two senders, is not a guarantee.
         # The seq is also what makes `playing_clip` derivable rather than guessed.
-        inflight = state.hand_to_client({"header": dict(header), "pcm": pcm, "at": time.time()})
+        # NOT SENT until its sender has the clip lock and puts the header out (`_send_clip`): a barge or a
+        # session switch before that only marks it `handed_back`, and it is parked whole below instead.
+        inflight = state.hand_to_client({"header": dict(header), "pcm": pcm, "at": time.time(), "sent": False})
         state.lane_inflight.setdefault(owner, []).append(inflight)
         await _push_cue(state, "speaking")
-        if stream is not None:
-            pcm = await _send_streamed(state, header, pcm, stream, synth_priority)
-            # A clip handed back later (reconnect, barge) is re-sent WHOLE from here, so the
-            # in-flight record has to hold all of it, not the first piece it started with.
-            inflight["pcm"] = pcm
-            inflight["header"] = dict(header)
-            timing.stamp(state.session, "synthesized_all",
-                         audio_s=round(len(pcm) / 2 / rate, 2), lane=owner)
+
+        async def _whole(first: bytes) -> bytes:
+            # A hold keeps WHOLE clips: render whatever of a stream has not been rendered yet.
+            out = first
+            if stream is not None:
+                _rest = stream
+                while True:
+                    nxt = await _SYNTH_GATE.run(synth_priority, lambda: next(_rest, None))
+                    if nxt is None:
+                        break
+                    out += nxt[0]
+            return out
+
+        if not getattr(state, "is_active", True):
+            # He switched sessions during the awaits just above (spec 059, 059-B review). The switch
+            # handed back whatever was in flight; this clip goes to its hold the same way, unsent.
+            mine = state.lane_inflight.get(owner, [])
+            if inflight in mine:
+                mine.remove(inflight)
+            pcm = await _whole(pcm)
+            await _park_handed_back(state, owner, header, pcm, inflight["at"])
+            state.clip_owner.pop(clip_id, None)
+            deliverable, off_lane, elsewhere = False, True, True
+            stream = None
+        elif stream is not None:
+            sent_pcm = await _send_streamed(state, header, pcm, stream, synth_priority, inflight=inflight)
+            if sent_pcm is None:
+                # Handed back by a barge while it waited for the lock: never on the wire, so parked whole.
+                # Parked, it has no receipt to wait for: no `_mark_due`.
+                pcm = await _whole(pcm)
+                await _park_handed_back(state, owner, header, pcm, inflight["at"])
+            else:
+                pcm = sent_pcm
+                # A clip handed back later (reconnect, barge) is re-sent WHOLE from here, so the
+                # in-flight record has to hold all of it, not the first piece it started with.
+                inflight["pcm"] = pcm
+                inflight["header"] = dict(header)
+                _mark_due(state, inflight)        # whole and on the wire: its receipt is due from here (G2)
+                timing.stamp(state.session, "synthesized_all",
+                             audio_s=round(len(pcm) / 2 / rate, 2), lane=owner)
         else:
-            await _send_clip(state, header, pcm)
+            if await _send_clip(state, header, pcm, inflight=inflight) is False:   # handed back: never sent
+                await _park_handed_back(state, owner, header, pcm, inflight["at"])
+            else:
+                _mark_due(state, inflight)
     elif off_lane:
         # ⚠ A SEPARATE STORE FROM `undelivered`, and TC3 is the whole reason. Nine clips queued
         # there on 2026-08-20 and none of them played; the only mechanism found that can lose all
@@ -2641,6 +4196,8 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
         # is on — playing the next clip at a man who just interrupted is the same interruption
         # wearing a different hat — and WRONG for a lane he is not on, which he has not
         # interrupted and is not listening to. Sharing the store would inherit the bug on purpose.
+        # A laneless clip in a session he is not in (spec 059) is held on its owner's lane.
+        lane = lane or owner
         held = state.lane_held.setdefault(str(lane), [])
         # SUPERSEDE (spec 012). A newer clip from this agent makes any still-held INTENT announcement
         # from it stale — by the time he comes back the thing is done, so *"I'm about to X"* is noise.
@@ -2667,17 +4224,24 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
         # lane that is live NOW; by the time his phone reconnects it may be a different one, and
         # the flush has to be able to ask the question again rather than assume the answer held.
         state.undelivered.append({"header": header, "pcm": pcm, "at": time.time(),
-                                  "lane": lane or state.lanes.default})
+                                  "lane": lane or state.lanes.default,
+                                  # The queue is the page's, shared by every session (spec 059).
+                                  "session": state.session})
         _prune_undelivered(state)
         timing.stamp(state.session, "undelivered_queued", clip=clip_id,
                      depth=len(state.undelivered),
-                     why="channel_closed" if state.clients else "no_client")
+                     why="channel_closed" if _listening(state) else "no_client")
+        # ITS STAGE ENDED HERE TOO (JJ, 2026-11-05: "When I turn off the orb, I notice that you get
+        # stuck in synthesizing."). The clip is whole and waiting for him; this was the one exit
+        # that left the card reading "synthesizing" until the agent's next clip.
+        await _set_agent_state(state, "idle", owner)
     record_spoken(state.session, clip_id, text, waited)
     state.clip_text[clip_id] = text
-    state.recent_spoken.append({"id": clip_id, "text": text, "sent_at": time.time(),
-                                "played_at": None})
-    del state.recent_spoken[:-32]
-    if len(state.clip_text) > 256:                       # clips that never get a receipt must not pile up
+    if not any(r.get("id") == clip_id for r in state.recent_spoken):   # _echo_on_air may have it
+        state.recent_spoken.append({"id": clip_id, "text": text, "sent_at": time.time(),
+                                    "played_at": None})
+        del state.recent_spoken[:-32]
+    if len(state.clip_text) > 256:                      # clips that never get a receipt must not pile up
         for stale in list(state.clip_text)[:-256]:
             state.clip_text.pop(stale, None)
     return {
@@ -2712,8 +4276,10 @@ async def _speak_now(state: TunnelState, text: str, voice: str | None,
         # Say WHICH kind of not-delivered, so the agent can tell "his phone dropped" from "he
         # closed the channel deliberately" without a second call.
         "reason": None if deliverable else (
-            "off_lane" if off_lane else ("channel_closed" if state.clients else "no_client")
+            "off_lane" if off_lane else ("channel_closed" if _listening(state) else "no_client")
         ),
+        # Spec 059: held because the page shows ANOTHER session — the hand is up in this one.
+        **({"session_active": False} if elsewhere else {}),
     }
 
 
@@ -2725,7 +4291,7 @@ def _drop_reason(state: TunnelState, owner: str, accepted_head: int | None) -> s
     `newer_turn` — an addressed turn for this lane landed above the log head the `say` was accepted
     at (TC2: a turn the agent had already read is what it is answering). Read only when the head
     moved, so a clean reply costs one integer comparison (NFR2)."""
-    if not state.muted and state.talking(amplitude=False):
+    if not state.muted and state.reply_held():
         return "still_speaking"
     if accepted_head is None:
         return None
@@ -2811,6 +4377,10 @@ async def _flush_lane_held(state: TunnelState, lane: str) -> int:
     # up, the agent's watch still reports them unheard) until liaison mode ends.
     if liaison_mod.is_worker(state.liaisons, lane):
         return 0
+    # SPEC 059 FR2: a session he is not in plays nothing; its clips wait until it is active and he
+    # is on the lane (`switch_session` flushes then).
+    if not getattr(state, "is_active", True):
+        return 0
     # Read BEFORE the prune, so a lane whose held clips have ALL expired still counts as having had
     # a raised hand to lower. See the broadcast at the end of this function.
     had = bool(state.lane_held.get(lane))
@@ -2830,7 +4400,10 @@ async def _flush_lane_held(state: TunnelState, lane: str) -> int:
     if queued:
         # Stamped in send order, which is what makes `playing_clip` a derivation rather than a
         # guess: a flush sends SEVERAL and they play in order, so the first of them is on the
-        # speaker and the rest are queued behind it.
+        # speaker and the rest are queued behind it. Unsent until `_send_clip` puts each out.
+        for c in queued:
+            c["sent"] = False
+            c.pop("handed_back", None)
         state.lane_inflight.setdefault(lane, []).extend(
             state.hand_to_client(c) for c in queued)
     for clip in queued:
@@ -2841,9 +4414,16 @@ async def _flush_lane_held(state: TunnelState, lane: str) -> int:
         # which is precisely the case a single `speaking_lane` slot cannot represent.
         if header.get("id"):
             state.clip_owner[str(header["id"])] = lane
-        await _send_clip(state, header, clip["pcm"])
+            # Sent again, so any receipt from here on is about THIS play: a real barge on it is a real cut
+            # (it was only the stop of the earlier cross-lane barge that must not retire it).
+            state.cross_lane_returned.pop(str(header["id"]), None)
+        if await _send_clip(state, header, clip["pcm"], inflight=clip) is False:   # handed back: never sent
+            await _park_handed_back(state, lane, clip["header"], clip["pcm"], clip["at"])
+        else:
+            _mark_due(state, clip)
     if queued:
-        timing.stamp(state.session, "lane_held_flushed", lane=lane, count=len(queued))
+        timing.stamp(state.session, "lane_held_flushed", lane=lane, count=len(queued),
+                     ids=[str((c.get("header") or {}).get("id") or "") for c in queued])
     # THE HAND COMES DOWN WHENEVER THIS LANE'S HELD QUEUE EMPTIED — on a FLUSH (he switched here and
     # the audio is on its way, so lowering it is OPTIMISM; if the clips come back via barge-in, so
     # does the hand) OR on an EXPIRY (the clips are gone and nothing will play). Only the flush path
@@ -2853,8 +4433,108 @@ async def _flush_lane_held(state: TunnelState, lane: str) -> int:
     # the prune) so this fires for the expiry case too, and does not broadcast for a lane that never
     # had a hand up.
     if had:
-        await _broadcast_json(state, {"type": "lane_waiting", "lane": lane, "waiting": 0})
+        # What is held NOW, not 0: a clip handed back during this loop was parked again (`_park_handed_back`), and a
+        # flat 0 lowered the hand over it (the third verifier, 2026-11-17).
+        await _broadcast_json(state, {"type": "lane_waiting", "lane": lane,
+                                      "waiting": len(state.lane_held.get(lane, []))})
     return len(queued)
+
+
+async def _park_handed_back(state: TunnelState, lane: str, header: dict[str, Any], pcm: bytes,
+                            at: float) -> None:
+    """Put a clip barge-in (or a session switch) handed back BEFORE it reached the wire on its lane's hold,
+    whole, and raise the hand. Its sender calls this once it holds the clip lock and finds it handed back,
+    so the clip is parked exactly once and never also sent (see `_return_inflight`).
+
+    In order of when it was said, not at the end: it is older than any clip held after the barge. And it then
+    tries the live-lane release, because this can land AFTER his turn ended: the clip waited for the lock behind a
+    long clip, his turn closed meanwhile, and that release found nothing to play (the 2026-11-17 re-verifier)."""
+    header = {k: v for k, v in header.items() if k != "streamed"}
+    header["bytes"] = len(pcm)
+    held = state.lane_held.setdefault(lane, [])
+    at_ = next((i for i, c in enumerate(held) if (c.get("at") or 0) > at), len(held))
+    held.insert(at_, {"header": header, "pcm": pcm, "at": at})
+    _prune_lane_held(state, lane)
+    timing.stamp(state.session, "handed_back_parked", clip=header.get("id"), lane=lane)
+    await _broadcast_json(state, {"type": "lane_waiting", "lane": lane,
+                                  "waiting": len(state.lane_held.get(lane, [])),
+                                  "split": state.lane_split_for(lane)})
+    await _release_live_hold(state, "parked")
+
+
+def _barge_holds(state: TunnelState) -> bool:
+    """Whether a barge still holds the live lane's replies: `barge_open`, unless it has gone stuck.
+
+    STUCK means BARGE_OPEN_MAX_QUIET_S with no speech from him, counted from the later of the barge and his last
+    detected speech (so a long turn never trips it). Then the flag is cleared, stamped `barge_open_expired` and kept
+    as an error in `status`, and the reply plays: a reply that waits until SPEAK_HOLD_MAX_S is dropped, and dropping
+    an answer because a flag stuck is worse than playing it late (magnus, 2026-11-17 18:49)."""
+    if not state.barge_open:
+        return False
+    quiet = time.monotonic() - max(state.barge_open_at or 0.0, state.last_speech_at or 0.0)
+    if quiet < config.BARGE_OPEN_MAX_QUIET_S:
+        return True
+    state.barge_open = False
+    timing.stamp(state.session, "barge_open_expired", quiet_s=round(quiet, 1))
+    state.fail("barge", f"a barge held replies {round(quiet)} s with no speech from him and was cleared as stuck")
+    return False
+
+
+async def _release_live_hold(state: TunnelState, why: str) -> int:
+    """Play what the LIVE lane holds once he has finished and nothing he said to it is unread.
+
+    `_flush_lane_held` runs when a lane BECOMES live, so a clip held on the lane he is already on had
+    no release at all. Barge-in puts one there (`_return_inflight`), and it sat: on 2026-11-17 magnus's
+    clip 111 went back to magnus's own hold at 15:20:59 while magnus stayed live, clips 112-122 played
+    past it, and only an unrelated lane add at 15:26:16 sent it, five minutes late.
+
+    The rule is magnus's (2026-11-17 16:44): *"release it when his turn ends, unless that turn was
+    addressed to that lane and is unread, in which case it stays held until the agent reads it."* So
+    this runs at the end of his turn (`why="turn_end"`), when a lane reads (`"read"`), and on unmute
+    (`"unmute"`, since the mute was what blocked it). It plays nothing while he is talking or muted,
+    with the orb off, or while his latest turn to that lane is past that lane's OWN read cursor
+    (`lane_awaiting_read`): a held clip is older than his words, so it cannot answer them.
+
+    Not on the orb coming back on: JJ, 2026-09-24, wants held clips *"waiting for me"* then, so that
+    stays as it was and his next turn releases it.
+
+    Never raises: it rides on his turn closing, `/consumed` and a `say` refusal, none of which may fail
+    because a held clip did. The verifier of 5b591a3 found the orb-off, unmute and session-cursor holes.
+    """
+    try:
+        # A BARGE MEANS HE IS TALKING, whatever the speech detector says yet: only his turn closing ends that.
+        if why == "turn_end":
+            state.barge_open = False
+        elif _barge_holds(state):
+            return 0
+        lane = state.lanes.current
+        if not lane:
+            return 0
+        # FIRST, whatever else blocks the release: a turn of his this lane has now read is no longer waiting. Left in
+        # place, a turn read while the orb was off still looked "freed" later, and another lane's read after the orb
+        # came back on played the hold before he spoke (the third verifier, 2026-11-17).
+        waiting = state.lane_awaiting_read.get(lane)
+        freed = waiting is not None and state.lane_consumed.get(lane, -1) >= waiting
+        if freed:
+            state.lane_awaiting_read.pop(lane, None)
+        elif waiting is not None:
+            return 0                                   # his turn to this lane is still unread
+        # A READ RELEASES ONLY THE HOLD IT FREED. Any other read is not him finishing anything: after the orb comes
+        # back on it would play the hold before he has said a word (JJ's 2026-09-24 ruling).
+        if why == "read" and not freed:
+            return 0
+        if not state.lane_held.get(lane):
+            return 0
+        # No page to hear it: sent to no socket, a clip is marked sent and then lost (the third verifier).
+        if not _listening(state) or not state.channel_open or state.muted or state.reply_held():
+            return 0
+        sent = await _flush_lane_held(state, lane)
+        if sent:
+            timing.stamp(state.session, "live_hold_released", lane=lane, count=sent, why=why)
+        return sent
+    except Exception as exc:
+        state.fail("transport", f"releasing the live lane's held clip failed: {exc}")
+        return 0
 
 
 def _clip_played(state: TunnelState, clip_id: str) -> None:
@@ -2886,6 +4566,83 @@ def _clip_played(state: TunnelState, clip_id: str) -> None:
     state.undelivered = [c for c in state.undelivered if _not_it(c)]
 
 
+def _mark_due(state: TunnelState, clip: dict) -> None:
+    """A clip is on the wire WHOLE: set when its receipt is due (mizar's G2: a sent clip counted as heard). The page plays
+    one clip at a time, so it can't end before the clips ahead of it: its length runs from `air_until`, then the margin.
+    Set only once the whole clip is known (after a send, or when a stream ends): a clip still streaming has no `due`
+    and is never returned."""
+    header = clip.get("header") or {}
+    if not header.get("id") or header.get("cue"):
+        return                                   # no id, no receipt can match it: never due
+    rate = header.get("sample_rate") or config.TARGET_SR
+    try:
+        dur = max(len(clip.get("pcm") or b""), int(header.get("bytes") or 0)) / 2 / float(rate)
+    except (TypeError, ValueError, ZeroDivisionError):
+        dur = 0.0
+    now = time.time()
+    start = max(now, state.air_until)
+    state.air_until = start + dur
+    clip["sent_at"] = now
+    clip["due"] = state.air_until + config.RECEIPT_MARGIN_S
+
+
+async def _return_overdue(state: TunnelState, now: float | None = None) -> list[str]:
+    """Clips sent with no receipt by their deadline go back on their lane's hold, unheard: the hand goes up and that
+    lane's next watch reports them (mizar's G2; JJ 2026-11-15 18:56:52 "I didn't hear this last turn. I don't know why
+    he didn't play."). Matched by id, so a receipt arriving later still retires the returned copy (`_clip_played`
+    sweeps the holds too) and he never hears it twice. Returns the ids put back."""
+    now = time.time() if now is None else now
+    back: list[str] = []
+    for lane, clips in list(state.lane_inflight.items()):
+        late = [c for c in clips if c.get("due") is not None and now > c["due"]]
+        if not late:
+            continue
+        kept = [c for c in clips if c not in late]
+        if kept:
+            state.lane_inflight[lane] = kept
+        else:
+            state.lane_inflight.pop(lane, None)
+        held = state.lane_held.setdefault(lane, [])
+        for c in late:
+            cid = str((c.get("header") or {}).get("id") or "")
+            if any((h.get("header") or {}).get("id") == cid for h in held):
+                continue                         # already back (a barge or a switch got there first)
+            held.append({"header": dict(c.get("header") or {}), "pcm": c.get("pcm") or b"", "at": c.get("at")})
+            back.append(cid)
+            timing.stamp(state.session, "clip_unheard", id=cid, lane=lane,
+                         late_s=round(now - float(c["due"]), 1), sent_s_ago=round(now - float(c.get("sent_at") or now), 1))
+        await _broadcast_json(state, {"type": "lane_waiting", "lane": lane, "waiting": len(held),
+                                      "split": state.lane_split_for(lane)})
+    return back
+
+
+async def _receipt_sweep_loop(app: web.Application) -> None:
+    """Every RECEIPT_SWEEP_S, over every session: a clip past its receipt deadline comes back unheard."""
+    base: TunnelState = app["state"]
+    while True:
+        await asyncio.sleep(config.RECEIPT_SWEEP_S)
+        for st in list(base.hub.sessions.values()):
+            try:
+                await _return_overdue(st)
+            except Exception as exc:  # noqa: BLE001 — a bad pass must not end the loop
+                st.fail("transport", f"receipt sweep failed: {exc}")
+
+
+async def _start_receipt_sweep(app: web.Application) -> None:
+    if app.get("port") is not None:      # a real serve only, like the other loops
+        app["receipt_sweep_task"] = asyncio.create_task(_receipt_sweep_loop(app))
+
+
+async def _stop_receipt_sweep(app: web.Application) -> None:
+    task = app.get("receipt_sweep_task")
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 async def _return_inflight(state: TunnelState, keep_playing: bool = True) -> int:
     """Put un-played clips back on their lane's hold, and raise the hand again (spec 022 FR3).
 
@@ -2908,6 +4665,15 @@ async def _return_inflight(state: TunnelState, keep_playing: bool = True) -> int
     # so consulting it while emptying that store would answer a different question each pass.
     playing = state.playing_clip
     for lane, clips in list(state.lane_inflight.items()):
+        # 🔴 A CLIP NOT YET ON THE WIRE IS NOT THE HOLD'S TO TAKE. It is in flight from the moment its sender
+        # starts waiting for the clip lock, and its sender will still send it. Parked here as well, a flush
+        # sent it a second time (and a stream's copy held only its first piece): found by the 2026-11-17
+        # verifier, made likelier by the live-lane release. So it is only MARKED, and its sender, once it
+        # has the lock, parks it whole instead of sending (`_park_handed_back`).
+        for c in clips:
+            if c.get("sent") is False:
+                c["handed_back"] = True
+        clips = [c for c in clips if c.get("sent") is not False]
         # 🔴 NEVER RETURN THE CLIP THAT WAS PLAYING (spec 025). He HEARD it — that is what he
         # interrupted — and stopping it is exactly what makes the browser fire `onended` and send
         # its receipt, so that receipt is milliseconds behind this code and finds nothing left to
@@ -2929,6 +4695,10 @@ async def _return_inflight(state: TunnelState, keep_playing: bool = True) -> int
                                       "waiting": len(state.lane_held.get(lane, [])),
                                       "split": state.lane_split_for(lane)})
     state.lane_inflight.clear()
+    # THE PAGE'S QUEUE IS EMPTY NOW, so its play clock comes down with it (mizar's N2, vela 10:06): left at the end
+    # of the dropped clips, it pushed the next clip's receipt deadline out by their whole length, and a clip the app
+    # then dropped came back that much later.
+    state.air_until = min(state.air_until, time.time())
     if returned:
         timing.stamp(state.session, "inflight_returned", count=returned)
     return returned
@@ -2965,12 +4735,24 @@ async def _flush_undelivered(state: TunnelState) -> int:
         return 0
     queued, state.undelivered = state.undelivered, []
     lanes_parked: set[str] = set()
+    parked_n = 0
+    sent_ids: list[str] = []
     for clip in queued:
         header = dict(clip["header"])
         # Say how long it waited. A reply arriving 90 seconds after the question, with no
         # acknowledgement that time passed, reads as the agent being slow rather than the phone
         # having been asleep.
         header["delayed_s"] = round(time.time() - clip["at"], 1)
+        # SPEC 059: the queue is the page's, shared by every session. A clip from a session the page
+        # no longer shows goes to THAT session's hold, like any clip said there while he was away.
+        owner_state = getattr(state, "hub", None) and state.hub.sessions.get(clip.get("session") or "")
+        if owner_state is not None and owner_state is not state:
+            olane = str(clip.get("lane") or owner_state.lanes.default)
+            owner_state.lane_held.setdefault(olane, []).append(
+                {"header": header, "pcm": clip["pcm"], "at": clip["at"]})
+            _prune_lane_held(owner_state, olane)
+            parked_n += 1
+            continue
         lane = str(clip.get("lane") or state.lanes.default)
         if lane != state.lanes.current and lane != lanes_mod.BROADCAST:
             # He has moved on. Park it where the hand can be raised, exactly as `_speak` would have
@@ -2980,8 +4762,23 @@ async def _flush_undelivered(state: TunnelState) -> int:
                 {"header": header, "pcm": clip["pcm"], "at": clip["at"]})
             _prune_lane_held(state, lane)
             lanes_parked.add(lane)
+            parked_n += 1
             continue
-        await _send_clip(state, header, clip["pcm"])
+        # 🔴 SENT IS NOT HEARD HERE EITHER (mizar's G2, JJ 2026-11-15 18:56:52 "I didn't hear this last turn").
+        # This was the third sender with no in-flight copy: a flushed clip the app dropped was simply gone.
+        # Now it waits for its receipt like the other two, and `_return_overdue` hands it back unheard.
+        # Unsent until `_send_clip` has the lock, like the other two senders: a barge while it waits only marks it
+        # handed back, and it is parked once here instead of being both held and sent (mizar's F1, vela 09:57).
+        inflight = state.hand_to_client({"header": header, "pcm": clip["pcm"], "at": clip["at"], "sent": False})
+        state.lane_inflight.setdefault(lane, []).append(inflight)
+        if header.get("id"):
+            state.clip_owner[str(header["id"])] = lane
+        if await _send_clip(state, header, clip["pcm"], inflight=inflight) is False:   # handed back: never sent
+            await _park_handed_back(state, lane, header, clip["pcm"], clip["at"])
+            parked_n += 1
+            continue
+        _mark_due(state, inflight)
+        sent_ids.append(str(header.get("id") or ""))
     for lane in lanes_parked:
         timing.stamp(state.session, "undelivered_parked", lane=lane,
                      depth=len(state.lane_held.get(lane, [])))
@@ -2991,29 +4788,99 @@ async def _flush_undelivered(state: TunnelState) -> int:
     # ⚠ **DELIVERED, NOT DEQUEUED.** The caller broadcasts this as `resumed.delivered` and the page
     # tells him that many replies just arrived; counting the parked ones would announce audio he is
     # not about to hear. The hand going up on their lanes is how those are reported.
-    parked = sum(1 for c in queued
-                 if str(c.get("lane") or state.lanes.default) not in
-                 (state.lanes.current, lanes_mod.BROADCAST))
+    parked = parked_n
     if queued:
         timing.stamp(state.session, "undelivered_flushed",
-                     count=len(queued) - parked, parked=parked)
+                     count=len(queued) - parked, parked=parked, ids=sent_ids)
     return len(queued) - parked
 
 
-async def _send_clip(state: TunnelState, header: dict[str, Any], pcm: bytes) -> None:
+def _echo_on_air(state: TunnelState, header: dict[str, Any]) -> None:
+    """Restart a clip's echo window when its audio actually goes to a page (echo.py).
+
+    `sent_at` was stamped at `say`, but a clip held while the orb was off plays when he reopens it,
+    which can be many minutes later. Measured from the `say`, it had aged out of `echo.candidates`
+    before it played, so its echo became his turn. JJ, 2026-10-19 10:56, after two of magnus's held
+    clips were logged as his turns: *"I thought we had already fixed the echo coming from your own
+    speakers into the microphone."* So the window runs from the moment it is on the air, and a clip
+    trimmed from the list while it waited goes back in."""
+    recent = getattr(state, "recent_spoken", None)       # absent on the tests' minimal states
+    if recent is None or not header.get("text") or header.get("cue"):
+        return
+    clip_id = header.get("id")
+    now = time.time()
+    for r in recent:
+        if r.get("id") == clip_id:
+            r["sent_at"] = now
+            r["played_at"] = None
+            return
+    recent.append({"id": clip_id, "text": header["text"], "sent_at": now, "played_at": None})
+    del recent[:-32]
+
+
+def _keep_clip_frame_fresh(state: TunnelState, lane: str | None, show: str) -> None:
+    """A clip about frame `show` was accepted or is about to play: the frame is on his page and counts as
+    shown, which is also what the say gate measures on this lane's next say."""
+    from .canvas import server as _canvas
+    st = _canvas.state(state.session)
+    flane = lane or _canvas.DEFAULT_LANE     # the canvas's own name for a laneless call (`main`)
+    if _canvas.keep_fresh(flane, show, st):
+        _canvas._mark_shown(flane, show, st)
+
+
+def _show_clip_frame(state: TunnelState, lane: str | None, show: str, said_at: float | None = None) -> None:
+    """A say about frame `show` was accepted: keep it fresh, and bring the camera if he is on that lane,
+    unless the canvas was closed after this say was sent."""
+    from .canvas import server as _canvas
+    _keep_clip_frame_fresh(state, lane, show)
+    _canvas.look_for_clip(lane or _canvas.DEFAULT_LANE, show, _canvas.state(state.session), said_at)
+
+
+async def _send_clip(state: TunnelState, header: dict[str, Any], pcm: bytes,
+                     inflight: dict | None = None) -> bool:
     """Send one clip's header and its bytes as an indivisible pair.
 
     The lock is the whole function. Everything that puts audio on the wire goes through here so
     there is exactly one place the pairing can be reasoned about — a second sender that forgot
     to take the lock would reintroduce the bug silently.
+
+    🔴 **A WHOLE CLIP NEVER SAYS `streamed`.** `_send_streamed` stamps `streamed: true` on the header it
+    keeps, so a streamed reply that comes back to a hold (barge-in) and goes out again from here carried
+    it: the page opened a stream, played the one piece, and waited forever for an `audio_end` this sends
+    none of. No receipt, and every clip behind it stuck. 2026-11-17: magnus's clip 111, flushed at 15:26:16,
+    played and was never receipted, and clip 123 never played.
+
+    `inflight` is the clip's in-flight record, when it has one: it becomes `sent` only here, under the lock,
+    and a record barge-in handed back while this waited for the lock is NOT sent (returns False), so the
+    caller parks it instead (`_park_handed_back`).
     """
+    if header.get("streamed"):
+        header = {k: v for k, v in header.items() if k != "streamed"}
     async with state._clip_lock:
-        await _broadcast_json(state, header)
-        for ws in list(state.clients):
+        if inflight is not None:
+            if inflight.get("handed_back"):
+                return False
+            inflight["sent"] = True
+        _echo_on_air(state, header)
+        # A clip held for a `--show` frame can wait past the frame's expiry, and he is about to hear about
+        # it: it goes back on the page first. Here, so a flush, a re-send and a live clip all do it.
+        if header.get("show") and not header.get("cue"):
+            _keep_clip_frame_fresh(state, header.get("lane"), str(header["show"]))
+        socks = _listening(state)              # the header and its bytes go to the same sockets
+        await _broadcast_json(state, header, to=socks)
+        went: list[dict[str, Any]] = []
+        for ws in socks:
+            if ws not in state.clients:
+                continue                       # dropped while the header went out
             try:
                 await ws.send_bytes(pcm)
+                went.append(_client_source(state, ws))
             except Exception:
                 state.clients.discard(ws)
+    # WHO IT WENT TO (mizar's G3): the flush logged a count, so a clip the app dropped left no trace of which
+    # socket had it. Every send names each socket it reached, so a missing receipt points at one.
+    if not header.get("cue"):
+        timing.stamp(state.session, "clip_sent", id=header.get("id"), lane=header.get("lane"), to=went)
     # THE AGENT'S HALF OF THE TRANSCRIPT, ON DISK (JJ, 2026-09-25, phone after the laptop: "the turns
     # that I did while in the computer are not showing up here, why"). His turns were always in the
     # turn log, but a reply existed only in the browser that played it, so a second device showed a
@@ -3021,10 +4888,11 @@ async def _send_clip(state: TunnelState, header: dict[str, Any], pcm: bytes) -> 
     # through this function exactly once; a cue is punctuation and carries no text.
     if header.get("text") and not header.get("cue"):
         _log_said(state.session, header)
+    return True
 
 
 async def _send_streamed(state: TunnelState, header: dict[str, Any], first: bytes,
-                         stream, priority) -> bytes:
+                         stream, priority, inflight: dict | None = None) -> bytes | None:
     """Send a clip piece by piece as it synthesizes; return the whole PCM.
 
     The header goes out with `streamed: true` and no byte count, then the first piece, then each
@@ -3037,26 +4905,41 @@ async def _send_streamed(state: TunnelState, header: dict[str, Any], first: byte
     read by the page as part of this reply. Holding it across synthesis delays other audio only by
     what playback would have delayed it anyway, since the page plays one clip at a time.
     Each later piece takes the synth gate again, so the live lane's priority still applies per piece.
+
+    Returns None, having sent nothing, when barge-in handed `inflight` back while this waited for the
+    lock: the caller finishes the synthesis and parks the clip whole (see `_send_clip`).
     """
-    header["streamed"] = True
-    header["bytes"] = None
     parts = [first]
     async with state._clip_lock:
-        await _broadcast_json(state, header)
-        await _broadcast_bytes(state, first)
+        if inflight is not None:
+            if inflight.get("handed_back"):
+                return None
+            inflight["sent"] = True
+        header["streamed"] = True
+        header["bytes"] = None
+        _echo_on_air(state, header)
+        # One set of sockets for the whole clip: a socket that says hello mid-stream must not get its tail.
+        socks = _listening(state)
+        await _broadcast_json(state, header, to=socks)
+        went = [_client_source(state, ws) for ws in socks if ws in state.clients]   # who the header reached
+        await _broadcast_bytes(state, first, to=socks)
         try:
             while True:
                 nxt = await _SYNTH_GATE.run(priority, lambda: next(stream, None))
                 if nxt is None:
                     break
                 parts.append(nxt[0])
-                await _broadcast_bytes(state, nxt[0])
+                await _broadcast_bytes(state, nxt[0], to=socks)
         except tts.TTSError as exc:
             # A later piece failed: he has already heard the start, so end the clip where it got
             # to rather than leave the page waiting on bytes that will never come.
             state.fail("tts", str(exc))
         finally:
-            await _broadcast_json(state, {"type": "audio_end", "id": header["id"]})
+            await _broadcast_json(state, {"type": "audio_end", "id": header["id"]},
+                                  to=[ws for ws in socks if ws in state.clients])
+    # WHO IT WENT TO, for a streamed clip too (mizar's N1, vela 10:06): the common case, so without it most sends
+    # left no per-socket trace. Once, at its end, naming the sockets its header reached.
+    timing.stamp(state.session, "clip_sent", id=header.get("id"), lane=header.get("lane"), to=went, streamed=True)
     pcm = b"".join(parts)
     header["bytes"] = len(pcm)
     if header.get("text"):
@@ -3064,8 +4947,10 @@ async def _send_streamed(state: TunnelState, header: dict[str, Any], first: byte
     return pcm
 
 
-async def _broadcast_bytes(state: TunnelState, data: bytes) -> None:
-    for ws in list(state.clients):
+async def _broadcast_bytes(state: TunnelState, data: bytes, to: list | None = None) -> None:
+    for ws in (list(state.clients) if to is None else to):
+        if ws not in state.clients:
+            continue                           # dropped since `to` was taken
         try:
             await ws.send_bytes(data)
         except Exception:
@@ -3128,7 +5013,7 @@ def transcript_history(session: str, limit: int = 200) -> list[dict[str, Any]]:
 async def handle_history(request: web.Request) -> web.Response:
     """`GET /history` — the recent transcript for a page to rebuild from (token-gated: it is his
     conversation)."""
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -3139,13 +5024,24 @@ async def handle_history(request: web.Request) -> web.Response:
     return web.json_response({"rows": transcript_history(state.session, limit)})
 
 
-async def _push_cue(state: TunnelState, name: str) -> None:
+async def _push_cue(state: TunnelState, name: str, lane: str | None = None) -> None:
     """Send a cue to the client. Silently no-ops on an unknown name — a missing sound must never
-    be able to break a conversation."""
+    be able to break a conversation. `lane`: whose cue it is; the `synthesized` cue (a reply is ready,
+    the audible hand-raise) then sounds as THAT agent's own motif (JJ, 2026-09-23: "if I would somehow
+    hear a cue that's unique for Orion, I would know that Orion just spoke"), unless
+    COMMAND_BRIDGE_LANE_EARCONS=0. The page's branch reads `cue`, which stays the name."""
     if not state.cues_enabled or not state.clients:
         return
+    if not getattr(state, "is_active", True):   # spec 059: a session he is not in makes no sound
+        return
+    cue_id = f"cue-{name}"
     try:
-        pcm, rate = cues.render(name)
+        if name == "synthesized" and lane and config.lane_earcons():
+            slot = cues.earcon_slots(config.lane_earcon_pins(), [lane])[lane]
+            pcm, rate = cues.render_lane(slot)
+            cue_id = f"cue-{name}-{lane}"
+        else:
+            pcm, rate = cues.render(name)
     except KeyError:
         return
     # Cues go through the same lock as speech. A cue landing between a reply's header and its
@@ -3153,14 +5049,14 @@ async def _push_cue(state: TunnelState, name: str) -> None:
     # and no playback receipt — so the server believed it had spoken and the owner had heard nothing.
     await _send_clip(
         state,
-        {"type": "audio_header", "id": f"cue-{name}", "sample_rate": rate,
+        {"type": "audio_header", "id": cue_id, "sample_rate": rate,
          "bytes": len(pcm), "text": "", "cue": name},
         pcm,
     )
 
 
 async def handle_cue(request: web.Request) -> web.Response:
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -3189,7 +5085,7 @@ async def handle_rate(request: web.Request) -> web.Response:
     writes `.env` and then calls this. A long-running server that edits config on disk is a
     process racing every other `command-bridge config set`, for no behaviour anyone needs.
     """
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -3236,14 +5132,562 @@ async def handle_rate(request: web.Request) -> web.Response:
     )
 
 
-async def handle_verbose(request: web.Request) -> web.Response:
-    """Set narration mode from the agent side, so the owner can flip it by ASKING rather than tapping.
+def _vision_root(state: TunnelState) -> str:
+    return os.path.join(config.session_dir(), f"{state.session}.vision")
 
-    Live, 2026-08-03: "I also want you to be able to toggle the verbose. If I ask it via here,
-    I would want you to toggle it and I would want the UI properly updated with that." The
-    broadcast is what makes the second half true — every connected page repaints its switch.
-    """
-    state: TunnelState = request.app["state"]
+
+def _vision_revoke(state: TunnelState, lane: str | None, why: str, source: str | None = None) -> list[str]:
+    """Take back capture consent for `lane` (None: every lane) AND delete what was captured under it (mizar, on
+    214ece5: a revoke takes back what was seen). `source` None takes back the screen AND the phone camera; 'screen' or
+    'phone-camera' just that one, and deletes only that source's files. Returns the lanes revoked."""
+    kinds = [g for s, g in (("screen", state.vision_grants), ("phone-camera", state.camera_grants))
+             if source in (None, s)]
+    lanes = [lane] if lane else sorted({ln for g in kinds for ln in g})
+    for ln in lanes:
+        for grants in kinds:
+            grants.pop(ln, None)
+        _vision_watch_stop(state, ln, source, why)    # a watch ends with the grant it runs on
+        folder = vision_mod.lane_folder(_vision_root(state), ln)
+        if folder:
+            vision_mod.forget(folder, "" if source is None else vision_mod.SOURCES[source]["file_prefix"])
+    if lanes:
+        timing.stamp(state.session, "vision_consent", granted=False, lanes=lanes, why=why, source=source or "all")
+    return lanes
+
+
+def _vision_left(grant: dict, now: float) -> float:
+    """Seconds left on a grant (VISION_GRANT_S from when he said it); 0 or less: lapsed."""
+    return float(grant.get("at") or 0) + config.VISION_GRANT_S - now
+
+
+def _vision_expire(state: TunnelState) -> list[str]:
+    """Revoke every lapsed grant, as a revoke does (its captures deleted), stamped 'lapsed'. Run whenever consent is
+    touched (a phrase, a still); status never shows a lapsed grant meanwhile (snapshot)."""
+    lapsed: list[str] = []
+    for lanes in _vision_lapse(state).values():
+        lapsed += [ln for ln in lanes if ln not in lapsed]
+    return lapsed
+
+
+def _vision_lapse(state: TunnelState) -> dict[str, list[str]]:
+    """Revoke every lapsed grant of each source, deleting only that source's captures: {source: [lane]}. A lapsed
+    camera grant leaves a live screen grant and its captures alone, and the other way round."""
+    now = time.time()
+    out: dict[str, list[str]] = {}
+    for source, grants in (("screen", state.vision_grants), ("phone-camera", state.camera_grants)):
+        for ln in [ln for ln, g in grants.items() if _vision_left(g, now) <= 0]:
+            _vision_revoke(state, ln, "lapsed", source)
+            out.setdefault(source, []).append(ln)
+    return out
+
+
+def _vision_sweep(states) -> dict[str, list[str]]:
+    """Revoke every lapsed grant in these sessions, deleting its captures ({session: [lane]} of what was swept)."""
+    out: dict[str, list[str]] = {}
+    for st in states:
+        lapsed = _vision_expire(st)
+        if lapsed:
+            out[st.session] = lapsed
+    return out
+
+
+async def _vision_sweep_loop(app: web.Application) -> None:
+    """Every VISION_SWEEP_S: a lapse takes back what was seen on time, with nothing touching consent (mizar on ff31ecf).
+    A failure is recorded and the loop goes on."""
+    base: TunnelState = app["state"]
+    while True:
+        await asyncio.sleep(config.VISION_SWEEP_S)
+        try:
+            _vision_sweep(list(base.hub.sessions.values()))
+        except Exception as exc:  # noqa: BLE001 — a bad pass must not end the loop
+            base.fail("vision", f"vision sweep failed: {exc}")
+
+
+async def _start_vision_sweep(app: web.Application) -> None:
+    if app.get("port") is not None:      # a real serve only, like the other loops
+        app["vision_sweep_task"] = asyncio.create_task(_vision_sweep_loop(app))
+
+
+async def _stop_vision_sweep(app: web.Application) -> None:
+    task = app.get("vision_sweep_task")
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+_GRANT_GEN = itertools.count(1)
+
+
+def _vision_voice(state: TunnelState, text: str, his_voice: bool = False) -> tuple[str, str] | None:
+    """HIS CONSENT, IN HIS WORDS, CAUGHT HERE (mizar, on 214ece5: an agent-callable grant quoting any turn of his let any
+    agent turn his screen on). 'hey <lane>, look at my screen' grants that lane only; 'hey <lane>, stop looking'
+    revokes it; 'hey everyone, stop looking' revokes all. The whole utterance, like the voice mute; never a turn.
+    A GRANT needs `his_voice` (a positive voiceprint verdict, mizar on 48f007a); without it the grant is refused,
+    stamped, and ('refused', lane) is returned: the words carry on as an ordinary turn, tagged so the agent tells him
+    (mizar on 1fd3238: a silent refusal reads as a grant that never came). A revoke needs nothing."""
+    cmd = vision_mod.consent_command(text, _voice_names(state))
+    if not cmd:
+        return None
+    _vision_expire(state)
+    verb, lane = cmd
+    if verb in ("grant", "grant_camera") and not his_voice:
+        timing.stamp(state.session, "vision_consent_refused", lane=lane, why="not_his_voice",
+                     source="phone-camera" if verb == "grant_camera" else "screen")
+        return ("refused", lane)
+    if verb in ("grant", "grant_camera"):
+        # saying it again RENEWS it: VISION_GRANT_S from now (call (b)). The camera's grant is its own (slice 2).
+        grants = state.camera_grants if verb == "grant_camera" else state.vision_grants
+        renewed = lane in grants
+        # `gen` names THIS consent: a renewal keeps it, a new grant after a revoke gets a new one, so a photo asked
+        # under the old consent can tell (mizar C2 on 7d8b470)
+        gen = grants[lane].get("gen") if renewed else next(_GRANT_GEN)
+        grants[lane] = {"at": round(time.time(), 1), "text": text[:120], "gen": gen}
+        timing.stamp(state.session, "vision_consent", granted=True, lanes=[lane], why="voice", renewed=renewed,
+                     source="phone-camera" if verb == "grant_camera" else "screen")
+    elif verb == "revoke_camera":
+        _vision_revoke(state, lane, "voice", "phone-camera")
+    else:
+        _vision_revoke(state, None if verb == "revoke_all" else lane, "voice")
+    return cmd
+
+
+# --- keep an eye (JJ 2026-11-14 12:57:08: it only wakes the agent; consent each session. vela 2026-11-18 14:35:
+# screen only for now, a bounded rate, the source and the grant's minutes in the line, visible in the shell) ----------
+
+def _vision_watch_start(state: TunnelState, lane: str, source: str, every: Any) -> dict[str, Any]:
+    """Start (or re-rate) a watch on `source` for `lane`. Needs his live grant for that source. PURE of the loop: the
+    route starts the task, so tests drive ticks by hand."""
+    spec = vision_mod.SOURCES.get(source)
+    if spec is None:
+        return {"error": f"source is one of {sorted(vision_mod.SOURCES)}", "code": "bad_request"}
+    grants = state.camera_grants if source == "phone-camera" else state.vision_grants
+    _vision_lapse(state)
+    if lane not in grants:
+        return {"error": f"he has not said 'hey {lane}, {spec['grant']}' this session", "code": "no_consent",
+                "remedy": f"ask him to say: hey {lane}, {spec['grant']}"}
+    if not spec.get("watch"):
+        return {"error": f"{source} can be looked at once (still) but not watched yet", "code": "not_watchable"}
+    try:
+        every_s = max(float(spec["watch"]["min_every_s"]), float(every if every is not None else 10))
+    except (TypeError, ValueError):
+        return {"error": "every is seconds", "code": "bad_request"}
+    key = (lane, source)
+    old = state.vision_watches.get(key)
+    w = {"lane": lane, "source": source, "every": every_s, "interval": every_s, "last_hash": None, "wakes": [],
+         "started": round(time.time(), 1), "last_change": None, "task": None}
+    if old:                                           # re-rated: keep what it has seen and its wakes
+        w.update(last_hash=old["last_hash"], wakes=old["wakes"], started=old["started"],
+                 last_change=old["last_change"], task=old["task"])
+    state.vision_watches[key] = w
+    timing.stamp(state.session, "vision_watch", lane=lane, source=source, on=True, every=every_s)
+    return {"lane": lane, "source": source, "every": every_s}
+
+
+def _vision_watch_stop(state: TunnelState, lane: str | None, source: str | None, why: str) -> list[str]:
+    """Stop the watches for `lane` (None: all) on `source` (None: all). Cancels each loop; tells the pages."""
+    gone = [k for k in state.vision_watches if (lane is None or k[0] == lane) and (source is None or k[1] == source)]
+    for k in gone:
+        w = state.vision_watches.pop(k)
+        task = w.get("task")
+        if task is not None and not task.done() and task is not _current_task():
+            task.cancel()
+        timing.stamp(state.session, "vision_watch", lane=k[0], source=k[1], on=False, why=why)
+    if gone:
+        try:
+            asyncio.get_running_loop().create_task(_vision_watch_tell(state))
+        except RuntimeError:
+            pass                                      # no loop (a test, the sweep thread): the next hello carries it
+    return [f"{a}:{b}" for a, b in gone]
+
+
+def _current_task():
+    try:
+        return asyncio.current_task()
+    except RuntimeError:
+        return None
+
+
+def _vision_watch_live(state: TunnelState, key: tuple[str, str]) -> bool:
+    """Is this watch still running on a live grant? Lapses first (a lapsed grant revokes, and the revoke stops the
+    watch and tells the pages). ON THE LOOP only: it touches the grants, the watches and their tasks."""
+    _vision_lapse(state)
+    lane, source = key
+    grants = state.camera_grants if source == "phone-camera" else state.vision_grants
+    if key in state.vision_watches and lane not in grants:
+        _vision_watch_stop(state, lane, source, "no_grant")
+    return key in state.vision_watches
+
+
+def _vision_watch_look(_key: tuple[str, str]) -> dict[str, Any]:
+    """The part OFF the loop: the blacklist, one grab and its hash. Touches no state (mizar on 2460a08)."""
+    return vision_mod.probe(None, config.vision_blacklist())
+
+
+def _vision_watch_tick(state: TunnelState, key: tuple[str, str]) -> str:
+    """ONE LOOK, all in one thread (the tests' way; the serve's loop is `_vision_watch_step`). 'stopped' (the grant
+    ended: the watch goes with it), 'skipped' (a blacklisted window is up, nothing grabbed), 'baseline' (the first
+    picture), 'same', 'woke' (changed: the still is kept and its lane told, once), or 'capped' (changed, but the lane
+    was woken enough this window; the change waits). Never speaks."""
+    if not _vision_watch_live(state, key):
+        return "stopped"
+    return _vision_watch_land(state, key, _vision_watch_look(key))
+
+
+async def _vision_watch_step(state: TunnelState, key: tuple[str, str]) -> str:
+    """One look from the serve: lapse and check ON THE LOOP, grab and hash in the executor, land ON THE LOOP. A revoke
+    runs on the loop too, so it can't fall between the landing's check and its write (mizar on 2460a08)."""
+    if not _vision_watch_live(state, key):
+        return "stopped"
+    look = await asyncio.get_running_loop().run_in_executor(None, _vision_watch_look, key)
+    return _vision_watch_land(state, key, look)
+
+
+def _vision_watch_land(state: TunnelState, key: tuple[str, str], look: dict[str, Any]) -> str:
+    """What one look means. FIRST, in the same step as any write: the watch and its grant must still hold, since he
+    may have said 'stop looking' while the grab was in flight; then nothing is written and nobody is woken."""
+    lane, source = key
+    grants = state.camera_grants if source == "phone-camera" else state.vision_grants
+    w = state.vision_watches.get(key)
+    g = grants.get(lane)
+    if w is None or g is None or _vision_left(g, time.time()) <= 0:
+        return "stopped"
+    if "hash" not in look:
+        timing.stamp(state.session, "vision_watch_look", lane=lane, source=source, outcome="skipped",
+                     code=look.get("code"))
+        return "skipped"
+    if w["last_hash"] is None:
+        w["last_hash"] = look["hash"]
+        return "baseline"
+    distance = vision_mod.hamming(w["last_hash"], look["hash"])
+    if distance <= config.vision_watch_distance():
+        w["interval"] = min(w["interval"] * 2, w["every"] * 4)        # still: look less often
+        return "same"
+    now = time.time()
+    w["wakes"] = [t for t in w["wakes"] if now - t < config.VISION_WATCH_WINDOW_S]
+    w["interval"] = w["every"]
+    if len(w["wakes"]) >= config.vision_watch_wakes():
+        timing.stamp(state.session, "vision_watch_look", lane=lane, source=source, outcome="capped",
+                     distance=distance)
+        return "capped"                               # last_hash kept: the change still counts once the window frees
+    folder = vision_mod.lane_folder(_vision_root(state), lane)
+    if folder is None:
+        _vision_watch_stop(state, lane, source, "bad_lane")
+        return "stopped"
+    path, _pruned = vision_mod.write_png(folder, look["got"]["png"], config.vision_keep(), config.vision_max_age_s())
+    w["last_hash"], w["last_change"] = look["hash"], round(now, 1)
+    w["wakes"].append(now)
+    left = max(0, int(_vision_left(grants[lane], now) // 60))
+    text = (f"[vision] {source} changed (distance {distance} of 64), still at {path}; his {source} grant has {left} "
+            f"min left. {vision_mod.UNTRUSTED}. Look only if it matters to your work; never say it aloud.")
+    state.lane_briefs.setdefault(lane, []).append(
+        {"text": text, "at": _dt.datetime.now().astimezone().isoformat(timespec="seconds")})
+    timing.stamp(state.session, "vision_watch_look", lane=lane, source=source, outcome="woke", distance=distance)
+    return "woke"
+
+
+async def _vision_watch_loop(state: TunnelState, key: tuple[str, str]) -> None:
+    """Look every `interval` seconds until the watch is stopped. A failed look is recorded and the loop goes on."""
+    while key in state.vision_watches:
+        await asyncio.sleep(state.vision_watches[key]["interval"])
+        if key not in state.vision_watches:
+            return
+        try:
+            outcome = await _vision_watch_step(state, key)
+        except Exception as exc:  # noqa: BLE001 — one bad look must not end the watch
+            state.fail("vision", f"vision watch look failed: {exc}")
+            continue
+        if outcome == "stopped":
+            return
+        if outcome == "woke":
+            notify_status(state)
+
+
+async def _vision_watch_tell(state: TunnelState, only=None) -> None:
+    """Tell the pages which sources are being watched, so the shell shows 'watching screen' while one runs."""
+    msg = {"type": "vision_watch", "sources": sorted({k[1] for k in state.vision_watches})}
+    for ws in ([only] if only is not None else list(state.clients)):
+        try:
+            await ws.send_json(msg)
+        except Exception:  # noqa: BLE001 — a page that went away just misses it
+            pass
+
+
+async def _stop_vision_watches(app: web.Application) -> None:
+    base: TunnelState = app["state"]
+    hub = getattr(base, "hub", None)
+    for st in (list(hub.sessions.values()) if hub is not None else [base]):
+        _vision_watch_stop(st, None, None, "server_stop")
+
+
+async def handle_vision_watch(request: web.Request) -> web.Response:
+    """`command-bridge vision watch|unwatch --lane <l> [--source screen] [--every S]`: an agent may start a watch only
+    on a source he has granted to its lane, and stop it any time."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"error": "body must be JSON"}, status=400)
+    body = body or {}
+    lane, source = body.get("lane"), body.get("source") or "screen"
+    if vision_mod.lane_folder(_vision_root(state), lane) is None:
+        return web.json_response({"error": "--lane must be a plain lane name", "code": "bad_lane"}, status=400)
+    if body.get("action") == "stop":
+        stopped = _vision_watch_stop(state, lane, source, "cli")
+        return web.json_response({"stopped": stopped, "watching": [f"{a}:{b}" for a, b in state.vision_watches]})
+    if body.get("action") != "start":
+        return web.json_response({"error": "action is start or stop", "code": "bad_request"}, status=400)
+    out = _vision_watch_start(state, str(lane), source, body.get("every"))
+    if "error" in out:
+        return web.json_response(out, status=409 if out["code"] in ("no_consent", "not_watchable") else 400)
+    key = (str(lane), source)
+    w = state.vision_watches[key]
+    if w.get("task") is None or w["task"].done():
+        w["task"] = asyncio.get_running_loop().create_task(_vision_watch_loop(state, key))
+    await _vision_watch_tell(state)
+    notify_status(state)
+    return web.json_response({**out, "watching": [f"{a}:{b}" for a, b in state.vision_watches],
+                              "note": "you are woken by a [vision] context line when the picture changes; it never "
+                                      "speaks; it stops when his grant ends"})
+
+
+async def handle_vision(request: web.Request) -> web.Response:
+    """`command-bridge vision revoke --lane <l>` (or `--all`): an agent may always take consent BACK, never grant it;
+    a grant is his words only (_vision_voice)."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"error": "body must be JSON"}, status=400)
+    if (body or {}).get("action") != "revoke":
+        return web.json_response({"error": "an agent can only revoke; a grant is his words ('hey <lane>, look at my "
+                                           "screen')", "code": "grant_is_his"}, status=400)
+    lane = (body or {}).get("lane")
+    if lane is not None and vision_mod.lane_folder(_vision_root(state), lane) is None:
+        return web.json_response({"error": "not a plain lane name", "code": "bad_lane"}, status=400)
+    revoked = _vision_revoke(state, lane, "cli")
+    return web.json_response({"revoked": revoked, "granted": sorted(state.vision_grants)})
+
+
+async def handle_still(request: web.Request) -> web.Response:
+    """THE SERVER CAPTURES (mizar, on 214ece5: consent checked in the CLI was honour-system). Only for a lane he has
+    granted this run, into that lane's folder under <session>.vision (a plain lane name; the path never leaves it)."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"error": "body must be JSON"}, status=400)
+    lane, region, monitor = (body or {}).get("lane"), (body or {}).get("region"), (body or {}).get("monitor")
+    source = (body or {}).get("source") or "screen"
+    if source not in vision_mod.SOURCES:
+        return web.json_response({"error": f"source is one of {sorted(vision_mod.SOURCES)}", "code": "bad_request"},
+                                 status=400)
+    folder = vision_mod.lane_folder(_vision_root(state), lane)
+    if folder is None:
+        return web.json_response({"error": "--lane must be a plain lane name", "code": "bad_lane"}, status=400)
+    if source == "phone-camera":
+        return await _camera_still(state, str(lane), folder)      # a plain lane name: lane_folder checked it
+    if lane in _vision_lapse(state).get("screen", []):
+        return web.json_response({"error": f"his grant to {lane} lapsed ({int(config.VISION_GRANT_S // 60)} min after "
+                                           f"he said it); what was captured under it is deleted",
+                                  "code": "consent_lapsed",
+                                  "remedy": f"ask him to say it again: hey {lane}, look at my screen"}, status=409)
+    if lane not in state.vision_grants:
+        return web.json_response({"error": f"he has not said 'hey {lane}, look at my screen' this session",
+                                  "code": "no_consent",
+                                  "remedy": f"ask him to say: hey {lane}, look at my screen"}, status=409)
+    if region is not None and not (isinstance(region, list) and len(region) == 4
+                                   and all(isinstance(v, int) and not isinstance(v, bool) for v in region)):
+        return web.json_response({"error": "region is [x, y, w, h] in pixels", "code": "bad_request"}, status=400)
+    if monitor is not None and (isinstance(monitor, bool) or not isinstance(monitor, int)):
+        return web.json_response({"error": "monitor is an integer", "code": "bad_request"}, status=400)
+    out = await asyncio.get_running_loop().run_in_executor(None, lambda: vision_mod.capture(
+        folder, monitor=monitor, region=tuple(region) if region else None, blacklist=config.vision_blacklist(),
+        keep=config.vision_keep(), max_age_s=config.vision_max_age_s()))
+    timing.stamp(state.session, "vision_still", lane=lane, ok="path" in out, code=out.get("code"))
+    if "path" in out:
+        out["source"] = "screen"
+    return web.json_response(out, status=200 if "path" in out else 409)
+
+
+def _camera_page(state: TunnelState):
+    """The page to ask for a camera still: one whose hello said it has a camera, the shell in the app's WebView first
+    (the phone in his hand), else the most recent such page. None when no page has one."""
+    pages = [ws for ws in state.camera_clients if ws in state.clients]
+    in_app = [ws for ws in pages if state.camera_clients.get(ws)]
+    return (in_app or pages or [None])[-1]
+
+
+def _camera_gen(state: TunnelState, lane: str):
+    """Which consent the lane's camera grant is now (None: none); a renewal keeps it, a new grant changes it."""
+    g = state.camera_grants.get(lane)
+    return None if g is None else g.get("gen")
+
+
+def _paired_socket(state: TunnelState, ws) -> bool:
+    """Does this socket carry one of his PAIRED device keys (the app's WebView sends it as its cookie)? What a page
+    says about itself (?native, in_app) is not this (mizar on 7d8b470: any page with the token can say it)."""
+    key = state.client_key.get(ws) if ws is not None else None
+    home = getattr(getattr(state, "hub", None), "home", None) or state.session
+    try:
+        return bool(key) and pairing.device_ok(home, key)
+    except Exception:  # noqa: BLE001 — an unreadable pairing file means not paired
+        return False
+
+
+def _source_state(state: TunnelState, source: str, lane: str) -> str:
+    """One source's state for one lane: 'needs_consent' (he hasn't said it, or it lapsed), 'no_device' (no page with a
+    camera is connected), or 'ready'. The screen's device is this laptop, always there."""
+    grants = state.camera_grants if source == "phone-camera" else state.vision_grants
+    g = grants.get(lane)
+    if g is None or _vision_left(g, time.time()) <= 0:
+        return "needs_consent"
+    if source == "phone-camera" and _camera_page(state) is None:
+        return "no_device"
+    return "ready"
+
+
+async def _camera_still(state: TunnelState, lane: str, folder: str) -> web.Response:
+    """VISION SLICE 2 (vela 2026-11-18 14:04): one still from his phone's camera, on his own grant for it. The server
+    asks the page with a camera over ITS socket and waits for the JPEG on that same socket (camera.py); the photo
+    never touches a POST."""
+    phrase = vision_mod.SOURCES["phone-camera"]["grant"]
+
+    def refuse(error: str, code: str, remedy: str | None = None) -> web.Response:
+        timing.stamp(state.session, "vision_still", lane=lane, ok=False, code=code, source="phone-camera")
+        body = {"error": error, "code": code, "source": "phone-camera"}
+        if remedy:
+            body["remedy"] = remedy
+        return web.json_response(body, status=409)
+
+    if lane in _vision_lapse(state).get("phone-camera", []):
+        return refuse(f"his camera grant to {lane} lapsed ({int(config.VISION_GRANT_S // 60)} min after he said it); "
+                      "what was captured under it is deleted", "consent_lapsed",
+                      f"ask him to say it again: hey {lane}, {phrase}")
+    if lane not in state.camera_grants:
+        return refuse(f"he has not said 'hey {lane}, {phrase}' this session (the screen grant is not the camera's)",
+                      "no_consent", f"ask him to say: hey {lane}, {phrase}")
+    ws = _camera_page(state)
+    if ws is None:
+        return refuse("no page with a camera is connected", "no_camera_page",
+                      "ask him to open Command Bridge on his phone (the app, or the page in its browser)")
+    gen = _camera_gen(state, lane)
+    rid, fut = camera_mod.ask(ws)
+    try:
+        await ws.send_json({"type": "camera_still", "id": rid, "facing": "environment", "lane": lane})
+        msg = await asyncio.wait_for(fut, camera_mod.STILL_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        return refuse(f"the phone page did not answer within {camera_mod.STILL_TIMEOUT_S:g} s", "timed_out",
+                      "ask him to check the phone is awake with Command Bridge open, then try again")
+    except Exception as exc:  # noqa: BLE001 — a dead socket is a reason, not a crash
+        return refuse(f"could not ask the phone page: {exc}", "page_gone")
+    finally:
+        camera_mod.done(rid)
+    got = camera_mod.decode(msg)
+    if "jpeg" not in got:
+        return refuse(got["error"], got["code"], got.get("remedy"))
+    # THE PHOTO BELONGS TO THE CONSENT IT WAS ASKED UNDER (mizar C2 on 7d8b470). Taken back while it was on its way,
+    # even if he granted again since, it is dropped: checked before the write AND after it, since a revoke can land
+    # while the file is being written (its forget would run before the file exists).
+    taken_back = ("his camera grant was taken back while the photo was on its way; nothing was kept",
+                  "no_consent", f"ask him to say it again: hey {lane}, {phrase}")
+    if _camera_gen(state, lane) != gen:
+        return refuse(*taken_back)
+    path = await asyncio.get_running_loop().run_in_executor(None, camera_mod.write, folder, got["jpeg"])
+    if _camera_gen(state, lane) != gen:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return refuse(*taken_back)
+    pruned = vision_mod.prune(folder, config.vision_keep(), config.vision_max_age_s(), prefix="camera-")
+    timing.stamp(state.session, "vision_still", lane=lane, ok=True, source="phone-camera")
+    return web.json_response({"path": path, "width": got["width"], "height": got["height"], "source": "phone-camera",
+                              "device": "android_app" if state.camera_clients.get(ws) else "browser",
+                              "pruned": pruned, "untrusted": vision_mod.UNTRUSTED_CAMERA})
+
+
+def archive_canvas_at_start(session: str) -> dict | None:
+    """One session's canvas archive at serve start, stamped in its timing log: `canvas_archived` with how many frames moved
+    and which, lane by lane (none moved is stamped too, so the log says it ran), or `canvas_archive_failed` with the error.
+    The archive is `canvas archive`'s own (canvas/folder.py `archive`: the render filter's age rule, never deleting, one run
+    at a time). No canvas folder yet: nothing to do, no stamp. Never raises: a start is never stopped by its cleanup."""
+    from .canvas import folder as canvas_folder
+    from .canvas.server import canvas_root
+    try:
+        root = canvas_root(session)
+        if not root.is_dir():
+            return None
+        out = canvas_folder.archive(root)
+    except Exception as exc:  # noqa: BLE001 — a held file, a full disk: stamped, and serving goes on
+        timing.stamp(session, "canvas_archive_failed", error=f"{type(exc).__name__}: {exc}"[:300])
+        return None
+    lanes = {ln: [m["file"] for m in row["moved"]] for ln, row in (out.get("lanes") or {}).items() if row.get("moved")}
+    skipped = {ln: row["skipped"] for ln, row in (out.get("lanes") or {}).items() if row.get("skipped")}
+    timing.stamp(session, "canvas_archived", moved=out.get("moved", 0), lanes=lanes, **({"skipped": skipped} if skipped else {}),
+                 **({"note": out["note"]} if out.get("note") else {}))
+    return out
+
+
+async def _archive_canvas_on_start(app: web.Application) -> None:
+    """THE CANVAS ARCHIVE RUNS AT EVERY SERVE START (JJ, 2026-11-18 12:39:04-14, via magnus: "I think we should run it on
+    startup." · "something that Command Bridge should just run as part of its startup procedures, without the need for an
+    agent to spend inference on it."): every hosted session's, off the event loop, as a task the start doesn't wait for, so
+    serving never waits on a slow disk. Only on a real serve (run() sets the port): a test that builds the app moves nothing.
+    It replaces the daily schtasks line `canvas archive` offered (a task on his machine was his to install, and never was)."""
+    if app.get("port") is None:
+        return
+    base: TunnelState = app["state"]
+    hub = getattr(base, "hub", None)
+    sessions = [st.session for st in (list(hub.sessions.values()) if hub is not None else [base])]
+
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        for s in sessions:
+            await loop.run_in_executor(None, archive_canvas_at_start, s)
+    app["canvas_archive_task"] = asyncio.create_task(run())
+
+
+async def _stop_canvas_archive(app: web.Application) -> None:
+    """A stop mid-archive: the task goes, a move already under way finishes in its thread (the archive's lock and its
+    record-first log keep that whole)."""
+    task = app.get("canvas_archive_task")
+    if task and not task.done():
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+
+async def _prune_vision(app: web.Application) -> None:
+    """At serve start, nothing outlives its age (mizar, on 214ece5)."""
+    try:
+        st: TunnelState = app["state"]
+        await asyncio.get_running_loop().run_in_executor(
+            None, vision_mod.prune_all, _vision_root(st), config.vision_keep(), config.vision_max_age_s())
+    except Exception:  # noqa: BLE001 — a prune never stops the server
+        pass
+
+
+async def handle_mute(request: web.Request) -> web.Response:
+    """Mute or unmute him from the agent side (spec 064): `command-bridge mute` / `unmute`.
+
+    JJ, 2026-10-28 16:53: "I would like the CLI to allow you to mute or unmute." Refused while he is
+    mid-utterance, so an agent never cuts him off mid-sentence; muting through the page's own switch
+    stays his. The change is broadcast, so every page shows it, and stamped as a command event."""
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -3254,10 +5698,251 @@ async def handle_verbose(request: web.Request) -> web.Response:
     value = (body or {}).get("value")
     if not isinstance(value, bool):
         return web.json_response({"error": "value must be true or false"}, status=400)
-    previous = state.verbose
-    state.verbose = value
-    await _broadcast_json(state, {"type": "verbose", "value": state.verbose})
-    return web.json_response({"verbose": state.verbose, "previous": previous})
+    previous = state.muted
+    if value != previous and not state.muted and state.talking(amplitude=False):
+        return web.json_response({"error": "he is speaking; muting now would cut him off mid-sentence",
+                                  "code": "he_is_speaking", "muted": state.muted}, status=409)
+    # 🔴 WORDS HIS PAGE STOPPED SENDING ARE HIS, AND THE MUTE KEEPS THEM (2026-11-07). Past the refusal, an
+    # open utterance means his frames have stopped (`frames_stale` hides it from `talking`), so no frame
+    # will ever close it, and the mute's discard was the only thing that ever did: his words, never logged.
+    # Refusing instead would refuse for as long as the page stays quiet, which can be forever (the hang
+    # `frames_stale` exists to prevent). So it is closed here, as the shutdown closes it and as his own tap
+    # does: before the mute, so nothing after the mute joins it, and logged after. Only once frames have
+    # stopped — with them still arriving, a blip that never held a voice is discarded, as before.
+    here = _active(state)    # the segmenter is the hub's: his words belong to the session the page shows
+    closed = (_close_open_utterances([here]) if value and not previous and here.frames_stale() else [])
+    if value != previous:
+        await _set_mute(state, value, "cli", (body or {}).get("lane"))
+    flushed = _flushed(closed)
+    for entry in flushed:
+        timing.stamp(entry["session"], "mute_flushed", audio_s=entry["audio_s"])
+    if closed:
+        asyncio.ensure_future(_log_closed(closed))
+    return web.json_response({"muted": state.muted, "previous": previous,
+                              **({"flushed": flushed} if flushed else {})})
+
+
+# --- lending the GPU (spec 053) ------------------------------------------------------------------
+# JJ, 2026-10-15: "Assuming that the reprocess by moving Command Bridge to the CPU would be fast. And
+# then after it finishes, we return Command Bridge to the GPU." · "The same happens with the
+# synthesization, right? We move it to the CPU while we're lending the GPU." A transcription tool's
+# reprocess (large-v3, ~4.7 GB peak) cannot fit beside this server's ~5.4 GB on the 8 GB laptop GPU.
+
+
+def _gpu_free_mib() -> int | None:
+    """The GPU's free memory now, per nvidia-smi; None when it cannot be asked."""
+    import subprocess
+
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=10, creationflags=flags)
+        return int(r.stdout.strip().splitlines()[0])
+    except Exception:
+        return None
+
+
+def _gpu_swap(state: TunnelState, provider: str | None) -> dict[str, Any]:
+    """Move speech-to-text and the voice to `provider` ("cpu" = lent, None = back to configured).
+    Each swap takes its own model's lock, so an in-flight decode or clip finishes first."""
+    state.recognizer.set_provider(provider)
+    out: dict[str, Any] = {"asr_provider": state.recognizer.provider_effective, "tts_device": None}
+    if config.tts_backend() == "kokoro":
+        tts._KOKORO.set_provider(provider)
+        out["tts_device"] = tts._KOKORO.device
+    return out
+
+
+def gpu_lend(state: TunnelState, action: str, lease_s: float = 0.0,
+             by: str = "request") -> dict[str, Any]:
+    """Release or restore, synchronously (model loads: run it in an executor). Release while lent
+    renews the lease; restore while held changes nothing. A swap that raises leaves the lease set,
+    so even a half-done release is taken back by the lease, and returns the remedy."""
+    with state.gpu_lock:
+        lent = state.gpu_lent_until is not None
+        if action == "release" and lent:
+            state.gpu_lent_until = time.time() + lease_s
+            return {"gpu": "lent", "changed": False, "renewed": True,
+                    "gpu_lent_until": state.gpu_lent_until}
+        if action == "restore" and not lent:
+            return {"gpu": "held", "changed": False}
+        before = _gpu_free_mib()
+        if action == "release":
+            state.gpu_lent_until = time.time() + lease_s
+        try:
+            swapped = _gpu_swap(state, "cpu" if action == "release" else None)
+        except Exception as exc:
+            state.fail("gpu", f"gpu {action} failed: {exc}")
+            return {"error": f"gpu {action} failed: {exc}", "code": "gpu_swap_failed",
+                    "remedy": "command-bridge gpu restore",
+                    "gpu": "lent" if state.gpu_lent_until is not None else "held"}
+        if action == "restore":
+            state.gpu_lent_until = None
+        out = {"gpu": "lent" if action == "release" else "held", "changed": True,
+               "gpu_lent_until": state.gpu_lent_until, **swapped,
+               "gpu_free_mib_before": before, "gpu_free_mib_after": _gpu_free_mib()}
+        if action == "restore":
+            out["restored_by"] = by
+        return out
+
+
+def gpu_lease_tick(state: TunnelState, now: float | None = None) -> dict[str, Any] | None:
+    """Take the GPU back when the lease has run out; None when there is nothing to do."""
+    until = state.gpu_lent_until
+    if until is None or (now if now is not None else time.time()) < until:
+        return None
+    return gpu_lend(state, "restore", by="lease")
+
+
+async def _gpu_lease_loop(app: web.Application) -> None:
+    state = app["state"]
+    loop = asyncio.get_running_loop()
+    while True:
+        await asyncio.sleep(config.GPU_LEASE_CHECK_S)
+        if state.gpu_lent_until is None:
+            continue
+        try:
+            await loop.run_in_executor(None, gpu_lease_tick, state)
+        except Exception as exc:
+            state.fail("gpu", f"lease restore failed: {exc}")
+
+
+def _gpu_used_mib() -> int | None:
+    """The GPU's used memory now, per nvidia-smi (the whole GPU: no per-process number under Windows' driver
+    mode); None when it cannot be asked."""
+    import subprocess
+
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=10, creationflags=flags)
+        return int(r.stdout.strip().splitlines()[0])
+    except Exception:
+        return None
+
+
+def gpu_recycle_tick(state: TunnelState, now: float | None = None,
+                     used: Callable[[], int | None] | None = None) -> dict[str, Any] | None:
+    """One check of the recognizer recycle (gpu_recycle.py). The first reading with the recognizer on the GPU is
+    the base; a recycle reloads the model (`set_provider(None)`, under its lock, so a decode in flight finishes
+    first) and then measures the base again. Stamped `gpu_recycled` with before/after. None when nothing ran.
+
+    Known and accepted (mizar on 66ce3ef): (4) a reload that frees less than expected leaves the base HIGH, so the
+    next recycle waits for another full `growth_mib` above it; the cooldown and the re-measured base are the
+    bound. (5) The first decode after a recycle is slower (onnxruntime and cuDNN warm up again), which is why it
+    runs only with the orb off: his next turn is seconds to minutes away."""
+    from . import gpu_recycle
+    now = time.time() if now is None else now
+    read: Callable[[], int | None] = used or _gpu_used_mib
+    if getattr(state.recognizer, "provider_effective", None) != "cuda":
+        return None                                   # nothing on the GPU to recycle (cpu, or lent)
+    reading = read()
+    if state.gpu_base_mib is None:
+        state.gpu_base_mib = reading
+        return None
+
+    def why_now() -> str | None:
+        s = state.speaking_now()
+        talking = bool(s["speech_active"] or s["utterance_open"] or s["speech_pending"])
+        return gpu_recycle.due(used_mib=reading, base_mib=state.gpu_base_mib,
+                               growth_mib=config.gpu_recycle_growth_mib(),
+                               channel_open=bool(state.channel_open), talking=talking,
+                               lent=state.gpu_lent_until is not None, now=now,
+                               last_recycle=state.gpu_last_recycle)
+
+    if not why_now():
+        return None
+    with state.gpu_lock:
+        # ASKED AGAIN UNDER THE LOCK, right before the reload (mizar): the first answer was read before the lock,
+        # and he can turn the orb on, start talking, or a lend can land in that gap.
+        why = why_now()
+        if not why:
+            return None
+        state.gpu_last_recycle = now
+        try:
+            state.recognizer.set_provider(None)
+        except Exception as exc:
+            # NEVER LEFT WITHOUT A MODEL (mizar): `set_provider` drops the old one first, so a reload that raises
+            # (OSError, MemoryError, a CUDA error) would leave none and every turn would fail. Load the CPU model.
+            state.fail("gpu", f"recognizer recycle failed: {exc}")
+            fallback = None
+            try:
+                state.recognizer.set_provider(
+                    "cpu", why=f"the GPU recycle's reload failed ({str(exc)[:120]}); back on the GPU at "
+                               "`command-bridge gpu restore` or a restart")
+                fallback = getattr(state.recognizer, "provider_effective", None)
+            except Exception as exc2:
+                state.fail("asr", f"recognizer recycle fallback failed: {exc2}")
+            timing.stamp(state.session, "gpu_recycle_failed", error=str(exc)[:200], before_mib=reading,
+                         fallback=fallback)
+            return {"error": str(exc), "code": "gpu_recycle_failed", "fallback": fallback}
+    if getattr(state.recognizer, "provider_effective", None) != "cuda":
+        # IT CAME BACK ON THE CPU (mizar): the reload worked but CUDA didn't, so every later tick skips and only
+        # `provider_note` said so. Stamped, so the timing log shows why speech got slower.
+        note = getattr(state.recognizer, "provider_note", None)
+        timing.stamp(state.session, "gpu_recycle_fallback", before_mib=reading,
+                     provider=getattr(state.recognizer, "provider_effective", None), note=note)
+        state.fail("gpu", f"recognizer recycle landed on the cpu: {note}")
+    after = read()
+    out = {"why": why, "before_mib": reading, "after_mib": after, "base_mib": state.gpu_base_mib}
+    state.gpu_base_mib = after if after is not None else state.gpu_base_mib
+    timing.stamp(state.session, "gpu_recycled", **out)
+    return out
+
+
+async def _gpu_recycle_loop(app: web.Application) -> None:
+    state = app["state"]
+    loop = asyncio.get_running_loop()
+    while True:
+        await asyncio.sleep(config.GPU_RECYCLE_CHECK_S)
+        try:
+            await loop.run_in_executor(None, gpu_recycle_tick, state)
+        except Exception as exc:
+            state.fail("gpu", f"recycle check failed: {exc}")
+
+
+async def _start_gpu_lease(app: web.Application) -> None:
+    app["gpu_lease_task"] = asyncio.create_task(_gpu_lease_loop(app))
+    if config.gpu_recycle_growth_mib() > 0:
+        app["gpu_recycle_task"] = asyncio.create_task(_gpu_recycle_loop(app))
+
+
+async def _stop_gpu_lease(app: web.Application) -> None:
+    for key in ("gpu_lease_task", "gpu_recycle_task"):
+        task = app.get(key)
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+
+async def handle_gpu(request: web.Request) -> web.Response:
+    """`POST /gpu {action: release|restore, minutes?}` (spec 053)."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    body = body if isinstance(body, dict) else {}
+    action, minutes = body.get("action"), body.get("minutes")
+
+    def bad(msg: str) -> web.Response:
+        return web.json_response({"error": msg, "code": "invalid_input",
+                                  "remedy": "command-bridge gpu release [--minutes N] | command-bridge gpu restore"},
+                                 status=400)
+    if action not in ("release", "restore"):
+        return bad("action must be release or restore")
+    if minutes is not None and (isinstance(minutes, bool) or not isinstance(minutes, (int, float))
+                                or not 0 < minutes <= config.GPU_LEASE_MAX_MIN):
+        return bad(f"minutes must be a number above 0 and at most {config.GPU_LEASE_MAX_MIN}")
+    lease_s = float(minutes) * 60 if minutes is not None else config.GPU_LEASE_S
+    out = await asyncio.get_running_loop().run_in_executor(None, gpu_lend, state, action, lease_s)
+    return web.json_response(out, status=500 if out.get("error") else 200)
 
 
 def _lane_colors(state: TunnelState) -> dict[str, str]:
@@ -3302,7 +5987,7 @@ async def handle_lane(request: web.Request) -> web.Response:
     A refusal returns `{error, code, remedy}` and never a bare 400, so an agent can branch on
     `code` and run `remedy` instead of parsing prose (AGENTS.md convention 8).
     """
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -3347,6 +6032,26 @@ async def handle_lane(request: web.Request) -> web.Response:
                 state.watching_lanes.discard(gone)
                 state.watch_open = bool(state.watching_lanes)
                 store.write_lanes(state.session, state.lanes.names)
+                # A gone lane leaves the liaison map too, as a lead and as a worker — else the
+                # page keeps a column for a lead that no longer exists (JJ, 2026-10-14 17:15).
+                remaining = liaison_mod.without(state.liaisons, gone)
+                teams_left = liaison_mod.teams_without(state.teams, gone)
+                if remaining != state.liaisons or teams_left != state.teams:
+                    state.liaisons = remaining
+                    state.teams = teams_left
+                    await _publish_liaisons(state)
+                # Its queued worker alerts (spec 058) would wait for a watch that never comes: hand
+                # them to whoever hears each worker now (mizar's gap on 2e1f37d, 2026-11-13).
+                if state.lane_alerts:
+                    before = {k: len(v) for k, v in state.lane_alerts.items()}
+                    state.lane_alerts = alerts_mod.hand_up(state.lane_alerts, gone, state.liaisons,
+                                                           state.teams, list(state.lanes.names),
+                                                           time.time())
+                    after = {k: len(v) for k, v in state.lane_alerts.items()}
+                    if before != after:
+                        timing.stamp(state.session, "liaison_alerts_handed_up", lane=gone,
+                                     had=before.get(gone, 0), now=after)
+                        notify_status(state)
             else:
                 # Switching by tap is the hands-free path's twin, not a lesser one — he asked for
                 # both. It goes through the same publish as the spoken switch so a page, a second
@@ -3354,7 +6059,7 @@ async def handle_lane(request: web.Request) -> web.Response:
                 # LIAISON MODE (spec 038): he speaks to liaisons only, so a worker is not a lane to
                 # switch to — its liaison speaks for it.
                 if liaison_mod.is_worker(state.liaisons, name):
-                    lead = liaison_mod.liaison_for(state.liaisons, name)
+                    lead = liaison_mod.liaison_for(state.liaisons, name, state.teams)
                     return web.json_response(
                         {"error": f"liaison mode: {name} speaks through {lead}", "code": "liaison_mode",
                          "liaison": lead, "remedy": f"command-bridge lane switch {lead}"}, status=409)
@@ -3389,7 +6094,7 @@ async def handle_wake(request: web.Request) -> web.Response:
     still showing the old name would be telling the user to say something the gate no longer
     accepts — the tool actively teaching a wrong password.
     """
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -3418,7 +6123,7 @@ async def handle_wake(request: web.Request) -> web.Response:
 
 async def handle_brief(request: web.Request) -> web.Response:
     """Post context for a lane's voice agent. Its open `listen` returns with it within a poll."""
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -3433,12 +6138,31 @@ async def handle_brief(request: web.Request) -> web.Response:
     pending = state.lane_briefs.setdefault(lane, [])
     pending.append({"text": text, "at": _dt.datetime.now().astimezone().isoformat(timespec="seconds")})
     timing.stamp(state.session, "brief", lane=lane, chars=len(text))
+    # THE WORK VIEW DRAWS IT (spec 060). The page animates the tree line between sender and receiver,
+    # so it is told WHO to WHOM — never the text, which stays between the two agents. The sender is the
+    # body's `from`, else the `[from <lane>]` prefix every liaison brief already starts with (specs
+    # 037/050). A sender the server cannot name, or one that is not a lane, draws nothing.
+    sender = brief_sender(body, text)
+    if sender and sender != lane and sender in state.lanes.names:
+        await _broadcast_json(state, {"type": "brief", "from": sender, "to": lane})
     return web.json_response({"queued": True, "lane": lane, "pending": len(pending)})
+
+
+_BRIEF_FROM = re.compile(r"^\s*\[from\s+([^\]\s]+)\s*\]", re.IGNORECASE)
+
+
+def brief_sender(body: Any, text: str) -> str | None:
+    """Who sent a brief: the body's `from`, else the `[from <lane>]` prefix of its text (spec 060)."""
+    explicit = str((body or {}).get("from") or "").strip() if isinstance(body, dict) else ""
+    if explicit:
+        return explicit
+    m = _BRIEF_FROM.match(text or "")
+    return m.group(1) if m else None
 
 
 async def handle_briefs_take(request: web.Request) -> web.Response:
     """Hand a lane's pending context to its `listen` and clear it — delivered exactly once."""
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -3451,9 +6175,276 @@ async def handle_briefs_take(request: web.Request) -> web.Response:
     return web.json_response({"lane": lane, "context": briefs})
 
 
+async def handle_alerts_take(request: web.Request) -> web.Response:
+    """Hand a lead its pending worker alerts and clear them (spec 058 FR5). An alert whose episode has
+    already ended — the worker went back to work before the lead looked — is dropped, not delivered."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    lane = str((body or {}).get("lane") or state.lanes.default)
+    queued = state.lane_alerts.pop(lane, [])
+    fresh = [alerts_mod.public(a) for a in queued if state.alert_tracker.current(a)]
+    notify_status(state)
+    return web.json_response({"lane": lane, "alerts": fresh, "dropped": len(queued) - len(fresh)})
+
+
+def queue_alerts(state: TunnelState, new: list[dict[str, Any]]) -> None:
+    """Queue alerts for their leads (capped, oldest dropped) and push the change (spec 058 FR5)."""
+    for a in new:
+        q = state.lane_alerts.setdefault(str(a.get("lead")), [])
+        q.append(a)
+        del q[:-config.LIAISON_ALERTS_MAX]
+        timing.stamp(state.session, "liaison_alert", lane=a.get("lane"), kind=a.get("kind"),
+                     lead=a.get("lead"), for_s=a.get("for_s"))
+    if new:
+        notify_status(state)
+
+
+def _herdr_calls() -> dict[str, Any]:
+    from . import fleet as _fleet
+    return {"since": _fleet.HERDR_CALLS.get("since"), "counts": dict(_fleet.HERDR_CALLS.get("counts") or {})}
+
+
+_STALL_READS: dict[str, dict[str, Any]] = {}
+"""Per worker, its last screen read for spec 058's stall check: {pane, progress (its log's last write then), read_at,
+error}. Reused until stall_read_due says read again."""
+
+
+def stall_read_due(cached: dict[str, Any] | None, pane: str, progress: float | None, now: float,
+                   state: str | None = None) -> bool:
+    """Read this worker's screen now? Only when it can matter (mizar's post-restart check, vela 2026-11-15 18:03): never
+    read or a new pane; no session log to judge by (the every-tick read it always had); the last read older than
+    STALL_READ_NET_S; or its log moved since that read and has been quiet STALL_READ_QUIET_S, once per settled burst,
+    when an error would be sitting on the screen (an API error is itself a log entry, so a fresh one moves the log).
+    PURE."""
+    if cached is None or cached.get("pane") != pane or progress is None:
+        return True
+    if now - float(cached.get("read_at") or 0) >= config.STALL_READ_NET_S:
+        return True
+    # A RETRY STALL'S SHAPE (mizar on 33587b9): Claude Code logs an API error once, when it gives up; while it retries
+    # the banner is on the screen only, so the agent reads working with a still log. Read each tick once that has
+    # lasted the stall threshold. Rare (a working agent's log rarely sits still that long), so it costs little.
+    if state == "working" and now - progress >= config.liaison_stall_s():
+        return True
+    return progress != cached.get("progress") and now - progress >= config.STALL_READ_QUIET_S
+
+
+def _stall_screen(lane: str, pane: str, progress: float | None, now: float,
+                  state: str | None = None) -> tuple[str | None, float | None]:
+    """The API error on this worker's screen and when its stall began (its log's last write before the read), read
+    only when stall_read_due says so. A cached error counts only while the log hasn't moved: progress since the read
+    means the agent carried on."""
+    from . import fleet as _fleet
+    cached = _STALL_READS.get(lane)
+    if stall_read_due(cached, pane, progress, now, state):
+        error = alerts_mod.find_api_error(_fleet.herdr_pane_tail(pane))
+        cached = {"pane": pane, "progress": progress, "read_at": now, "error": error}
+        _STALL_READS[lane] = cached
+    if cached is None or not cached.get("error"):
+        return None, None
+    if progress is not None and progress != cached.get("progress"):
+        return None, None
+    return cached["error"], cached.get("progress")
+
+
+def _resume_points(workers: list[str], session: str | None) -> dict[str, dict]:
+    """{worker: the teardown gate's verdict on its `_status.md`} (alerts.resume_verdict), for the idle and teardown
+    alerts. A boot-file role keeps no resume point, so it gets none, as herdr-grid's gate skips it. Stats and a line
+    count of a file capped small by the same gate: cheap enough for every tick."""
+    from . import fleet
+    from .canvas.folder import safe_name
+    from .canvas.server import canvas_root
+    exempt = config.roster_boot_file_agents()
+    starts = fleet.lane_session_start(workers)
+    root = canvas_root(session or "main")
+    out: dict[str, dict] = {}
+    for lane in workers:
+        if lane in exempt:
+            continue
+        path = root / safe_name(lane) / "_status.md"
+        try:
+            written = path.stat().st_mtime
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = sum(1 for _ in fh)
+        except OSError:
+            lines, written = None, None
+        out[lane] = alerts_mod.resume_verdict(lines, written, starts.get(lane), str(path))
+    return out
+
+
+def _liaison_alert_inputs(workers: list[str], lanes: list[str] | None = None,
+                          now: float | None = None, session: str | None = None) -> dict[str, dict[str, Any]]:
+    """What spec 058's check reads for each worker: its state from the agent-state file (None for
+    every worker while that is unavailable, so no episode runs on a guess), its herdr pane, its
+    session-log activity (git-annotated files, for "uncommitted"), and any API error on its screen.
+    For every lane (`lanes`, leads included) the hang alarm's two more: `progress`, its session log's and
+    sub-agents' logs' newest write, and `jobs`, its background jobs running (agent-state file).
+    SYNCHRONOUS (herdr + git + file IO): run it in an executor."""
+    from . import agent_state, fleet
+    every = list(lanes if lanes is not None else workers)
+    snap = agent_state.snapshot(every)
+    states = snap.get("lanes") or {}
+    got = agent_state.read()
+    jobs = {str(a.get("lane")): len(a.get("jobs") or []) for a in (got.get("doc") or {}).get("agents") or []
+            if isinstance(a, dict)} if "error" not in got else {}
+    progress = fleet.lane_progress(every)
+    now = time.time() if now is None else now
+    # the pane list the corrections refresh keeps (every PANES_REFRESH_S), unless it's older than a tick
+    panes, age = fleet.cached_agent_panes()
+    if age is None or age > config.LIAISON_ALERT_TICK_S:
+        panes = fleet.herdr_panes()
+    try:
+        board_lanes = _fleet_activity(None).get("lanes") or {}
+    except Exception:
+        board_lanes = {}
+    try:
+        resumes = _resume_points(workers, session)
+    except Exception:                                # noqa: BLE001 — a bad read leaves the alert without a verdict
+        resumes = {}
+    out: dict[str, dict[str, Any]] = {}
+    for lane in every:
+        pane = panes.get(lane) or ""
+        row: dict[str, Any] = {"state": (states.get(lane) or {}).get("state"), "pane": pane,
+                               "progress": progress.get(lane), "jobs": jobs.get(lane, 0)}
+        if lane in workers:   # a screen read per worker only, and only when it can matter: the hang alarm needs none
+            error, since = (_stall_screen(lane, pane, progress.get(lane), now, row["state"]) if pane
+                            else (None, None))
+            row.update(activity=board_lanes.get(lane), error=error, error_since=since)
+            if lane in resumes:
+                row["resume"] = resumes[lane]
+        out[lane] = row
+    return out
+
+
+async def _liaison_alert_loop(app: web.Application) -> None:
+    """Spec 058: every LIAISON_ALERT_TICK_S, while liaison mode is on, check the workers and queue any
+    alert newly due for its lead. A failure logs and the loop continues."""
+    base: TunnelState = app["state"]
+    loop = asyncio.get_running_loop()
+    while True:
+        await asyncio.sleep(config.LIAISON_ALERT_TICK_S)
+        # Each session keeps its own liaison map and tracker (spec 059), so each is checked.
+        for state in list(base.hub.sessions.values()):
+            if not state.liaisons:
+                state.alert_tracker.forget(set())
+                continue
+            try:
+                lanes = list(state.lanes.names)
+                workers = [ln for ln in lanes if ln not in state.liaisons]
+                inputs = await loop.run_in_executor(None, _liaison_alert_inputs, workers, lanes, None,
+                                                    state.session)
+                new = alerts_mod.evaluate(state.alert_tracker, state.liaisons, lanes, inputs,
+                                          time.time(),
+                                          idle_s=config.liaison_idle_s(),
+                                          blocked_s=config.liaison_blocked_s(),
+                                          stall_s=config.liaison_stall_s(),
+                                          teams=state.teams,
+                                          hang_s=config.liaison_hang_s(),
+                                          hang_job_s=config.liaison_hang_job_s())
+                queue_alerts(state, new)
+            except Exception as exc:                 # noqa: BLE001 — a bad pass must not end the loop
+                state.fail("liaison_alerts", f"liaison alert check failed: {exc}")
+
+
+async def _start_liaison_alerts(app: web.Application) -> None:
+    # Only on a real serve (run() sets the port), like `_start_paths`: a test that builds the app never
+    # runs herdr.
+    if app.get("port") is not None:
+        app["liaison_alerts_task"] = asyncio.create_task(_liaison_alert_loop(app))
+
+
+SERVE_CODE: dict[str, Any] | None = None
+"""What `serve` started from, taken once in `run()` (`code_info`), reported as `status.code`; None in tests."""
+
+
+def code_info(repo: Any, now: float | None = None) -> dict[str, Any]:
+    """The commit of the checkout at `repo`, whether its TRACKED files differ from it, and when this was read
+    (vela, 2026-11-14 13:08: which code a running serve has, proven rather than inferred from its start time).
+    No git or no checkout (an installed wheel) gives commit None, never an error.
+
+    ONLY ITS OWN CHECKOUT (mizar, 2026-11-14, on c555faa): `git -C` walks up to any enclosing repo, so a copy of
+    the package inside another checkout reported that outer repo's HEAD as proven. The repo's top has to be
+    `repo` itself, else commit None."""
+    import subprocess
+    at = time.time() if now is None else now
+    none = {"commit": None, "dirty": None, "started_at": at}
+    try:
+        top = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True,
+                             text=True, timeout=10)
+        def same(p: str) -> str:
+            return os.path.normcase(os.path.realpath(p))
+        if top.returncode != 0 or same(top.stdout.strip()) != same(str(repo)):
+            return none
+        head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              timeout=10)
+        if head.returncode != 0:
+            return none
+        st = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=no"],
+                            capture_output=True, text=True, timeout=10)
+        return {"commit": head.stdout.strip(), "dirty": bool(st.stdout.strip()), "started_at": at}
+    except (OSError, subprocess.SubprocessError):
+        return none
+
+
+FRONT_CHECK: dict[str, Any] = {}
+"""The last live check of an asserted COMMAND_BRIDGE_PUBLIC_URL: {url, ok, at}, empty until the first one. The snapshot
+carries it (`front_check`) and `status` reads `phone` from it, so no CLI process ever waits on the front."""
+
+
+async def _front_loop(interval_s: float) -> None:
+    """mizar, 2026-11-14: phone.ready said true while Tailscale was down, and a check in the CLI cost every agent's
+    status ~3.5 s (a new process each time, so nothing cached). This one long-lived loop checks the front every
+    `interval_s`, off the event loop, and keeps the answer, a failure included, until the next. Nothing set: nothing
+    checked, and the result is cleared so a front unset since reads as unasserted."""
+    from . import cli as _cli
+    loop = asyncio.get_running_loop()
+    while True:
+        url = config.public_url()
+        if url:
+            ok = await loop.run_in_executor(None, _cli._front_check, url)
+            FRONT_CHECK.clear()
+            FRONT_CHECK.update({"url": url, "ok": bool(ok), "at": time.time()})
+        else:
+            FRONT_CHECK.clear()
+        await asyncio.sleep(interval_s)
+
+
+async def _start_front_check(app: web.Application) -> None:
+    """Only on a real serve (run() sets the port): a test that builds the app never reaches the network."""
+    if app.get("port") is None:
+        return
+    from . import cli as _cli
+    app["front_check_task"] = asyncio.create_task(_front_loop(_cli.FRONT_CHECK_EVERY_S))
+
+
+async def _stop_front_check(app: web.Application) -> None:
+    task = app.get("front_check_task")
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+async def _stop_liaison_alerts(app: web.Application) -> None:
+    task = app.get("liaison_alerts_task")
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 async def handle_idle_fired(request: web.Request) -> web.Response:
     """Record that a lane's watch reported the silence after this anchor clip (spec 024 FR4/TC2)."""
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -3469,26 +6460,45 @@ async def handle_idle_fired(request: web.Request) -> web.Response:
 
 
 async def handle_fleet_state(request: web.Request) -> web.Response:
-    """Each lane's working / idle / unknown state, for `watch --fleet` (spec 025 FR4).
-
-    Same activity the page's fleet view reads (`_fleet_activity`, cached), shaped by the pure
-    `fleet.lane_states` with the page's own working threshold. Runs the derivation in an executor:
-    it is git + file IO."""
-    state: TunnelState = request.app["state"]
+    """Each lane's state, for `watch --fleet` (spec 025 FR4), read from the optional agent-state file
+    (`agent_state.py`): the same answer the page's cards read (`_with_fleet_state`). 503 with the reason
+    and a remedy when that file is missing or stale."""
+    from . import agent_state
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
+    snap = await asyncio.get_running_loop().run_in_executor(
+        None, agent_state.snapshot, list(state.lanes.names))
+    if "error" in snap:
+        return web.json_response(snap, status=503)
+    return web.json_response({"server_epoch": time.time(), "agent_state_t": snap.get("t"),
+                              "lanes": snap["lanes"]})
+
+
+async def handle_fleet_pin(request: web.Request) -> web.Response:
+    """`POST /fleet/pin {repo, x, y}` pins a repo box where he dropped it (canvas units); `{repo, unpin:
+    true}` hands it back to the packer. Returns `{pins}`. Other pages get it on the next fleet broadcast."""
     from . import fleet
-    loop = asyncio.get_running_loop()
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
     try:
-        payload = await loop.run_in_executor(None, _fleet_activity)
-    except Exception as exc:
-        return web.json_response({"error": f"fleet activity unavailable: {exc}",
-                                  "code": "fleet_unavailable"}, status=500)
-    now = payload.get("server_epoch") or time.time()
-    lanes = fleet.lane_states(payload.get("lanes") or {}, list(state.lanes.names), now,
-                              config.FLEET_WORK_RECENT_S)
-    return web.json_response({"server_epoch": now, "lanes": lanes})
+        body = await request.json()
+    except (ValueError, TypeError):
+        body = None
+    repo = body.get("repo") if isinstance(body, dict) else None
+    if not isinstance(repo, str) or not repo.strip():
+        return web.json_response({"error": "name the repo box", "code": "invalid_input"}, status=400)
+    assert isinstance(body, dict)
+    if body.get("unpin"):
+        return web.json_response({"pins": fleet.unpin_repos([repo])["pins"]})
+    xy = [body.get("x"), body.get("y")]
+    nums = [float(v) for v in xy if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    if len(nums) != 2 or not all(math.isfinite(v) for v in nums):
+        return web.json_response({"error": "x and y must be finite numbers", "code": "invalid_input"}, status=400)
+    return web.json_response({"pins": fleet.save_pin(repo.strip(), nums[0], nums[1])})
 
 
 async def handle_watching(request: web.Request) -> web.Response:
@@ -3516,7 +6526,7 @@ async def handle_watching(request: web.Request) -> web.Response:
 
     Nothing is left for the agent to remember, which means nothing is left for it to forget.
     """
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -3588,6 +6598,7 @@ async def handle_watching(request: web.Request) -> web.Response:
                                       "pending": state.pending_turns(),
                                       "read_through": dict(state.lane_read_through),
                                       "lane_consumed": dict(state.lane_consumed)})
+        await _release_live_hold(state, "read")
     # 🔴 THE EVENT THE TIMING LOG NEVER HAD (spec 018 FR5). Every other stage of an exchange was
     # stamped and the WAIT was not — so the log could show how long an agent took to answer and
     # never why, and the sixty-second pause JJ timed was invisible in the one place built to make
@@ -3614,7 +6625,7 @@ async def handle_watching(request: web.Request) -> web.Response:
     # …and what DID reach him, the same way (JJ, 2026-09-29): the agent can stop wondering whether a
     # held clip was heard, and never re-says one that was.
     played = state.lane_played.pop(lane, []) if watching else []
-    return web.json_response({"agent_state": state.agent_state, "verbose": state.verbose,
+    return web.json_response({"agent_state": state.agent_state,
                               "lane": lane, "watching_lanes": sorted(state.watching_lanes),
                               **({"expired": expired} if expired else {}),
                               **({"played": played} if played else {})})
@@ -3653,7 +6664,7 @@ async def handle_consumed(request: web.Request) -> web.Response:
     first moment at which the tunnel knows anything about the agent's intent. Reading is not
     acknowledgement; being answered is.
     """
-    state: TunnelState = request.app["state"]
+    state: TunnelState = _session_of(request)
     ok, reason = _check(request, state)
     if not ok:
         return web.json_response({"error": reason}, status=403)
@@ -3675,6 +6686,8 @@ async def handle_consumed(request: web.Request) -> web.Response:
     # re-reading rather than un-reading, and a receipt flickering back to grey is worse than one
     # that was never drawn.
     _lane = (body or {}).get("lane")
+    # NO LANE, NO LANE CREDIT: `command-bridge consumed` sends none, whichever lane runs it, so crediting the default
+    # lane let another agent's read free magnus's hold (the fifth verifier, 2026-11-17; reverted from 93fb224).
     if isinstance(_lane, str) and _lane:
         state.lane_consumed[_lane] = max(state.lane_consumed.get(_lane, -1), cursor)
     # Persisted beside the log so a server restart resumes from the real read position instead
@@ -3709,6 +6722,8 @@ async def handle_consumed(request: web.Request) -> web.Response:
     # An agent reporting its OWN state names its own lane; `consumed_lane` is absent only on the
     # legacy call shape that predates lanes, where there was exactly one reader and it was live.
     await _set_agent_state(state, agent_state, consumed_lane or state.lanes.current)
+    # A read can be what clears the last unread turn on the live lane, which frees its hold.
+    await _release_live_hold(state, "read")
     # THE ACKNOWLEDGEMENT, and it is the intent that earns it — not the arrival of the words, and
     # not the act of reading them. See `_will_respond`. An agent that reads a turn and signals it
     # is going back to listening (`state: "idle"`) makes no sound at all, which is the whole point:
@@ -3719,12 +6734,7 @@ async def handle_consumed(request: web.Request) -> web.Response:
     # that" but "are you still working" — and spec 007 changes the acknowledgement cue only.
     if agent_state == "thinking":
         await _push_cue(state, "thinking")
-    # `verbose` rides back on the response every `watch` already makes, so the agent learns the
-    # current preference without polling for it. A toggle the agent has to remember to ask about
-    # is a toggle that silently stops working.
-    return web.json_response(
-        {"consumed": cursor, "state": agent_state, "verbose": state.verbose}
-    )
+    return web.json_response({"consumed": cursor, "state": agent_state})
 
 
 async def handle_ws(request: web.Request) -> web.StreamResponse:
@@ -3734,28 +6744,29 @@ async def handle_ws(request: web.Request) -> web.StreamResponse:
     middleware: a middleware that short-circuits on non-HTTP scopes would leave this endpoint —
     the one that turns on a microphone — wide open.
     """
-    state: TunnelState = request.app["state"]
+    # ONE SOCKET PER PAGE, SHARED BY EVERY SESSION (spec 059): it always speaks for the ACTIVE
+    # session, re-resolved on every message, so a switch needs no reconnect. A `session` query
+    # parameter on the socket is ignored — the page shows what is active (TC1).
+    state: TunnelState = _active(request.app["state"])
     ok, reason = _check(request, state)
     if not ok:
+        _refusal_stamp(request, "ws_refused", reason=reason)
         return web.json_response({"error": reason}, status=403)
 
     ws = web.WebSocketResponse(heartbeat=30.0, max_msg_size=8 * 1024 * 1024)
     await ws.prepare(request)
     state.clients.add(ws)
+    _client_connected(state, ws, peer=request.remote)
+    _note_path(state, ws, request)
     await ws.send_json(await _ready_frame(state))
-    # Deliver anything said while the phone was asleep, before any new audio arrives.
-    try:
-        delivered = await _flush_undelivered(state)
-        if delivered:
-            await _broadcast_json(
-                state, {"type": "resumed", "delivered": delivered}
-            )
-    except Exception as exc:
-        state.fail("transport", f"flush undelivered failed: {exc}")
+    # Deliver anything said while the phone was asleep — on its `hello`, not here (`_connect_flush`). A client
+    # that never says hello gets it after a short bound instead.
+    state.awaiting_hello[ws] = asyncio.create_task(_flush_if_no_hello(state, ws))
 
     loop = asyncio.get_running_loop()
     try:
         async for msg in ws:
+            state = _active(state)
             if msg.type == WSMsgType.BINARY:
                 await _on_audio(state, msg.data, loop, ws)
             elif msg.type == WSMsgType.TEXT:
@@ -3764,6 +6775,10 @@ async def handle_ws(request: web.Request) -> web.StreamResponse:
                 state.fail("transport", str(ws.exception()))
                 break
     finally:
+        state = _active(state)
+        pending = state.awaiting_hello.pop(ws, None)    # gone before its hello: nothing to flush to
+        if pending is not None:
+            pending.cancel()
         await _drop_client(state, ws)
         # Flush whatever was mid-sentence when the socket dropped, so a disconnect never
         # silently eats the last thing that was said.
@@ -3775,20 +6790,95 @@ async def handle_ws(request: web.Request) -> web.StreamResponse:
     return ws
 
 
+async def _connect_flush(state: TunnelState, ws: Any, why: str) -> None:
+    """Deliver what was said while nobody listened, once per socket: on its first `hello` (`why="hello"`), or after
+    `HELLO_FLUSH_BOUND_S` if none came (`why="no_hello"`). Later hellos (a page re-announcing its rate) do nothing.
+
+    🔴 **AFTER THE `hello_ack`, NOT ON CONNECT** (vela 2026-11-18 10:04, on mizar's G1). The app adopts the channel
+    from the ack, and drops a clip it gets while its own channel still reads closed, with no receipt
+    (VoiceService.kt `audio_header`). The flush used to run right after `ready`, before the app's hello, so a reconnect
+    whose app read closed threw his held replies away. The receipt deadline still backs this up (`_return_overdue`)."""
+    task = state.awaiting_hello.pop(ws, None)
+    if task is None:
+        return                                       # already flushed for this socket, or it is gone
+    if why == "hello":
+        task.cancel()                                # the fallback; never the task this runs in
+    else:
+        timing.stamp(state.session, "undelivered_flush_no_hello", bound_s=config.HELLO_FLUSH_BOUND_S,
+                     client=_client_source(state, ws))
+    try:
+        delivered = await _flush_undelivered(state)
+        if delivered:
+            await _broadcast_json(state, {"type": "resumed", "delivered": delivered})
+    except Exception as exc:
+        state.fail("transport", f"flush undelivered failed: {exc}")
+
+
+async def _flush_if_no_hello(state: TunnelState, ws: Any) -> None:
+    await asyncio.sleep(config.HELLO_FLUSH_BOUND_S)
+    await _connect_flush(_active(state), ws, "no_hello")
+
+
+def _client_connected(state: TunnelState, ws: Any, *, peer: str | None) -> None:
+    """Remember who this socket is, and stamp the connect (2026-10-28, the orb-off-but-listening
+    bug). The timing log recorded every channel change and no connect at all, so a reconnect that
+    re-opened the channel was indistinguishable from his tap."""
+    try:
+        state.client_seen[ws] = {"peer": peer, "at": time.monotonic()}
+    except TypeError:                        # a socket that cannot be weakly referenced
+        pass
+    timing.stamp(state.session, "client_connected", peer=peer)
+
+
+def _note_path(state: TunnelState, ws: Any, request: web.Request) -> None:
+    """The socket's network path as the SERVER saw it accept it (heard_via.network), and its paired device key. The
+    listener and the direct-local test cannot be forged by the client; the Host only names which front it was."""
+    try:
+        on_lan = _on_lan(request)
+        local = (not on_lan) and security.direct_local(_peer_ip(request), request.host, request.headers.keys())
+        host = request.headers.get("X-Forwarded-Host") or request.host
+        state.client_net[ws] = heard_via_mod.network(on_lan, local, host)
+        key = (request.headers.get(pairing.DEVICE_HEADER)
+               or (getattr(request, "cookies", None) or {}).get(pairing.DEVICE_COOKIE))
+        if key:
+            state.client_key[ws] = str(key)
+    except Exception as exc:   # noqa: BLE001 — telemetry never refuses a socket
+        state.fail("transport", f"noting the socket's path failed: {exc}")
+    _via_changed(state)
+
+
+# Why the shell hard-reloaded itself (web/shell.html `hardReload(why)`): a pushed update with nothing live,
+# a held update applied at a quiet moment or when the orb went off, or a stale shell found when the tab came
+# back. The `shell_reload` stamp carries one of these, or "unknown".
+SHELL_RELOAD_WHY = frozenset({"pushed", "quiet", "orb_off", "stale_on_return"})
+
+
+def _client_source(state: TunnelState, ws: Any) -> dict[str, Any]:
+    """`client` (native app service | page), `peer`, `since_connect_s` for a stamp."""
+    try:
+        seen = state.client_seen.get(ws) or {}
+        native = ws in state.native_clients
+    except TypeError:
+        seen, native = {}, False
+    at = seen.get("at")
+    return {"client": "native" if native else "page", "peer": seen.get("peer"),
+            "since_connect_s": round(time.monotonic() - at, 2) if at is not None else None}
+
+
 async def _ready_frame(state: TunnelState) -> dict:
     """The whole picture a page needs to render, sent on connect and again on `resync`."""
-    # `verbose` rides on the ready frame so the client ADOPTS it rather than pushing its own.
-    # `muted` deliberately does NOT — that is a fact about this device's microphone, and a phone
-    # muting a desktop in another room would be wrong.
+    # `muted` rides (2026-10-29, the phantom mute): since spec 064 the mute is the SESSION's, set by
+    # his tap, his voice or the CLI and persisted across a restart. A page that was away when it changed
+    # used to re-assert its own stale saved mute on connect; now every page adopts this and asserts nothing.
     # The wake name travels too, so the page's prompt cannot drift from what the gate accepts.
     # Hardcoding "hey claude" in the copy is how a renamed assistant keeps telling people to say
     # the old name.
     # Objective per-lane activity on the ready frame, so the fleet home view renders immediately on
     # connect (a phone reconnects every lock) instead of waiting for the first broadcast tick.
     # Computed in a thread — the derivation shells git and tails the logs — and cached, so cheap.
-    _activity = await asyncio.get_running_loop().run_in_executor(None, _fleet_activity)
+    _activity = await asyncio.get_running_loop().run_in_executor(None, _fleet_activity, state.session)
     return (
-        {"type": "ready", "session": state.session, "verbose": state.verbose,
+        {"type": "ready", "session": state.session, "muted": state.muted,
          "wake": config.wake_name(), "wake_phrases": list(state.wake.phrases),
          # The echo guard's page half: silence the mic while a cue plays (shell.html CUE GATE).
          "echo_guard": config.echo_guard_enabled(),
@@ -3807,10 +6897,11 @@ async def _ready_frame(state: TunnelState) -> dict:
          "watching_lanes": sorted(state.watching_lanes),
          "lane_consumed": dict(state.lane_consumed),
          "default_lane": state.lanes.default,
-         "lane_activity": _activity,
+         "lane_activity": _with_fleet_state(state, _activity),
          "waiting": {n: len(c) for n, c in state.lane_held.items() if c},
          "waiting_split": state.lane_waiting_split(),
          "liaisons": {k: list(v) for k, v in state.liaisons.items()},
+         "teams": {k: list(v) for k, v in state.teams.items()},   # team lead → its workers (2026-10-27)
          # Spec 044: the app's outputs for the page's caret, so a page that (re)loads paints it now.
          "native_routes": _native_routes(state)}
     )
@@ -3825,6 +6916,13 @@ async def _drop_client(state: TunnelState, ws) -> None:
     """
     state.clients.discard(ws)
     state.native_clients.pop(ws, None)
+    state.camera_clients.pop(ws, None)
+    # ITS FLOOR STATE GOES WITH IT (mizar on ee06bca, vela 18:05): its ring kept up to FLOOR_RING_S of its audio and
+    # the idle slot kept the socket itself, and his phone reconnects all day.
+    state.floor_rings.pop(ws, None)
+    if state.floor_idle_ws is ws:
+        state.floor_idle_ws = None
+    _via_changed(state)          # an app's canvas was this page, maybe
     if state.clients:
         return
     # The last page went away, so nothing is capturing regardless of what it last said.
@@ -3835,6 +6933,7 @@ async def _drop_client(state: TunnelState, ws) -> None:
     # fatal once a wait gates on it, because the wait would hold forever on a page that no longer
     # exists.
     state.user_speaking = False
+    state.barge_open = False          # nor is he mid-barge: nothing more of that utterance can arrive
     # 🔴 NOR IS ANYTHING PLAYING, and both halves of that matter (spec 026 F5).
     #
     # * **The clips die with the page.** They were sent, never confirmed, and no receipt is coming
@@ -3845,12 +6944,27 @@ async def _drop_client(state: TunnelState, ws) -> None:
     #   audio can be talked over, so a stale value means the first thing he says after reconnecting
     #   registers as an interruption of nobody — and a barge clears `undelivered`, which is where
     #   his replies were waiting while the phone was away.
-    try:
-        await _return_inflight(state)
-    except Exception as exc:
-        state.fail("transport", f"return in-flight on disconnect failed: {exc}")
+    # Every session's in-flight clips (spec 059): one sent before a switch is still on the page.
+    hub = getattr(state, "hub", None)
+    for st in (list(hub.sessions.values()) if hub is not None else [state]):
+        try:
+            await _return_inflight(st)
+        except Exception as exc:
+            state.fail("transport", f"return in-flight on disconnect failed: {exc}")
     state.speaking_lane = None
     state.clip_owner.clear()
+
+
+def _clip_session(state: TunnelState, clip_id: str) -> TunnelState:
+    """The session whose in-flight store holds `clip_id` (spec 059), else `state` itself."""
+    hub = getattr(state, "hub", None)
+    if hub is None or not clip_id:
+        return state
+    for st in hub.sessions.values():
+        for clips in st.lane_inflight.values():
+            if any((c.get("header") or {}).get("id") == clip_id for c in clips):
+                return st
+    return state
 
 
 async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -> None:
@@ -3861,13 +6975,28 @@ async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -
     kind = msg.get("type")
     if kind == "hello":
         sr = int(msg.get("sample_rate") or config.TARGET_SR)
+        first_hello = ws not in state.client_srs
         state.client_sr = sr
         state.client_srs[ws] = sr
+        # WHICH SOCKET SAID HELLO, AND WHY IT IS BACK (vela 2026-11-18 21:32: his app's page went silent after a
+        # minimize and the log could not tell a page that never came back from one that never tried). Once per
+        # socket; `reconnect_why` is the page's own (closed / resume), absent on a first load.
+        if first_hello:
+            why = msg.get("reconnect_why")
+            timing.stamp(state.session, "ws_hello", client="native" if isinstance(msg.get("native"), dict) else "page",
+                         in_app=msg.get("in_app") is True,
+                         reconnect_why=why if why in ("closed", "resume") else None,
+                         peer=(state.client_seen.get(ws) or {}).get("peer") if ws in state.client_seen else None)
         # What the page's mic ACTUALLY got — which echo canceller, NS, AGC (2026-09-30). Reported
         # by the browser, published on `status` as `client_mic`, so an A/B of `?ec=system` can be
         # read rather than guessed.
         if isinstance(msg.get("mic"), dict):
             state.client_mic = msg["mic"]
+            state.client_profiles[ws] = config.voice_profile_for(msg["mic"].get("device"))
+            if msg["mic"].get("device"):
+                state.client_devices[ws] = str(msg["mic"]["device"])[:80]
+        # Where he speaks from (heard_via): a page's self-report rides its hello, and again as `client_info`.
+        _note_report(state, ws, **_client_info_fields(msg))
         # A page that can play a streamed clip says so. An older shell still open in a tab would
         # play only the FIRST piece of one and drop the rest, so `_speak_now` streams only when
         # every connected page has declared it (a shell reload lands at the next orb-off).
@@ -3875,10 +7004,20 @@ async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -
             state.stream_clients.add(ws)
         else:
             state.stream_clients.discard(ws)
+        # VISION SLICE 2: a page that can take a photo says so; a camera still is asked of one of them
+        if msg.get("camera") is True:
+            # asked first only when the socket carries his PAIRED device key, never because the page says in_app
+            state.camera_clients[ws] = _paired_socket(state, ws)
+        else:
+            state.camera_clients.pop(ws, None)
         # SPEC 044: the primitive handshake. An app that lists `native` is driven from here on, and
         # told so in the ack; anything else (a browser, an app before 0.8.0) never sees a directive.
         client = native_mod.from_hello(msg)
-        ack: dict[str, Any] = {"type": "hello_ack", "server_sample_rate": config.TARGET_SR}
+        # `channel`: the conversation's state NOW, so a reconnecting app ADOPTS it rather than
+        # re-asserting its own flag, which goes stale when a close was broadcast while its socket was
+        # down (the orb-off-but-listening bug, 2026-10-21; fix chosen by magnus 2026-10-28).
+        ack: dict[str, Any] = {"type": "hello_ack", "server_sample_rate": config.TARGET_SR,
+                               "channel": bool(state.channel_open)}
         if client is not None:
             state.native_clients[ws] = client
             ack["native"] = {"protocol": client.protocol}
@@ -3887,6 +7026,22 @@ async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -
         await ws.send_json(ack)
         if client is not None and "awake" in client.ops:
             await ws.send_json({"type": "native", "op": "awake", "on": bool(state.channel_open)})
+        if client is not None:
+            # Spec 049: every address it can reach us on, so a new tunnel URL needs no re-pair.
+            for d in native_mod.paths_directive(client, state.paths):
+                await ws.send_json(d)
+            # Spec 047: the unread picture on connect, silent (nothing new happened).
+            for d in native_mod.unread_directives(client, state.lane_held, _lane_colors(state),
+                                                  initial=True):
+                await ws.send_json(d)
+        # A page that connects while a watch runs shows it too ('watching screen' in the shell).
+        if state.vision_watches:
+            await _vision_watch_tell(state, ws)
+        # NOW the held replies: the ack with the channel is out, so the app plays rather than drops them.
+        await _connect_flush(state, ws, "hello")
+    elif kind == "camera_still":
+        # VISION SLICE 2: the photo a camera_still request asked for, honoured only from the socket that was asked
+        camera_mod.answer(ws, msg)
     elif kind == "native_state":
         # SPEC 044 FR2: what the app holds now. Correct it if it differs from the policy, and repaint
         # every page's output caret from it.
@@ -3894,9 +7049,15 @@ async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -
         if client is None:
             return
         native_mod.apply_report(client, msg)
+        # heard_via: the route is the client's own (`device`); the app's network transport rides from 0.9.3.
+        _note_report(state, ws, network=msg["network"][:20] if isinstance(msg.get("network"), str) else None)
         for d in native_mod.audio_if_needed(state.channel_open, client, state.native_pick):
             await ws.send_json(d)
         await _broadcast_routes(state)
+    elif kind == "client_info":
+        # heard_via: what a page says of itself after its hello — a new mic or output (devicechange, a track
+        # swap), its visibility, its network type. Never refuses; a wrong type is dropped field by field.
+        _note_report(state, ws, **_client_info_fields(msg))
     elif kind == "route_pick":
         # SPEC 044 FR5: his pick on the page's caret. Stored, so a restart keeps it, and applied to
         # every driven app at once.
@@ -3924,7 +7085,32 @@ async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -
         if state.shutdown_notice_played is not None:
             state.shutdown_notice_played.set()
     elif kind == "played":
+        # WHERE IT PLAYED is the socket whose receipt this is (mizar, 2026-11-15, on 3d95a4b: every clip goes to every
+        # socket, but the app's WebView drops clip audio and one device plays, spec 032). Read before `state` moves to
+        # the clip's session below: the socket's reports live on the state that took its hello.
+        played_on = heard_via_mod.compact(_via_of(state, ws))
         state.last_played = str(msg.get("id") or "")
+        # SPEC 059: the receipt belongs to the session that SENT the clip — he may have switched
+        # since — so its lane bookkeeping lands there, not on the session now showing.
+        state = _clip_session(state, state.last_played)
+        if msg.get("cut") == "session_switch":
+            # Stopped because he switched sessions (spec 059): the clip is back on its lane's hold
+            # in the session he left, unheard, and must not be retired by this receipt.
+            timing.stamp(state.session, "played", clip=state.last_played, cut="session_switch")
+            return
+        if state.last_played in state.cross_lane_returned:
+            # Kept while only CUT receipts arrive (two devices both play it, so two stops), dropped by the
+            # first full play, which then retires it below like any receipt.
+            if not msg.get("cut"):
+                state.cross_lane_returned.pop(state.last_played, None)
+            else:
+                # THE STOP OF A CROSS-LANE BARGE (spec 014 FR5 / 026 FR3; found by the 2026-11-13 spec
+                # audit). He talked to another agent over this clip; the barge put it back on its lane's
+                # hold, unheard. Retiring it here ("heard anywhere is heard") DELETED the reply meant to
+                # come back, and a cut record told its agent he had cut it off. Neither: log it, and leave
+                # the clip on its hold. A later full play retires it as any receipt does.
+                timing.stamp(state.session, "played", clip=state.last_played, cut="cross_lane")
+                return
         # THE RECEIPT IS WHAT LETS THE SERVER FORGET IT (spec 022 FR2). Until this arrives the
         # clip is still the server's problem, because everything between here and his ear can
         # still drop it.
@@ -3970,13 +7156,14 @@ async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -
                 v = msg.get(k)
                 if isinstance(v, (int, float)):
                     cut_info[k] = round(float(v), 1)
-        timing.stamp(state.session, "played", clip=state.last_played, lane=owner, **cut_info)
+        timing.stamp(state.session, "played", clip=state.last_played, lane=owner, played_on=played_on, **cut_info)
         # TELL THE AGENT (JJ, 2026-09-29) — recorded for its next watch-open, see `lane_played`.
         if state.last_played and owner:
             heard = state.lane_played.setdefault(str(owner), [])
             heard.append({"clip": state.last_played,
                           "text": state.clip_text.pop(state.last_played, ""),
-                          "played_at": round(time.time(), 1), **cut_info})
+                          "played_at": round(time.time(), 1), **cut_info,
+                          **({"played_on": played_on} if played_on else {})})
             del heard[:-config.UNDELIVERED_MAX]
             # The idle anchor moves with every receipt, cut or not (spec 024 FR2/KD6).
             state.lane_last_played[str(owner)] = {"clip": state.last_played,
@@ -3997,10 +7184,24 @@ async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -
         # `playing_clip` needs no clearing: `_clip_played` above removed this clip from
         # `lane_inflight`, which advances the derivation to whatever is next in the send order.
     elif kind == "verbose":
-        # Stored and republished, never acted on here — see TunnelState.verbose.
-        state.verbose = bool(msg.get("value"))
-        await _broadcast_json(state, {"type": "verbose", "value": state.verbose})
-        timing.stamp(state.session, "verbose_toggled", value=state.verbose)
+        # IGNORED (verbose is the only mode, JJ 2026-09-02). A page loaded before the server dropped
+        # the flag still sends it until it reloads; nothing is stored, echoed or stamped.
+        pass
+    elif kind == "shell_reload":
+        # A PAGE THAT CAME FROM A SHELL RELOAD SAYS SO, AND WHY (2026-11-13: a quiet reload took a just-opened
+        # frame away, and the log held only a socket connect to infer it from). Stamped only: nothing changes.
+        # `why` is one of the shell's own reasons; anything else is "unknown", so page text never lands as is.
+        why = str(msg.get("why") or "")
+        try:
+            src = _client_source(state, ws)
+        except Exception:
+            src = {}
+        try:
+            ms = max(0, int(msg.get("ms") or 0))
+        except (TypeError, ValueError):
+            ms = 0
+        timing.stamp(state.session, "shell_reload", why=why if why in SHELL_RELOAD_WHY else "unknown",
+                     ms=ms, **src)
     elif kind == "capturing":
         state.capturing = bool(msg.get("value"))
         if not state.capturing:
@@ -4012,22 +7213,34 @@ async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -
             # before the tap were held rather than logged, and `speech_active` stuck true, which
             # under a speaking-gated wait hangs the wait outright.
             state.user_speaking = False
+            state.barge_open = False
             try:
                 await _flush(state, asyncio.get_running_loop())
             except Exception as exc:
                 state.fail("transport", f"flush on capture stop failed: {exc}")
     elif kind == "muted":
-        state.muted = bool(msg.get("value"))
-        if state.muted:
-            # Flush whatever was mid-sentence when the mute landed. Two reasons: the buffer would
-            # otherwise sit forever holding a half-utterance that no further frame can close, and
-            # muting mid-thought should not silently eat the words already spoken — the same
-            # guarantee a dropped socket gets.
+        # STAMPED, with where it came from (magnus, 18:38, on a suspected leak: "Find the exact time of that
+        # mute event in the log." There was none; it had to be dated from the segmenter's audio clock).
+        if bool(msg.get("value")) != state.muted:
             try:
-                await _flush(state, asyncio.get_running_loop())
-            except Exception as exc:
-                state.fail("transport", f"flush on mute failed: {exc}")
+                src = _client_source(state, ws)
+            except Exception:
+                src = {}
+            timing.stamp(state.session, "mute_changed", muted=bool(msg.get("value")), **src)
+        # HIS TAP KEEPS WHAT HE SAID BEFORE IT (JJ 2026-10-30 09:11, using mute as push-to-talk: "I just spoke
+        # a very long turn and it was discarded as not recognized"). The utterance is closed at the tap, in
+        # this same step, so no later frame can join it, and the mute then stops the hearing; the turn is
+        # transcribed after. A CLI or voice mute isn't his tap on a sentence, and still discards.
+        closed = _close_utterance(state) if msg.get("value") and not state.muted else None
+        _apply_mute(state, bool(msg.get("value")))
         await _broadcast_json(state, {"type": "muted", "value": state.muted})
+        if closed:
+            try:
+                await _emit_closed(state, closed, asyncio.get_running_loop())
+            except Exception as exc:
+                state.fail("transport", f"the turn closed by a mute failed: {exc}")
+        if not state.muted:
+            await _release_live_hold(state, "unmute")
         # DELIBERATELY does not touch agent_state. It used to force "idle" while muted, which
         # made muting mid-thought overwrite what the agent was actually doing — the orb dropped
         # from Thinking to Listening and the elapsed-seconds counter vanished with it, while the
@@ -4040,17 +7253,27 @@ async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -
     elif kind == "channel":
         was_open = state.channel_open
         state.channel_open = bool(msg.get("value"))
-        timing.stamp(state.session, "channel", open=state.channel_open)
+        timing.stamp(state.session, "channel", open=state.channel_open, was_open=was_open,
+                     **_client_source(state, ws))
         if was_open and not state.channel_open:
             # Closing the conversation stops audio in both directions, so it ends an utterance for
             # the same reason a mute does. Ordered before the reopen branch below because the two
             # are mutually exclusive and this one is the one that can lose words.
             state.user_speaking = False
+            state.barge_open = False
             try:
                 await _flush(state, asyncio.get_running_loop())
             except Exception as exc:
                 state.fail("transport", f"flush on channel close failed: {exc}")
+            # THE CONVERSATION ENDED, SO HIS SCREEN CONSENT DOES (JJ, 2026-11-15 18:04, call (a)): every grant
+            # revoked and what was captured under it deleted, as any revoke
+            if state.vision_grants or state.camera_grants:      # the phone camera's grant too (slice 2)
+                _vision_revoke(state, None, "orb_off")
         if state.channel_open and not was_open:
+            # THE CHANNEL GOES OUT FIRST, THEN THE AUDIO (mizar, 2026-11-15 18:59, JJ 18:56:52: "I didn't hear
+            # this last turn"): the app drops a clip it gets while its own channel still reads closed, with no
+            # receipt, so a flush ahead of this broadcast was audio sent to a device that threw it away.
+            await _broadcast_json(state, {"type": "channel", "value": True})
             # Reopening is what releases anything said while he was away. Same path a reconnect
             # takes, because from the queue's point of view they are the same event: somebody is
             # listening again.
@@ -4067,7 +7290,8 @@ async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -
             # waiting for me ... so I hear my agent's reports." The real cause of "no sound after a
             # toggle" was a CLIENT bug (a stale cross-context audio analyser), fixed in index.html;
             # flushing here would auto-play and, worse, pop clips the dead context never played.
-        await _broadcast_json(state, {"type": "channel", "value": state.channel_open})
+        else:
+            await _broadcast_json(state, {"type": "channel", "value": state.channel_open})
         # Same reason as mute above: closing the channel is HIS state, not the agent's, and
         # publishing it as agent_state destroys the agent's.
     elif kind == "speaking":
@@ -4075,6 +7299,13 @@ async def _on_control(state: TunnelState, raw: str, ws: web.WebSocketResponse) -
         # sentence, so publishing it would be a firehose for a flag whose only consumer is the
         # hold loop in `_speak`.
         state.user_speaking = bool(msg.get("value"))
+        # A BARGE THAT NEVER BECAME A TURN ENDS HERE: the page hears him stop, and the server's own segmenter has
+        # nothing open or waiting to be transcribed (a burst it dropped as noise, a door, a TV). Without this
+        # `barge_open` stayed set until his next real turn, and a newer clip played before the held one (the fifth
+        # verifier, 2026-11-17). A burst still being transcribed closes through `_emit` as before.
+        if not state.user_speaking and state.barge_open and not state.talking(amplitude=False):
+            state.barge_open = False
+            await _release_live_hold(state, "quiet")
     elif kind == "client_error":
         state.fail("client", str(msg.get("message")))
 
@@ -4132,6 +7363,9 @@ async def _maybe_barge(state: TunnelState, samples: np.ndarray) -> None:
         return
 
     state.barges += 1
+    # He is mid-sentence by definition: until his turn closes, nothing releases the live hold (`_release_live_hold`).
+    state.barge_open = True
+    state.barge_open_at = time.monotonic()
     # 🔴 WHOSE REPLY THIS ACTUALLY IS (spec 026 FR3/FR4). Two different events wear the same
     # signal, and only the lane tells them apart:
     #
@@ -4174,6 +7408,14 @@ async def _maybe_barge(state: TunnelState, samples: np.ndarray) -> None:
     # ⚠ Read BEFORE the return, which empties the store `playing_clip` is derived from.
     interrupted_clip = state.playing_clip
     await _return_inflight(state, keep_playing=not cross_lane)
+    if cross_lane and interrupted_clip:
+        # Its receipt is on the way (the page marks every barge stop `cut: barge_in`); remember that this
+        # clip went BACK, so that receipt does not retire it (see the `played` handler). Bounded: a clip
+        # pruned off its hold unplayed would otherwise stay here for the life of the server.
+        state.cross_lane_returned[interrupted_clip] = time.monotonic()
+        if len(state.cross_lane_returned) > 64:
+            state.cross_lane_returned = dict(
+                sorted(state.cross_lane_returned.items(), key=lambda kv: kv[1])[-64:])
     state.undelivered.clear()
     # THE INTERRUPTED LANE IS THE ONE RELEASED (016 FR3). Barge-in stops the clip that is playing,
     # so the agent returned to rest is the one whose clip it was — not whoever happens to be live,
@@ -4203,14 +7445,235 @@ def _client_rate(state: TunnelState, ws: Any) -> int:
     return state.client_srs.get(ws, config.TARGET_SR)
 
 
+def _profile_of(state: TunnelState, ws: Any) -> str:
+    """The voiceprint profile a socket's microphone feeds (spec 066)."""
+    if ws is None:
+        return "other"
+    try:
+        return "phone" if ws in state.native_clients else state.client_profiles.get(ws, "other")
+    except TypeError:          # a test's stand-in socket
+        return "other"
+
+
+def _device_of(state: TunnelState, ws: Any) -> str | None:
+    """The microphone label a socket's page reported in its `hello`; "phone app" for the app, which
+    reports none; None when unknown."""
+    if ws is None:
+        return None
+    try:
+        return "phone app" if ws in state.native_clients else state.client_devices.get(ws)
+    except TypeError:          # a test's stand-in socket
+        return None
+
+
+def _via_changed(state: TunnelState) -> None:
+    """Any socket's report changed: drop every cached `heard_via` (an app's canvas reads its WebView page's)."""
+    state.client_via.clear()
+
+
+def _via_canvas(state: TunnelState, ws: Any, native: bool, report: dict) -> dict[str, Any]:
+    """Can the screen he is speaking from show the canvas? A page renders it, so `can_show` is true and `visible` is
+    what the page last said of itself. The app's voice socket has no screen: its canvas is its own WebView page, the
+    connected page carrying the same paired device key. No key: unknown, not guessed."""
+    if not native:
+        return {"can_show": True, "visible": report.get("visible")}
+    key = state.client_key.get(ws)
+    if not key:
+        return {"can_show": None, "visible": None}
+    for other in list(state.clients):
+        try:
+            if other is ws or other in state.native_clients or state.client_key.get(other) != key:
+                continue
+            seen = state.client_report.get(other) or {}
+        except TypeError:
+            continue
+        return {"can_show": True, "visible": seen.get("visible")}
+    return {"can_show": False, "visible": False}
+
+
+def _via_of(state: TunnelState, ws: Any) -> dict[str, Any] | None:
+    """This socket's `heard_via` (heard_via.build), cached until a report changes; None for no socket."""
+    if ws is None:
+        return None
+    try:
+        cached = state.client_via.get(ws)
+        if cached is not None:
+            return cached
+        client = state.native_clients.get(ws)
+        report = state.client_report.get(ws) or {}
+        net = state.client_net.get(ws) or {"path": "unknown", "front": None}
+    except TypeError:          # a test's stand-in socket
+        return None
+    via = heard_via_mod.build(net=net, native=client, mic=report.get("mic"), page=report,
+                              canvas=_via_canvas(state, ws, client is not None, report))
+    try:
+        state.client_via[ws] = via
+    except TypeError:
+        pass
+    return via
+
+
+def _clients_via(state: TunnelState) -> list[dict[str, Any]]:
+    """Every connected socket's `heard_via`: `status.clients`, and a say's `playing_to` (a clip goes to them all)."""
+    out = []
+    for ws in list(state.clients):
+        via = _via_of(state, ws)
+        if via is not None:
+            out.append(via)
+    return out
+
+
+def _note_report(state: TunnelState, ws: Any, **fields: Any) -> None:
+    """Merge what a page or the app said about itself into its report (absent fields keep their last value)."""
+    try:
+        report = dict(state.client_report.get(ws) or {})
+        if isinstance(fields.get("mic"), dict):
+            fields["mic"] = {**(report.get("mic") or {}), **fields["mic"]}
+        report.update({k: v for k, v in fields.items() if v is not None})
+        state.client_report[ws] = report
+    except TypeError:
+        return
+    _via_changed(state)
+
+
+def _client_info_fields(msg: dict) -> dict[str, Any]:
+    """The self-report a page sends (`hello` and `client_info`), checked field by field: a wrong type is dropped."""
+    out: dict[str, Any] = {}
+    if isinstance(msg.get("mobile"), bool):
+        out["mobile"] = msg["mobile"]
+    if isinstance(msg.get("connection"), str):
+        out["connection"] = msg["connection"][:20]
+    if isinstance(msg.get("visible"), bool):
+        out["visible"] = msg["visible"]
+    if msg.get("role") in heard_via_mod.PAGE_ROLES:
+        out["role"] = msg["role"]
+    mic = msg.get("mic")
+    if isinstance(mic, dict):
+        out["mic"] = {k: str(mic[k])[:80] for k in ("device", "output") if isinstance(mic.get(k), str)}
+    return out
+
+
+def _floor_admits(state: TunnelState, samples: np.ndarray, ws: Any) -> np.ndarray | None:
+    """May this socket's frame go to the segmenter? ONE SOCKET HOLDS THE FLOOR PER UTTERANCE (vela 2026-11-18 11:27:55).
+
+    The hub has one segmenter, and every capturing socket fed it: with two pages open, one page's silence landed between
+    the other's speech frames, so in samples every pause in his line doubled, a 0.9 s breath read as 1.8 s, past
+    END_OF_UTTERANCE_MS, and one line closed mid-sentence and came back as two turns (mizar's live run, 2026-11-15
+    ~18:11: two identical turns 2 s apart, both stamped the speaking page). So the socket whose frame opened the
+    utterance holds the floor until it closes, is discarded, or goes away; another socket's frames meanwhile are
+    dropped (not captured, not segmented, never a barge) and counted, and the count is stamped `floor_dropped` at the
+    release so heard_via can say another socket was sending. He has one voice: per-socket segmenters would turn two
+    mics that both hear him into two turns.
+
+    🔴 DECIDED FROM EACH SOCKET'S OWN FRAMES, BEFORE THE SEGMENTER SEES THEM (mizar's W1, vela 11:38): taken at the
+    segmenter's onset edge, the floor came after both sockets had already been fed interleaved, so the start of his
+    line was diluted with the other page's room. Now a socket's own frame reaching the segmenter's speech threshold
+    (any 20 ms window, its rule) takes the floor before it is fed. Until anyone holds it, ONE socket feeds the quiet
+    (the last holder, else the first to send), so the room estimate still hears one mic; every other socket's quiet
+    goes to its own short ring, and a socket that takes the floor is fed its own ring first: his first syllables, and
+    his own pre-roll, never another page's. Returns the samples to feed, or None to drop the frame."""
+    if ws is None:
+        return samples
+    holder = state.floor_ws
+    if holder is not None:
+        open_ = (getattr(state.buffer, "utterance_open", False)
+                 and getattr(state.buffer, "utterance_id", None) == state.floor_uid)
+        if not open_ or holder not in state.clients:
+            _release_floor(state)
+        elif ws is holder:
+            return samples
+        else:
+            try:
+                state.floor_drops[ws] = state.floor_drops.get(ws, 0) + 1
+            except TypeError:                             # a socket that can't be a key
+                pass
+            _ring_keep(state, ws, samples)
+            return None
+    if state.floor_idle_ws not in state.clients:
+        state.floor_idle_ws = ws
+    if _frame_voiced(state, samples):
+        lead = [] if ws is state.floor_idle_ws else list(state.floor_rings.pop(ws, ()))
+        state.floor_rings.pop(ws, None)
+        state.floor_ws, state.floor_uid, state.floor_idle_ws = ws, getattr(state.buffer, "utterance_id", None), ws
+        return np.concatenate(lead + [samples]) if lead else samples
+    if ws is state.floor_idle_ws:
+        return samples
+    _ring_keep(state, ws, samples)
+    return None
+
+
+def _frame_voiced(state: TunnelState, samples: np.ndarray) -> bool:
+    """Does this socket's own frame reach the segmenter's speech threshold in any 20 ms window (its own rule)?"""
+    floor = getattr(state.buffer, "speech_threshold", config.SILENCE_RMS_FLOOR)
+    win = max(1, config.TARGET_SR // 50)
+    return any(asr_mod.rms(samples[i:i + win]) >= floor for i in range(0, samples.size, win))
+
+
+def _ring_keep(state: TunnelState, ws: Any, samples: np.ndarray) -> None:
+    """A socket's own recent audio, kept while it is not feeding the segmenter: FLOOR_RING_S, longer than the
+    segmenter's 0.2 s pre-roll, so when it takes the floor its line starts with its own room, not another page's."""
+    try:
+        ring = state.floor_rings.setdefault(ws, deque())
+    except TypeError:
+        return
+    ring.append(samples)
+    keep = int(config.TARGET_SR * FLOOR_RING_S)
+    while sum(a.size for a in ring) - ring[0].size >= keep:
+        ring.popleft()
+
+
+FLOOR_RING_S = 0.3
+"""Seconds of a non-feeding socket's own audio kept for when it takes the floor (`_ring_keep`)."""
+
+
+def _release_floor(state: TunnelState) -> None:
+    """The utterance closed (or was discarded, or its socket went): stamp what was dropped meanwhile, free the floor."""
+    holder, drops = state.floor_ws, state.floor_drops
+    state.floor_ws, state.floor_uid, state.floor_drops = None, None, {}
+    if holder is not None and holder in state.clients:
+        state.floor_idle_ws = holder                      # the last holder feeds the quiet until someone speaks
+    for ws, n in drops.items():
+        try:
+            timing.stamp(state.session, "floor_dropped", frames=n, held_by=_client_source(state, holder).get("client"),
+                         **_client_source(state, ws))
+        except Exception:  # noqa: BLE001 — a stamp never stops his audio
+            pass
+
+
 async def _on_audio(state: TunnelState, raw: bytes, loop: asyncio.AbstractEventLoop,
                     ws: Any = None) -> None:
+    # SPEC 059 FR2: HIS WORDS GO TO THE SESSION THE PAGE SHOWS, whichever state the caller holds.
+    # Resolved once, here, so the turn append and every lane decision below agree on it.
+    state = _active(state)
+    # 🔴 THE ORB OFF MEANS NOTHING IS HEARD, enforced HERE and FIRST (2026-10-29). The server trusted each
+    # client to stop sending when the orb went off; after the 10-28 22:16 restart the phone kept sending,
+    # and turns 17063-17065 (someone else's words) were logged with the channel closed. So a frame on a closed
+    # channel is dropped before it is counted, segmented, recorded, or offered to the unmute listener.
+    if not state.channel_open:
+        return
+    state.voice_profile = _profile_of(state, ws)
+    state.voice_device = _device_of(state, ws)
     samples = asr_mod.pcm16_to_float32(raw)
     rate = _client_rate(state, ws)
     if rate != config.TARGET_SR:
         samples = asr_mod.resample_linear(samples, rate, config.TARGET_SR)
     state.frames_received += 1
     state.samples_received += samples.size
+    # 🔴 MUTED MEANS NOTHING HE SAYS IS HEARD, enforced HERE (2026-10-28). The server used to trust each
+    # client to stop sending frames, and a client that had not heard about the mute (the phone app, after
+    # a page un-muted the session by connecting) kept transcribing him. JJ, 14:46: "I am muted. In the
+    # UI, the microphone shows muted. Why are you receiving me when I'm speaking?" So a muted session
+    # drops every frame from every client: not recorded, not segmented, not transcribed.
+    if state.muted:
+        # …EXCEPT the one phrase that ends the mute (spec 064; JJ, 16:55: "the only thing you have to
+        # listen for while muted is hey Magnus unmute"). Its own segmenter, and nothing else: no WAV, no
+        # turn segmenter, no partials, no kept audio, no log.
+        await _listen_for_unmute(state, samples, loop)
+        return
+    admitted = _floor_admits(state, samples, ws)          # one socket at a time, decided from its own frames
+    if admitted is None:
+        return
+    samples = admitted
     state.last_audio_at = time.monotonic()
     try:
         state.capture(samples)
@@ -4226,10 +7689,33 @@ async def _on_audio(state: TunnelState, raw: bytes, loop: asyncio.AbstractEventL
     # TO, which is an agent he was never talking to and cannot un-hear them.
     speaking_before = bool(state.buffer.speech_active)
     utterance_before = state.buffer.utterance_id
+    # Read before `feed`, which empties the buffer at the close.
+    closes_on_noise = state.voice_check.never_voiced(state.buffer)
     completed = state.buffer.feed(samples)
-    if state.buffer.speech_active or getattr(state.buffer, "utterance_open", False):
+    if completed is None and state.floor_ws is not None and not getattr(state.buffer, "utterance_open", False):
+        _release_floor(state)                             # the frame that took it opened nothing: the next one decides
+    state.voice_check.update(state.buffer)
+    if completed is None and config.voice_close_enabled():
+        voice_end = state.voice_check.voice_stopped(state.buffer)
+        if voice_end is not None:
+            completed = state.buffer.close_on_voice(voice_end)
+            timing.stamp(state.session, "voice_closed", kept=completed is not None)
+    # The clip hold's grace counts from his last speech, so noise doesn't restart it.
+    if ((state.buffer.speech_active or getattr(state.buffer, "utterance_open", False))
+            and state.voice_check.verdict(state.buffer) is not False):
         state.last_speech_at = time.monotonic()
     if not speaking_before and state.buffer.speech_active:
+        # WHERE HE SPOKE IT FROM is the socket whose frame opened the utterance, fixed here at its start: with two
+        # sockets capturing (the app and a laptop tab), the last frame's socket is whichever sent last, not his
+        # (mizar, 2026-11-15, on 3d95a4b). `_emit` takes it before its first await.
+        # ONLY ON THE UTTERANCE'S FIRST EDGE (mizar, on f190be8): when smart-turn says "incomplete" the segmenter pulls
+        # the trailing silence back and this edge fires again mid-utterance, from whichever socket sent that frame.
+        # Keyed on the buffer's utterance_id, which stays put through that and changes for a new utterance, including
+        # one discarded as noise, so a dropped noise burst never leaves its socket on the next real turn.
+        uid = getattr(state.buffer, "utterance_id", None)
+        if state.utterance_via is None or state.utterance_via_for != uid:
+            state.utterance_via = _via_of(state, ws)
+            state.utterance_via_for = uid
         # 🔬 EVIDENCE (2026-09-02): a turn routed to a lane he had not tapped, and the logs could not
         # say why because the latch was never stamped. Now the silence→speech edge records which lane
         # it latched — or, when the slot is STILL OCCUPIED, that this fresh utterance could NOT re-latch
@@ -4245,6 +7731,7 @@ async def _on_audio(state: TunnelState, raw: bytes, loop: asyncio.AbstractEventL
         _maybe_commit(state, loop)
         _maybe_partial(state, loop)
         return
+    _release_floor(state)                                 # the utterance closed: anyone may open the next one
     # This turn's pieces leave with it, BEFORE any await: the next utterance can start committing
     # while `_emit` is still transcribing this one's tail.
     pieces = _take_pieces(state, utterance_before)
@@ -4253,10 +7740,15 @@ async def _on_audio(state: TunnelState, raw: bytes, loop: asyncio.AbstractEventL
     # just spoken — and `_emit` awaits the recognizer, so `/status` IS served inside that window.
     # Counting from here closes it. See TunnelState.speech_pending.
     state.speech_pending += 1
+    state.noise_pending += int(closes_on_noise)
     try:
         await _emit(state, completed, loop, pieces)
     finally:
         state.speech_pending = max(0, state.speech_pending - 1)
+        state.noise_pending = max(0, state.noise_pending - int(closes_on_noise))
+        # His turn has ended, and only now: `speech_pending` counted it as speech until the line above.
+        # In `finally` so a failed transcription still lets the hold go (it never raises).
+        await _release_live_hold(state, "turn_end")
 
 
 def _maybe_partial(state: TunnelState, loop: asyncio.AbstractEventLoop) -> None:
@@ -4273,6 +7765,10 @@ def _maybe_partial(state: TunnelState, loop: asyncio.AbstractEventLoop) -> None:
     if now - state.last_partial_at < config.PARTIAL_INTERVAL_S:
         return
     if not state.buffer.speech_active:
+        return
+    # A preview says what he has said so far. Nothing here has been called a voice; the turn itself is
+    # still decoded at the close, and a voice that starts later in this utterance starts the preview.
+    if state.voice_check.never_voiced(state.buffer):
         return
     # ONLY THE UNCOMMITTED TAIL (2026-10-06). The preview used to re-decode the WHOLE turn every
     # 0.7 s: on a minute-long turn that held the model, and four cores, for seconds at a time, and
@@ -4368,28 +7864,328 @@ async def _transcribe_turn(state: TunnelState, samples, loop: asyncio.AbstractEv
     return asr_mod.join_pieces([*pieces.texts, tail_text])
 
 
-async def _flush(state: TunnelState, loop: asyncio.AbstractEventLoop) -> None:
+def _close_utterance(state: TunnelState) -> tuple[Any, Any] | None:
+    """End the utterance in flight, synchronously: -> what `_emit_closed` turns into a turn, or None."""
     utterance_before = state.buffer.utterance_id
     completed = state.buffer.flush()
+    state.voice_check.reset()
     pieces = _take_pieces(state, utterance_before)
-    if completed is not None:
-        # Same accounting as the ingest path: a flush is a close, and its turn is pending until
-        # it is in the log. This is the path a mute, an orb tap or a dropped socket takes, which
-        # is exactly when an agent is most likely to be asking whether he has finished.
-        state.speech_pending += 1
+    return (completed, pieces) if completed is not None else None
+
+
+async def _emit_closed(state: TunnelState, closed: tuple[Any, Any], loop: asyncio.AbstractEventLoop) -> None:
+    # Same accounting as the ingest path: a flush is a close, and its turn is pending until
+    # it is in the log. This is the path a mute, an orb tap or a dropped socket takes, which
+    # is exactly when an agent is most likely to be asking whether he has finished.
+    state.speech_pending += 1
+    try:
+        await _emit(state, closed[0], loop, closed[1])
+    finally:
+        state.speech_pending = max(0, state.speech_pending - 1)
+        await _release_live_hold(state, "turn_end")
+
+
+async def _flush(state: TunnelState, loop: asyncio.AbstractEventLoop) -> None:
+    closed = _close_utterance(state)
+    if closed:
+        await _emit_closed(state, closed, loop)
+
+
+def _close_open_utterances(states: list[TunnelState]) -> list[tuple[TunnelState, tuple[Any, Any]]]:
+    """Close every open utterance with speech in it, synchronously, for a process about to go down.
+
+    🔴 A GRACEFUL STOP NEVER DROPS HIS OPEN WORDS (2026-11-07). His page can stop sending mid-utterance with
+    the socket alive (a wedged or backgrounded tab): `frames_stale` then reads him as stopped, the wait lets
+    go, nothing is pending, and on Windows the stop's `os.kill(SIGTERM)` is TerminateProcess, so the
+    socket's `finally: _flush` never runs. magnus: *"a graceful restart must never drop his open words."*
+
+    The SAME close a dropped socket does, so nothing is logged that his stopping wouldn't have logged: a mute
+    has already discarded the buffer, a closed channel already flushed it and drops every frame since, and
+    what the close hands on goes through `_emit` like any turn (noise ASR hears nothing in stays unlogged;
+    unaddressed stays unaddressed). The guards say it again rather than trust that.
+
+    ⚠ PASS THE ACTIVE SESSION (`_active`). The segmenter is the hub's, one for every session, so the open
+    utterance is the one the page's session is hearing, and the state passed is where the turn is logged:
+    handing it every hosted session logged his words in whichever came first."""
+    out = []
+    for st in states:
+        if st.muted or not st.channel_open or not getattr(st.buffer, "utterance_open", False):
+            continue
+        closed = _close_utterance(st)
+        if closed:
+            out.append((st, closed))
+    return out
+
+
+async def _log_closed(closed: list[tuple[TunnelState, tuple[Any, Any]]]) -> None:
+    """Transcribe and log what `_close_open_utterances` closed. Never raises: the stop goes ahead."""
+    loop = asyncio.get_running_loop()
+    for st, c in closed:
         try:
-            await _emit(state, completed, loop, pieces)
-        finally:
-            state.speech_pending = max(0, state.speech_pending - 1)
+            await _emit_closed(st, c, loop)
+        except Exception as exc:
+            st.fail("transport", f"flush on shutdown failed: {exc}")
+
+
+def _flushed(closed: list[tuple[TunnelState, tuple[Any, Any]]]) -> list[dict[str, Any]]:
+    """What a stop's reply and its timing stamp say it closed: the session and how much audio."""
+    return [{"session": st.session, "audio_s": round(float(c[0][2]) - float(c[0][1]), 2)} for st, c in closed]
+
+
+async def _flush_on_shutdown(app: web.Application) -> None:
+    """aiohttp's graceful shutdown (SIGINT, and SIGTERM where it is a signal): the same close, before the
+    sockets are torn down. A graceful `/shutdown` has already emptied the buffers, so this finds nothing."""
+    base: TunnelState = app["state"]
+    closed = _close_open_utterances([_active(base)])
+    for entry in _flushed(closed):
+        timing.stamp(entry["session"], "shutdown_flushed", how="signal", audio_s=entry["audio_s"])
+    await _log_closed(closed)
+
+
+async def _close_stale_utterances(app: web.Application) -> None:
+    """🔴 `finished` MEANS HIS WORDS ARE LOGGED (2026-11-07). His page can stop sending mid-sentence with the
+    socket alive (a wedged or backgrounded tab), and `frames_stale` then stops counting the open utterance
+    so a dead page can't hang a wait. But nothing closed it, so `watch --reply` answered `finished: true`
+    with his sentence unlogged and `say` spoke over it. So the server closes it itself, after the silence
+    that would have closed it had frames kept coming, with the close the mute, switch and shutdown use (the
+    same privacy: muted and channel-closed are never closed, noise goes through ASR like any turn), and
+    before `frames_stale` stops counting it (config.STALE_CLOSE_MARGIN_S). `finished` and his turn then
+    arrive together, and a dead page still releases every wait."""
+    base: TunnelState = app["state"]
+    while True:
+        await asyncio.sleep(config.STALE_CLOSE_TICK_S)
+        try:
+            here = _active(base)
+            if not here.frames_stopped_mid_sentence():
+                continue
+            closed = _close_open_utterances([here])
+            for entry in _flushed(closed):
+                timing.stamp(entry["session"], "stale_closed", audio_s=entry["audio_s"])
+            if closed:
+                asyncio.ensure_future(_log_closed(closed))
+        except Exception as exc:          # noqa: BLE001 — a bad pass must not end the loop
+            base.fail("transport", f"closing a stale utterance failed: {exc}")
+
+
+async def _start_stale_closer(app: web.Application) -> None:
+    app["stale_closer"] = asyncio.create_task(_close_stale_utterances(app))
+
+
+async def _stop_stale_closer(app: web.Application) -> None:
+    task = app.get("stale_closer")
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+def _keep_audio(session: str, folder: str, name: str, samples: Any, keep: int, days: float) -> str | None:
+    """Save `samples` as `sessions/<session>.<folder>/<name>.wav` and prune that store to the newest `keep`,
+    none older than `days`. Returns the path, or None. Never raises: keeping audio must not be able to break
+    a turn."""
+    try:
+        d = os.path.join(config.session_dir(), f"{session}.{folder}")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, name + ".wav")
+        pcm = np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0)
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(config.TARGET_SR)
+            w.writeframes((pcm * 32767).astype("<i2").tobytes())
+        cutoff = time.time() - days * 86400
+        files = sorted((os.path.join(d, f) for f in os.listdir(d) if f.endswith(".wav")),
+                       key=os.path.getmtime)
+        for f in files[:-keep] + [f for f in files[-keep:] if os.path.getmtime(f) < cutoff]:
+            os.remove(f)
+        return path
+    except Exception:
+        return None
+
+
+def _keep_empty_audio(session: str, samples: Any) -> str | None:
+    """Save an utterance ASR returned empty (config.EMPTY_AUDIO_KEEP / _DAYS), named by when it was heard."""
+    name = time.strftime("%Y-%m-%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}"
+    return _keep_audio(session, "empty", name, samples, config.EMPTY_AUDIO_KEEP, config.EMPTY_AUDIO_DAYS)
+
+
+def _keep_turn_audio(session: str, turn_id: Any, samples: Any) -> str | None:
+    """Save an addressed turn's audio under its turn id (config.TURN_AUDIO_KEEP / _DAYS), so a mishearing he
+    corrects can be replayed against what he meant (lyra, 2026-11-12). Only when keep_turn_audio() is on."""
+    return _keep_audio(session, "turn-audio", str(turn_id), samples, config.TURN_AUDIO_KEEP, config.TURN_AUDIO_DAYS)
+
+
+def _voice_names(state: TunnelState) -> list[str]:
+    """Who a voice command can be said to: the lanes, and the wake name."""
+    return [*state.lanes.names, config.wake_name()]
+
+
+def _apply_mute(state: TunnelState, value: bool) -> None:
+    """The ONE place the mute changes (page, voice or CLI): set it, persist it, and on a mute DISCARD
+    whatever is still in flight.
+
+    🔴 Nothing after the mute is kept. His own tap closes the utterance first (`_on_control`, 2026-10-30), so
+    the words BEFORE it survive; on 10-28 22:17 words in flight were someone else's, so a mute by CLI or voice
+    still drops them. A mute means: stop hearing, now. Persisted under the
+    hub's home session, the one the hub restores from at start, so a restart never comes back unmuted."""
+    state.muted = bool(value)
+    store.write_muted(state.hub.home, state.muted)
+    if state.muted:
+        state.buffer.discard()
+        state.voice_check.reset()
+        state.pieces = _Pieces()
+        state.user_speaking = False
+        state.barge_open = False    # what he said is discarded, so no turn will close the barge; unmute may release
+        state.mute_buffer = None   # a fresh segmenter for the unmute phrase
+
+
+async def _set_mute(state: TunnelState, value: bool, how: str, lane: str | None = None) -> None:
+    """One place a mute changes outside the page's own switch (voice or CLI): set, broadcast, and stamp
+    the command event. Only the event is kept, never what was said around it."""
+    _apply_mute(state, value)
+    await _broadcast_json(state, {"type": "muted", "value": state.muted})
+    timing.stamp(state.session, "voice_mute" if how == "voice" else "cli_mute",
+                 muted=state.muted, lane=lane)
+    if not state.muted:
+        await _release_live_hold(state, "unmute")
+
+
+async def _listen_for_unmute(state: TunnelState, samples, loop: asyncio.AbstractEventLoop) -> None:
+    """While muted, hear ONLY 'hey <lane> unmute' (spec 064).
+
+    The muted audio goes to a segmenter of its own. When an utterance ends:
+    - with more than MUTE_CMD_MAX_S of speech, longer than the phrase takes to say, it is dropped and the
+      recogniser never runs, so a side conversation is never recognised at all;
+    - otherwise it is recognised in memory and matched against the WHOLE phrase. A match unmutes; anything
+      else is dropped on the spot. Neither the audio nor the words go anywhere.
+
+    A miss is stamped with its length and which parts of the phrase were there, never the words, because
+    the log couldn't say why he failed to unmute (JJ, 2026-11-09 09:54).
+    """
+    buf = getattr(state, "mute_buffer", None)
+    if buf is None:
+        buf = state.mute_buffer = asr_mod.UtteranceBuffer(turn_detector=None)
+    completed = buf.feed(samples)
+    if completed is None:
+        return
+    audio = completed[0]
+    speech_s = round(buf.last_speech_s, 2)
+    if audio is None or buf.last_speech_s > config.MUTE_CMD_MAX_S:
+        timing.stamp(state.session, "voice_unmute_missed", reason="too_long", speech_s=speech_s)
+        return
+    try:
+        text = await loop.run_in_executor(None, state.recognizer.transcribe, audio)
+    except Exception as exc:      # a failed match must never break the mute
+        state.fail("voice_mute", type(exc).__name__)
+        return
+    names = _voice_names(state)
+    lane = voice_mute.unmute_target(text or "", names)
+    if not lane:
+        timing.stamp(state.session, "voice_unmute_missed", reason="no_match", speech_s=speech_s,
+                     **voice_mute.unmute_miss(text or "", names))
+        return
+    del text
+    # ONLY HIS VOICE UNMUTES HIM, when his voiceprint is there to check (magnus, 17:10: "so a stranger
+    # saying the phrase doesn't unmute him"). The same owner match and AUTO_THRESHOLD the turn gate uses.
+    # With no voiceprint, the phrase alone does it, or he could never unmute by voice.
+    if state.embedder.available:
+        try:
+            emb = await loop.run_in_executor(None, state.embedder.embed, audio)
+            speaker, sim = voiceprint.match(emb)
+        except Exception as exc:
+            state.fail("voice_mute", type(exc).__name__)
+            return
+        if emb is not None and not (speaker == config.owner_name() and sim >= voiceprint.AUTO_THRESHOLD):
+            timing.stamp(state.session, "voice_unmute_refused", reason="not his voice", lane=lane)
+            return
+    del audio
+    await _set_mute(state, False, "voice", lane)
+
+
+def _live_agents(state: TunnelState) -> tuple[list[str], float | None]:
+    """The agents up NOW, for a lane correction, and the age in seconds of the pane list behind it (None: never read):
+    his page's lanes AND every agent pane herdr last reported live. A worker under a lead has no lane on his page
+    (mizar, on acceea3), and a REGISTRATION is not a live pane (mizar, on 3ed7420). Reads the cache only, never
+    herdr, so it can't delay a turn (mizar, on f4b88ef); `_pane_refresh_loop` keeps the cache current.
+    FAIL CLOSED: a list older than PANES_DROP_S adds no pane at all (mizar via vela, 17:19); his page's lanes are
+    live sockets, not panes, so they still count."""
+    names = {str(n).lower() for n in state.lanes.names}
+    age: float | None = None
+    try:
+        from . import fleet as _fleet
+        panes, age = _fleet.cached_agent_panes()
+        if not _panes_dropped(age):
+            names |= {str(label).lower() for label in panes}
+    except Exception:  # noqa: BLE001 — no cache: page lanes only
+        pass
+    return sorted(names), age
+
+
+def _panes_dropped(age: float | None) -> bool:
+    """Is the cached pane list too old to count (PANES_DROP_S)? A list never read has no panes to drop."""
+    return age is not None and age > config.PANES_DROP_S
+
+
+def _stamp_withheld(state: TunnelState, raw_text: str, corrected: list[str], panes_age: float | None) -> None:
+    """A dropped pane list kept his word; say which entries the stale list WOULD have fired, so a missed name is
+    traceable to herdr being down rather than read as the map failing. Only runs while the list is dropped."""
+    try:
+        from . import fleet as _fleet
+        panes, _ = _fleet.cached_agent_panes()
+        stale_up = sorted({str(n).lower() for n in state.lanes.names} | {str(p).lower() for p in panes})
+        _, would = corrections.apply(raw_text, corrections.cached(config.corrections_file()), up=stale_up)
+        withheld = [i for i in would if i not in corrected]
+        if withheld:
+            timing.stamp(state.session, "correction_withheld", ids=withheld, panes_age_s=panes_age,
+                         reason="pane list older than PANES_DROP_S")
+    except Exception:  # noqa: BLE001 — a stamp never costs him a turn
+        pass
+
+
+async def _pane_refresh_loop(interval_s: float) -> None:
+    """Refresh herdr's pane list on its own clock, off the event loop, so a turn never waits on herdr (mizar on
+    f4b88ef). A failure is recorded with its time and the last good list kept (fleet.herdr_panes)."""
+    from . import fleet as _fleet
+    loop = asyncio.get_running_loop()
+    while True:
+        try:
+            await loop.run_in_executor(None, _fleet.herdr_panes)
+        except Exception:  # noqa: BLE001 — the next tick tries again
+            pass
+        await asyncio.sleep(interval_s)
+
+
+async def _start_pane_refresh(app: web.Application) -> None:
+    """Only on a real serve (run() sets the port): a test that builds the app never starts herdr."""
+    if app.get("port") is None:
+        return
+    app["pane_refresh_task"] = asyncio.create_task(_pane_refresh_loop(config.PANES_REFRESH_S))
+
+
+async def _stop_pane_refresh(app: web.Application) -> None:
+    task = app.get("pane_refresh_task")
+    if task:
+        task.cancel()
 
 
 async def _emit(state: TunnelState, completed, loop: asyncio.AbstractEventLoop,
                 pieces: _Pieces | None = None) -> None:
     """Transcribe a completed utterance, gate it, log it, and tell the client."""
     samples, t_start, t_end = completed
+    # Where he spoke it from, taken BEFORE the first await: the next utterance may open on another socket while this
+    # one is still being transcribed, and its edge would overwrite the slot (mizar, 2026-11-15, on 3d95a4b).
+    heard_via = getattr(state, "utterance_via", None)
+    state.utterance_via = None
+    state.utterance_via_for = None
     # The clock the USER experiences starts the moment they stop talking, not when we finish
     # some internal step, so this is where the timing log begins an exchange.
     timing.stamp(state.session, "utterance_end", audio_s=round(t_end - t_start, 2))
+    # When he began, on the wall clock the played receipts use: the audio just arrived and runs
+    # back (t_end - t_start) from here, 0.2 s preroll included, so this errs early. Taken BEFORE
+    # ASR, which can take seconds. The echo guard needs it (echo.candidates `began`).
+    began_at = time.time() - (t_end - t_start)
     # Announce each stage. The user cannot see any of this from outside, and an unexplained
     # pause is the difference between "it's working" and "it's broken" to someone waiting.
     #
@@ -4420,7 +8216,44 @@ async def _emit(state: TunnelState, completed, loop: asyncio.AbstractEventLoop,
     if not text:
         # No cue here: nothing was heard, and a sound would announce a turn that does not exist.
         await _set_agent_state(state, "idle", opener)
+        state.partial_text = ""  # no turn supersedes the preview here; a refusal must not quote it later
+        # BUT KEEP WHAT IT WAS (2026-10-28): the segmenter called it speech and ASR heard nothing, which
+        # is the "it didn't pick up my words" case (10-27 10:52) — and it could not be replayed. Off the
+        # event loop; capped and pruned; local under sessions/.
+        if samples is not None:
+            kept = await loop.run_in_executor(None, _keep_empty_audio, state.session, samples)
+            if kept:
+                timing.stamp(state.session, "empty_audio_kept", path=kept,
+                             audio_s=round(t_end - t_start, 2))
         return  # silence or a hallucination artifact — never a turn (AC-1)
+
+    # HIS MEASURED MISHEARINGS, CORRECTED HERE (corrections.py; vela 2026-11-15 14:30): before the mute command,
+    # the wake gate, the echo guard and routing, so a corrected name wakes and routes like a heard one. Context-bound
+    # entries only; the raw transcript is kept on the turn and the entry ids are stamped, so a wrong wake is traceable.
+    raw_text = text
+    try:
+        entries = corrections.cached(config.corrections_file())
+        # who is up: the cached pane list, never herdr itself, so this adds nothing to his turn (mizar on f4b88ef)
+        up, panes_age = _live_agents(state)
+        text, corrected = corrections.apply(text, entries, up=up)
+    except Exception as exc:  # noqa: BLE001 — a bad map never costs him a turn
+        text, corrected, panes_age = raw_text, [], None
+        state.fail("asr", f"corrections failed: {exc}")
+    if corrected:
+        # how old the pane list behind a lane correction was: STALE past PANES_STALE_S (or never read) is said so
+        timing.stamp(state.session, "corrected", ids=corrected, chars=len(raw_text), panes_age_s=panes_age,
+                     panes_stale=panes_age is None or panes_age > config.PANES_STALE_S,
+                     panes_dropped=_panes_dropped(panes_age))
+    if _panes_dropped(panes_age):
+        _stamp_withheld(state, raw_text, corrected, panes_age)
+
+    # "HEY MAGNUS, MUTE" IS A COMMAND, NOT A TURN (spec 064). Matched as the whole utterance, so a sentence
+    # that mentions muting is still a turn.
+    _muted_by = voice_mute.mute_target(text, _voice_names(state))
+    if _muted_by:
+        await _set_agent_state(state, "idle", opener)
+        await _set_mute(state, True, "voice", _muted_by)
+        return
 
     # Session-relative audio time, not wall clock: it is monotonic, it matches the timestamps
     # written to the log, and it lets the gate compare "silence between turns" rather than
@@ -4436,15 +8269,27 @@ async def _emit(state: TunnelState, completed, loop: asyncio.AbstractEventLoop,
     # match grant attention on turns where it did not fire. Additive only — see
     # voiceprint.should_address for why a match can never withhold attention.
     speaker, similarity, scored = None, 0.0, False
+    voice_stamp: dict | None = None   # stamped once the turn's attention is decided, below
+    learn: tuple | None = None        # (embedding, mic) to enroll once the turn's final verdict is his
     if state.embedder.available:
         try:
             emb = await loop.run_in_executor(None, state.embedder.embed, samples)
             if emb is not None:
-                speaker, similarity = voiceprint.match(emb)
+                speaker, similarity, matched = voiceprint.match_profile(emb)
                 scored = True
-                if wake_said:
-                    rec = voiceprint.enroll(config.owner_name(), emb)
-                    state.voice_samples = int(rec.get("count", 0))
+                mic = getattr(state, "voice_profile", "other")
+                # WHO MATCHED, not only how well (vela, 2026-11-14, for the 11-20 voiceprint review): the
+                # gallery entry (speaker + the profile it matched in), whether it is him, the device, and
+                # below, what the turn's attention became, so "someone else accepted as him" is countable.
+                # Never any of his words.
+                voice_stamp = {"mic": mic, "device": getattr(state, "voice_device", None),
+                               "speaker": speaker, "owner": speaker == config.owner_name(),
+                               "matched": matched, "similarity": round(similarity, 3),
+                               "audio_s": round(t_end - t_start, 2)}
+                # LEARNED ONLY ONCE THE TURN STAYS HIS (procyon's read, vela 2026-11-18 14:46): enrolling here, on
+                # the wake gate's yes, learned every turn the stranger veto, the echo guard or guest mode then took
+                # away (17 since 11-06, 12 into the phone profile). Kept for after the final verdict, below.
+                learn = (emb, mic) if wake_said else None
         except Exception as exc:      # identity is a bonus; never break a turn over it
             state.fail("voiceprint", str(exc))
 
@@ -4458,7 +8303,8 @@ async def _emit(state: TunnelState, completed, loop: asyncio.AbstractEventLoop,
     # the one thing the tool knows for certain. Logged, not discarded, so a false drop is findable.
     if config.echo_guard_enabled():
         from . import echo as echo_mod
-        _echoed = echo_mod.match(text, echo_mod.candidates(state.recent_spoken, time.time()))
+        _echoed = echo_mod.match(text, echo_mod.candidates(state.recent_spoken, time.time(),
+                                                           began=began_at))
         # (The server-side CUE check — `echo.cue_blip` — ran here and was REMOVED the same day: at
         # 14:08 it dropped his real "ship it" to dexter, which overlapped a cue. The page now ships
         # silence while a cue plays (shell.html CUE GATE), which stops cue blips at the source, so a
@@ -4467,6 +8313,21 @@ async def _emit(state: TunnelState, completed, loop: asyncio.AbstractEventLoop,
             addressed, reason = False, "echo"
             timing.stamp(state.session, "echo_dropped", text=(text or "")[:80],
                          clip=_echoed[:80])
+
+    # "HEY <LANE>, LOOK AT MY SCREEN" IS HIS CONSENT, NOT A TURN (vision.py). Caught AFTER the echo guard, and a GRANT
+    # needs a positive voiceprint verdict (mizar on 48f007a: an agent's own clip on his speaker, or anyone in the room,
+    # granted it); a revoke stays lenient. A refused grant is stamped and carries on as an ordinary turn.
+    vision_note: dict | None = None
+    if reason != "echo":
+        _consent = _vision_voice(state, text, his_voice=vision_mod.his_voice(
+            scored, speaker, similarity, config.owner_name(), voiceprint.AUTO_THRESHOLD))
+        if _consent and _consent[0] == "refused":
+            # the screen stays off; the turn goes on, tagged, so its lane tells him in one line (describe says how)
+            vision_note = {"consent": "refused", "reason": "voice not confirmed", "lane": _consent[1]}
+        elif _consent:
+            await _set_agent_state(state, "idle", opener)
+            notify_status(state)
+            return
 
     # WHICH agent was this for (spec 012). Resolved here, ONCE, on the same pass as the wake
     # verdict — before the window bookkeeping below, because a refusal has to wind the window back
@@ -4491,7 +8352,9 @@ async def _emit(state: TunnelState, completed, loop: asyncio.AbstractEventLoop,
     # the lane to decide stay-versus-switch — because saying a name is him addressing someone ON PURPOSE.
     addressed_lane = state.lanes.current
     timing.stamp(state.session, "utterance_route",
-                 addressed=addressed_lane, latched=state.utterance_lane, live=state.lanes.current)
+                 addressed=addressed_lane, latched=state.utterance_lane, live=state.lanes.current,
+                 # a corrected name routes like a heard one; the entry is named so a wrong route is traceable
+                 **({"corrected": corrected} if corrected else {}))
     routing = lanes_mod.resolve(text, state.lanes.names, addressed_lane)
     state.utterance_lane = None
     if routing.action == "refuse":
@@ -4513,8 +8376,8 @@ async def _emit(state: TunnelState, completed, loop: asyncio.AbstractEventLoop,
         state.ambiguous += 1
         state.last_ambiguous = list(routing.candidates)
     lane = routing.lane
-    # GUEST MODE (spec 042): on a guest lane a voice the voiceprint does not know (a guest in the
-    # room) is addressed anyway and tagged, so the lane's agent hears him. Echo and refusals stand.
+    # GUEST MODE (spec 042): on a guest lane a voice the voiceprint does not know (a guest at the
+    # game) is addressed anyway and tagged, so the lane's agent hears him. Echo and refusals stand.
     addressed, reason, guest_speaker = guest.admit(addressed, reason, lane, state.guest_lanes)
 
     if not addressed:
@@ -4527,8 +8390,8 @@ async def _emit(state: TunnelState, completed, loop: asyncio.AbstractEventLoop,
     # A SWITCH ONLY LANDS ON AN ADDRESSED TURN. The wake gate can reject a greeting-led utterance
     # it heard from a confident stranger, and a stranger must not be able to move his conversation
     # to a different agent by saying a name out loud in the room.
-    # A GUEST NEVER SWITCHES (spec 042): a guest saying an agent's name reaches the guest lane's
-    # agent, it does not move the owner's conversation.
+    # A GUEST NEVER SWITCHES (spec 042): a guest saying an agent's name reaches the genie, it does
+    # not move his father's conversation.
     moved = state.lanes.apply(routing) if (addressed and not guest_speaker) else False
     if moved:
         await _set_lane(state, state.lanes.current, why="wake")
@@ -4539,6 +8402,40 @@ async def _emit(state: TunnelState, completed, loop: asyncio.AbstractEventLoop,
     # the unread count that would refuse their next `say`. Only the LOG entry: the window above was
     # already opened by it, so what he says next still reaches the lane he just moved to.
     summons_only = addressed and lanes_mod.is_bare_summons(text, state.lanes.names)
+
+    # The voiceprint's line carries the turn's FINAL verdict, the values the log gets below: after the
+    # echo guard, routing (an ambiguous name), guest mode and the bare-summons rewrite (mizar, 2026-11-14,
+    # on ebe12cb: stamped before them it said "addressed" for a summons and "rejected" for a guest).
+    if voice_stamp is not None:
+        # THE VERDICT IN WORDS (magnus, 2026-11-17 20:12, misled by other voices' speech at 20:05): `speaker`/`owner` name the
+        # CLOSEST gallery entry, which is him whatever the score (the gallery holds one name), so a 0.04 stranger read
+        # "speaker: me, owner: true" and looked like a pass. `voice_verdict` says what the voice decided; `voice_needed`
+        # is the score that would have granted it.
+        _final = addressed and not summons_only
+        _verdict = ("accepted" if _final and str(reason).startswith("voice:")
+                    else "not_needed" if _final else "rejected")
+        timing.stamp(state.session, "voice_scored", **voice_stamp, addressed=_final,
+                     reason="summons" if summons_only else reason, guest=bool(guest_speaker),
+                     voice_verdict=_verdict, voice_needed=voiceprint.AUTO_THRESHOLD)
+
+    # HIS VOICEPRINT LEARNS A TURN ONLY IF IT STAYED HIS: still addressed after the stranger veto, the echo guard and
+    # guest mode, the closest entry is him, and its score is not a stranger's. A spoken wake phrase still wins
+    # attention for anyone (should_address); it no longer teaches the gallery their voice. Only this microphone's
+    # profile learns, so the channels stop blending (spec 066).
+    # NO PRINT OF HIM YET (a first print, a new owner): an addressed wake turn still learns, as before (mizar on
+    # 2db3db9), or he could only ever be enrolled by hand. Decided by the GALLERY, not by "nobody matched": a stranger
+    # scoring 0 or less against his print also matches nobody, and must not be learned as him (mizar on 8811dfe).
+    bootstrap = speaker is None and learn is not None and not voiceprint.has_print(config.owner_name())
+    # `reason != "echo"` is a SECOND LOCK behind `addressed` (vela 15:06): the echo guard already sets addressed False
+    # and guest mode never re-admits an echo, so no test can make it the only thing holding a turn back. Kept so a
+    # future change that re-admits an echo still never teaches the gallery an agent's own voice.
+    if (learn is not None and addressed and reason != "echo" and not guest_speaker
+            and (bootstrap or (speaker == config.owner_name() and similarity > voiceprint.STRANGER_MAX))):
+        try:
+            rec = voiceprint.enroll(config.owner_name(), learn[0], profile=learn[1])
+            state.voice_samples = int(rec.get("count", 0))
+        except Exception as exc:      # identity is a bonus; never break a turn over it
+            state.fail("voiceprint", str(exc))
 
     turn = store.append_turn(
         session=state.session,
@@ -4552,8 +8449,21 @@ async def _emit(state: TunnelState, completed, loop: asyncio.AbstractEventLoop,
         lane=lane,
         stamp_lane=True,
         speaker=guest_speaker,
+        near=routing.near,
+        vision=vision_note,
+        heard_via=heard_via,
+        raw=raw_text if corrected else "",
+        corrected=corrected,
     )
     state.turns_logged += 1
+    if turn.get("addressed") and turn.get("lane") and turn.get("id") is not None:
+        state.lane_awaiting_read[str(turn["lane"])] = int(turn["id"])
+    # HIS WORDS, KEPT BY TURN ID (COMMAND_BRIDGE_KEEP_TURN_AUDIO, default off): only a turn addressed to
+    # an agent, never someone else in the room. Off the event loop; never breaks the turn.
+    if turn.get("addressed") and samples is not None and config.keep_turn_audio():
+        kept_turn = await loop.run_in_executor(None, _keep_turn_audio, state.session, turn.get("id"), samples)
+        if kept_turn:
+            timing.stamp(state.session, "turn_audio_kept", turn=turn.get("id"), path=kept_turn)
     timing.stamp(state.session, "turn_logged", turn=turn.get("id"),
                  text=(agent_text or "")[:80], addressed=addressed,
                  # WHICH mechanism closed this turn, and what the model cost. Without it,
@@ -4604,9 +8514,223 @@ async def _emit(state: TunnelState, completed, loop: asyncio.AbstractEventLoop,
     await _set_agent_state(state, "idle", opener)
 
 
+APP_BODY_MAX = 4096
+"""An action request is a frame name, an action and a few short args: anything bigger is not one."""
+
+
+def _live_ctx(state: TunnelState) -> dict:
+    """What a live frame's action may know of the room: the running lanes, their colours and roles."""
+    return {"lanes": list(state.lanes.names), "colors": _lane_colors(state), "roles": config.lane_roles(),
+            "roster": config._roster_doc(), "session_dir": config.session_dir()}
+
+
+def _app_origin_ok(request: web.Request) -> bool:
+    """A request with an Origin must come from this server's own pages (lyra's prior art, vela 11-18 12:02: a
+    cross-site form from another tab on his phone carries his cookie). No Origin is the CLI, which holds the token.
+    Behind the tunnel the page's origin is the public host, which the proxy passes as X-Forwarded-Host."""
+    origin = request.headers.get("Origin")
+    if origin is None:
+        return True
+    host = URL(origin).host if origin != "null" else None
+    port = URL(origin).port if host else None
+    if not host:
+        return False
+    mine = {request.host.lower()}
+    fwd = request.headers.get("X-Forwarded-Host")
+    if fwd:
+        mine.add(fwd.split(",")[0].strip().lower())
+    if f"{host}:{port}".lower() in mine or host.lower() in mine:
+        return True
+    # THE FRONTS ARE OURS TOO (mizar on 3a5d445, vela 14:07): a front that forwards as loopback with no
+    # X-Forwarded-Host (tailscale serve can) leaves Host = 127.0.0.1, so his phone browser's every POST through the
+    # ts.net URL would 403. The configured public URL and the fronts the server detected for the app count, matched
+    # by exact host and port.
+    return (host.lower(), port) in _front_origins(request)
+
+
+def _front_origins(request: web.Request) -> set[tuple[str, int | None]]:
+    urls = [config.public_url()]
+    st = request.app.get("state") if hasattr(request, "app") else None
+    urls += [str(p.get("url") or "") for p in (getattr(st, "paths", None) or []) if isinstance(p, dict)]
+    out = set()
+    for u in urls:
+        try:
+            parsed = URL(u) if u else None
+        except ValueError:
+            parsed = None
+        if parsed is not None and parsed.host:
+            out.add((parsed.host.lower(), parsed.port))
+    return out
+
+
+def _live_cli_line(who: str, lane: str, frame: str, action: str, args: dict) -> str:
+    """The `command-bridge live act` line that does the same thing (vela 11-18 12:02, a parity check): a page's act and
+    a CLI call stamp the same line, so one can be replayed as the other."""
+    import shlex
+    by = who if not who.startswith("live:") else "<lane>"
+    parts = ["command-bridge", "live", "act", frame, action, "--on", lane, "--lane", by]
+    for k, v in args.items():
+        parts += ["--arg", f"{k}={v}"]
+    return shlex.join(parts)
+
+
+async def _live_run(request: web.Request, who: str) -> web.Response:
+    """Run one action of a live frame for `who` (named by the route, never by the body), under live.py's rules
+    (pinned, from its manifest, at its version, rate-capped), its script told the lane's canvas size; stamped
+    `live_action`."""
+    from . import live
+    from .canvas.folder import safe_name
+    from .canvas.server import canvas_root
+    state: TunnelState = _session_of(request)
+    # JSON ONLY (mizar on 0bb647d): a `<form enctype=text/plain>` in a frame posts a body that parses as JSON, with
+    # the phone's cookie riding along. A form cannot send application/json; a fetch from another origin that does
+    # has to pass a CORS preflight this server never answers.
+    if request.content_type != "application/json":
+        return web.json_response({"error": "an action is a JSON body (Content-Type: application/json)",
+                                  "code": "unsupported_media_type"}, status=415)
+    if not _app_origin_ok(request):
+        return web.json_response({"error": "a tap comes from this server's own page",
+                                  "code": "bad_origin"}, status=403)
+    try:
+        raw = await request.read()
+        body = json.loads(raw) if len(raw) <= APP_BODY_MAX else None
+    except Exception:  # noqa: BLE001 — a bad body is a 400
+        body = None
+    lane, frame, action = ((body.get("lane"), body.get("frame"), body.get("action")) if isinstance(body, dict)
+                           else (None, None, None))
+    args = body.get("args") if isinstance(body, dict) else None
+    args = {} if args is None else args
+    version = body.get("version") if isinstance(body, dict) else None
+    good = (all(isinstance(v, str) and 1 <= len(v) <= 80 for v in (lane, frame, action))
+            and isinstance(args, dict) and len(args) <= 8
+            and (version is None or (isinstance(version, int) and not isinstance(version, bool)))
+            and all(isinstance(v, (str, int)) and len(str(v)) <= 80 for v in args.values()))
+    if not good:
+        return web.json_response({"error": "an action is {lane, frame, action, args?, version}", "code": "bad_request",
+                                  "remedy": "command-bridge live act <frame> <action> --lane <lane>"}, status=400)
+    assert isinstance(lane, str) and isinstance(frame, str) and isinstance(action, str)
+    lane_dir = canvas_root(state.session or "main") / safe_name(lane)
+    ctx = {**_live_ctx(state), "who": who, "session": state.session or "main",
+           "viewport": _live_viewport(state.session or "main", safe_name(lane))}
+    out = await asyncio.get_running_loop().run_in_executor(
+        None, live.act, lane_dir, safe_name(frame), action, args, ctx, version)
+    err = out.get("error") or {}
+    try:
+        timing.stamp(state.session, "live_action", who=who, lane=lane, frame=frame, action=action, args=args,
+                     ok=out.get("ok"), code=err.get("code"), why=err.get("message"), ms=out.get("ms"),
+                     version=out.get("version"), cli=_live_cli_line(who, lane, frame, action, args))
+    except Exception as exc:  # the stamp is diagnostics: never turns a result into a 500
+        state.fail("timing", f"live_action: {exc}")
+    return web.json_response({**out, "who": who}, status=200 if out.get("ok") else 409)
+
+
+def _live_viewport(session: str, lane: str) -> dict | None:
+    """The lane's canvas size as a page last measured it (`/placed`, last page wins), for a live frame to fit (vela
+    12:13; JJ 11:53:08-23: "take the whole available space"). Only {width, height}; None with no reading."""
+    from . import live
+    from .canvas import server as canvas_server
+    try:
+        return live.viewport_of(canvas_server.state(session).viewport.get(lane))
+    except Exception:  # noqa: BLE001 — a size is a nicety: an act never fails for want of one
+        return None
+
+
+async def handle_live_tap(request: web.Request) -> web.Response:
+    """`POST /live/tap {lane, frame, action, args, version}`: an act a live frame's page posted, relayed by the canvas
+    page from that frame's own iframe only (page.py). Not always his tap: a live chart refreshes itself, so it is
+    stamped `live:browser|live:phone`; the pin and the rate cap are what make it safe (vela 12:28)."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    device = (request.headers.get(pairing.DEVICE_HEADER)
+              or (getattr(request, "cookies", None) or {}).get(pairing.DEVICE_COOKIE))
+    return await _live_run(request, "live:phone" if device else "live:browser")
+
+
+async def handle_live_act(request: web.Request) -> web.Response:
+    """`POST /live/act?by=<lane> {lane, frame, action, args}`: `command-bridge live act`, stamped as that lane."""
+    state: TunnelState = _session_of(request)
+    ok, reason = _check(request, state)
+    if not ok:
+        return web.json_response({"error": reason}, status=403)
+    by = request.query.get("by") or ""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", by):
+        return web.json_response({"error": "an act names its caller: ?by=<lane>", "code": "bad_request",
+                                  "remedy": "command-bridge live act <frame> <action> --lane <lane>"}, status=400)
+    return await _live_run(request, by)
+
+
 LAN_OPEN_PATHS = frozenset({"/pair/exchange"})
 """The only LAN route a request may reach without the key or the token: its one-time code is the
 credential (spec 031), and `_check`-free handlers still enforce the Wi-Fi subnet."""
+
+
+GUARDED_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+@web.middleware
+async def _post_guard(request: web.Request, handler):
+    """NO OTHER PAGE CAN MAKE HIS BROWSER CHANGE ANYTHING HERE (mizar's A2, carried to every route; vela 2026-11-18
+    13:56). aiohttp's `request.json()` parses a body whatever its type, so a `<form enctype=text/plain>` in another
+    tab on his phone could post JSON-shaped text to any route, with his device cookie riding along. So a request that
+    changes state, if it carries an Origin, must carry this server's own (a browser always sends one cross-site),
+    and a body it carries must be JSON. A form can't send `application/json`, and a script on another origin that
+    does needs a CORS preflight this server never answers. The CLI and the Android app send no Origin and JSON;
+    the pages send their own Origin and JSON."""
+    if request.method in GUARDED_METHODS:
+        if not _app_origin_ok(request):
+            _refusal_stamp(request, "post_refused", code="bad_origin")
+            return web.json_response({"error": "a change comes from this server's own pages or from its CLI",
+                                      "code": "bad_origin"}, status=403)
+        # A body with nothing in it carries nothing to parse; a cross-site empty form is the Origin check's.
+        has_body = request.body_exists and (request.content_length is None or request.content_length > 0)
+        if has_body and request.content_type != "application/json":
+            _refusal_stamp(request, "post_refused", code="unsupported_media_type",
+                           content_type=(request.content_type or "")[:60])
+            return web.json_response({"error": "a change is a JSON body (Content-Type: application/json)",
+                                      "code": "unsupported_media_type"}, status=415)
+    return await handler(request)
+
+
+REFUSAL_STAMP_EVERY_S = 10.0
+REFUSAL_KEYS_MAX = 256
+_refusal_last: dict[tuple, list] = {}
+"""(stage, path, peer, code) -> [when it was last stamped, refusals suppressed since]. Pruned of keys older than
+REFUSAL_STAMP_EVERY_S on every stamp and capped at REFUSAL_KEYS_MAX (mizar on 913ca71: the path is the client's
+choice, so the dict could otherwise grow without bound)."""
+
+
+def _refusal_stamp(request: web.Request, stage: str, **kw) -> None:
+    """A REFUSED REQUEST IS IN THE LOG (vela 2026-11-18 21:32, the phone page silent since a restart, and nothing in
+    the log could say whether it was turned away). Which path, from which peer, with which Origin host, and why; never
+    a token, a key or a body. One stamp per (stage, path, peer, code) per REFUSAL_STAMP_EVERY_S, so a page retrying in
+    a loop can't flood the log; `suppressed` says how many were held back since the last stamp for that key."""
+    try:
+        peer = _peer_ip(request)
+        key = (stage, request.path[:80], peer, kw.get("code") or kw.get("reason"))
+        now = time.monotonic()
+        entry = _refusal_last.get(key)
+        if entry is not None and now - entry[0] < REFUSAL_STAMP_EVERY_S:
+            entry[1] += 1                             # counted, and said with the next stamp for this key
+            return
+        suppressed = entry[1] if entry is not None else 0
+        for k in [k for k, v in _refusal_last.items() if now - v[0] >= REFUSAL_STAMP_EVERY_S]:
+            del _refusal_last[k]
+        while len(_refusal_last) >= REFUSAL_KEYS_MAX:
+            del _refusal_last[min(_refusal_last, key=lambda k: _refusal_last[k][0])]
+        _refusal_last[key] = [now, 0]
+        kw["suppressed"] = suppressed
+        origin = request.headers.get("Origin") or ""
+        state = request.app["state"]
+        timing.stamp(state.session, stage, path=request.path[:80], method=request.method, peer=peer,
+                     origin_host=(origin.split("//", 1)[-1].split("/", 1)[0] if origin else None),
+                     host=(request.headers.get("X-Forwarded-Host") or request.host or "")[:80],
+                     device_key=bool(request.headers.get(pairing.DEVICE_HEADER)
+                                     or (getattr(request, "cookies", None) or {}).get(pairing.DEVICE_COOKIE)),
+                     token=bool(_request_token(request)), **kw)
+    except Exception:  # noqa: BLE001 — a stamp never changes the answer
+        pass
 
 
 @web.middleware
@@ -4619,6 +8743,7 @@ async def _lan_gate(request: web.Request, handler):
         return await handler(request)
     ok, reason = _check(request, request.app["state"])
     if not ok:
+        _refusal_stamp(request, "lan_refused", reason=reason)
         return web.json_response({"error": reason, "code": "lan_auth",
                                   "remedy": "pair the phone app, or open the page with ?token="},
                                  status=403)
@@ -4631,42 +8756,90 @@ async def _lan_gate(request: web.Request, handler):
     return resp
 
 
+NO_MEDIA_POLICY = "camera=(), microphone=(), display-capture=()"
+
+
+async def _permissions_policy(request: web.Request, response: web.StreamResponse) -> None:
+    """ONLY THE SHELL MAY OPEN HIS CAMERA OR HIS MIC (vela 2026-11-18 14:23: "it's a camera in his home"). Once he
+    allows the camera for this origin, any same-origin document could call getUserMedia itself: the UI, a canvas
+    frame, an .anim.html that runs script. Every response but the shell document (`/`, which takes the mic and the
+    photo) says no to both, so a document we serve can never use them, whatever frame it is put in."""
+    if request.path != "/" and "Permissions-Policy" not in response.headers:
+        response.headers["Permissions-Policy"] = NO_MEDIA_POLICY
+
+
 def build_app(session: str, token: str | None, gate_enabled: bool = True,
-              lan: dict[str, Any] | None = None) -> web.Application:
-    app = web.Application(middlewares=[_lan_gate])
+              lan: dict[str, Any] | None = None, default: str | None = None) -> web.Application:
+    """`session` is the one ACTIVE at start; `default` is where a request naming no session goes
+    (spec 059 FR1/FR5) — `run()` passes `config.DEFAULT_SESSION`; omitted, it is `session` itself.
+    `app["state"]` is the DEFAULT session's state; every session shares its `AudioHub`."""
+    app = web.Application(middlewares=[_lan_gate, _post_guard])
+    app.on_response_prepare.append(_permissions_policy)
+    app.on_cleanup.append(_stop_vision_watches)
     # The home-Wi-Fi listener (spec 034): {ip, subnet, url}, or None when `serve` ran without --lan.
     app["lan"] = lan
-    app["state"] = TunnelState(session, token, gate_enabled)
+    active = TunnelState(session, token, gate_enabled)
+    hub = active.hub
+    if default and default != session:
+        hub.default = default
+        TunnelState(default, token, hub=hub)
+    # Every session with a purpose is hosted from the start, so its agents reach it after a restart.
+    for name in list(hub.purposes):
+        if name not in hub.sessions:
+            try:
+                TunnelState(store.validate_session(name), token, hub=hub)
+            except ValueError:
+                pass                                   # a bad name in the store must not stop serve
+    app["state"] = hub.sessions[hub.default]
+    # Spec 049: the home Wi-Fi is known now; the tunnels are detected once serving (`_refresh_paths`).
+    app["state"].paths = paths_mod.ordered((lan or {}).get("url"), [])
     app.add_routes(
         [
+            # Spec 059: which sessions exist, and switching the page between them.
+            web.get("/session", handle_session_get),
+            web.post("/session", handle_session_post),
             web.get("/", handle_index),
             web.get("/ui", handle_ui),
-            # Vendored JS the self-contained parent page needs (d3-force for the fleet layout, spec
-            # 021). Local, not a CDN — the parent holds the audio and must not depend on the network;
-            # unauthenticated like the page (the library is not secret, the token gates the socket).
-            web.static("/vendor/", os.path.join(WEB_DIR, "vendor")),
+            # /vendor/ is mounted by canvas_aio.setup below: the canvas page needs it wherever it is served.
             web.get("/meeting", handle_meeting),
             web.get("/health", handle_health),
             web.get("/android/command-bridge.apk", handle_android_apk),
             web.get("/pair", handle_pair_page),
             web.get("/notify/wait", handle_notify_wait),
+            web.get("/paths", handle_paths),
+            web.get("/page/sigs", handle_page_sigs),
+            web.post("/page/seen", handle_page_seen),
+            web.post("/page/view", handle_page_view),
+            web.get("/page/view", handle_page_view),
             web.post("/liaison", handle_liaison),
             web.post("/guest", handle_guest),
             web.post("/pair/new", handle_pair_new),
             web.post("/pair/exchange", handle_pair_exchange),
             web.get("/status", handle_status),
+            web.get("/status/stream", handle_status_stream),
             web.get("/history", handle_history),
             web.post("/say", handle_say),
+            web.post("/say/refused", handle_say_refused),
+            web.post("/live/tap", handle_live_tap),
+            web.post("/live/act", handle_live_act),
+            web.post("/retract", handle_retract),
+            web.get("/held", handle_held),
             web.post("/shutdown", handle_shutdown),
             web.post("/consumed", handle_consumed),
             web.post("/watching", handle_watching),
             web.post("/brief", handle_brief),
             web.post("/briefs/take", handle_briefs_take),
             web.post("/idle/fired", handle_idle_fired),
+            web.post("/alerts/take", handle_alerts_take),
             web.get("/fleet/state", handle_fleet_state),
+            web.post("/fleet/pin", handle_fleet_pin),
             web.post("/cue", handle_cue),
             web.post("/rate", handle_rate),
-            web.post("/verbose", handle_verbose),
+            web.post("/mute", handle_mute),
+            web.post("/vision", handle_vision),
+            web.post("/still", handle_still),
+            web.post("/vision/watch", handle_vision_watch),
+            web.post("/gpu", handle_gpu),
             web.post("/wake", handle_wake),
             web.post("/lane", handle_lane),
             web.get("/ws", handle_ws),
@@ -4677,6 +8850,7 @@ def build_app(session: str, token: str | None, gate_enabled: bool = True,
     # time; the store/follower threads start on serve (init_canvas), not here, so tests stay inert.
     from .canvas import aio as canvas_aio
     canvas_aio.setup(app)
+    watch_page_streams(app)
     # Objective fleet activity is pushed on a cadence while the server runs (spec 021). Created on
     # startup and cancelled on cleanup, so a test that only BUILDS the app (never serves it) stays
     # inert — the task starts with the event loop, not at build time.
@@ -4684,19 +8858,96 @@ def build_app(session: str, token: str | None, gate_enabled: bool = True,
     # Reload held clips a graceful restart left behind, so the agents' raised hands survive it (JJ,
     # 2026-09-24). Inert in tests: no leftover file, no-op.
     app.on_startup.append(_restore_held_on_startup)
+    # Spec 049: re-detect the tunnels while serving. Inert in tests (no port set, see _start_paths).
+    app.on_startup.append(_start_paths)
+    app.on_startup.append(_start_gpu_lease)
+    app.on_startup.append(_start_status_pump)
+    app.on_startup.append(_start_liaison_alerts)
+    app.on_startup.append(_start_front_check)
+    app.on_startup.append(_prune_vision)
+    app.on_startup.append(_archive_canvas_on_start)
+    app.on_cleanup.append(_stop_canvas_archive)
+    app.on_startup.append(_start_vision_sweep)
+    app.on_cleanup.append(_stop_vision_sweep)
+    app.on_startup.append(_start_pane_refresh)
+    app.on_startup.append(_start_receipt_sweep)
+    # His open words on a signal's graceful shutdown (Ctrl+C), before the sockets go (2026-11-07).
+    app.on_shutdown.append(_flush_on_shutdown)
+    app.on_startup.append(_start_stale_closer)
+    app.on_cleanup.append(_stop_stale_closer)
+    app.on_cleanup.append(_stop_liaison_alerts)
+    app.on_cleanup.append(_stop_front_check)
+    app.on_cleanup.append(_stop_pane_refresh)
+    app.on_cleanup.append(_stop_receipt_sweep)
     app.on_cleanup.append(_stop_fleet_broadcaster)
+    app.on_cleanup.append(_stop_paths)
+    app.on_cleanup.append(_stop_gpu_lease)
+    app.on_cleanup.append(_stop_status_pump)
     return app
 
 
+_CONNECTION_LOST_IN_ACCEPT = {64, 1236, 10053, 10054}
+"""ERROR_NETNAME_DELETED, ERROR_CONNECTION_ABORTED, WSAECONNABORTED, WSAECONNRESET: the CLIENT went away."""
+
+
+def _steady_accept(loop: Any) -> None:
+    """🔴 A CLIENT DYING MID-ACCEPT MUST NOT DEAFEN THE SERVER (2026-11-08). On Windows asyncio's proactor
+    treats any OSError from accept as fatal and closes the listening socket for good, so one phone dropping
+    off the network at the wrong moment leaves a process that looks alive and that no page can reach until
+    a restart. Reproduced on a real `serve`: deaf after 119 reset connections, 2.1 s in. Python gives no
+    hook for it, so the proactor's `accept` is wrapped: a lost connection issues the accept again and the
+    event loop never sees it. Any other error is the listener's own and surfaces as before. Private API, so
+    a loop without a proactor (every other platform, or a Python that renames it) is left alone."""
+    proactor = getattr(loop, "_proactor", None)
+    if proactor is None:
+        return
+    accept = proactor.accept
+
+    def steady(listener: Any) -> asyncio.Future:
+        outer: asyncio.Future = loop.create_future()
+
+        def issue() -> None:
+            try:
+                inner = accept(listener)
+            except OSError as exc:
+                if not outer.done():
+                    outer.set_exception(exc)
+                return
+            outer.add_done_callback(lambda _: inner.cancel() if outer.cancelled() else None)
+            inner.add_done_callback(landed)
+
+        def landed(inner: Any) -> None:
+            if outer.done():
+                return
+            if inner.cancelled():
+                outer.cancel()
+                return
+            exc = inner.exception()
+            if exc is None:
+                outer.set_result(inner.result())
+            elif getattr(exc, "winerror", None) in _CONNECTION_LOST_IN_ACCEPT:
+                issue()
+            else:
+                outer.set_exception(exc)
+
+        issue()
+        return outer
+
+    proactor.accept = steady
+
+
 def run(
-    session: str = "dev",
+    session: str = config.DEFAULT_SESSION,
     host: str = config.DEFAULT_HOST,
     port: int = config.DEFAULT_PORT,
     token: str | None = None,
     gate_enabled: bool = True,
     lan: dict[str, Any] | None = None,
 ) -> None:
-    store.validate_session(session)
+    session = store.resolve_session(session)   # `dev` is `main` (spec 059 FR8)
+    # WHICH CODE THIS SERVE RUNS, read once now (status.code): the checkout this package was imported from.
+    global SERVE_CODE
+    SERVE_CODE = code_info(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if token is None:
         token = os.environ.get("COMMAND_BRIDGE_TOKEN") or security.generate_token()
 
@@ -4708,7 +8959,15 @@ def run(
 
     if lan and not token:
         raise SystemExit("refusing to listen on the home Wi-Fi without a token")
-    app = build_app(session, token, gate_enabled, lan)
+    app = build_app(session, token, gate_enabled, lan, default=config.DEFAULT_SESSION)
+    # The port the tunnels forward to, for path detection (spec 049).
+    app["port"] = port
+    # SPEC 059 TC2: a runtime file for EVERY hosted session, all pointing here, so `--session <s>`
+    # (and no flag at all, which is the default session) reaches this one server.
+    _hub = app["state"].hub
+    _hub.runtime = {"host": host, "port": port, "token": token, "lan": lan}
+    for _st in list(_hub.sessions.values()):
+        _write_session_runtime(_st)
 
     # Load the voice model NOW, on a background thread, so the ~4 s load does not land on the
     # first thing the agent says. That is the worst possible place for it: the user has just
@@ -4720,6 +8979,10 @@ def run(
     _turn = app["state"].turn
     if _turn is not None:
         threading.Thread(target=_turn.warm, name="turn-warm", daemon=True).start()
+    # Same shape again. Until it lands, and if it never does, the energy rule decides.
+    _voice = app["state"].voice_model
+    if _voice is not None:
+        threading.Thread(target=_voice.warm, name="voice-warm", daemon=True).start()
 
     # flush=True: without it the banner sits in the pipe buffer when serve is launched
     # detached (which is the normal way an agent runs it), so the operator never sees the URL.
@@ -4731,7 +8994,8 @@ def run(
     # must read the same URL back from `command-bridge doctor` / `status.url` instead.
     print("  ^ GIVE THIS URL to whoever will talk — including the ?token=, which the mic needs",
           flush=True)
-    print(f"  session            {session}", flush=True)
+    print(f"  session            {session}  (active; a call with no --session goes to "
+          f"{config.DEFAULT_SESSION}; hosted: {', '.join(sorted(_hub.sessions))})", flush=True)
     # The re-entry reality, stated where an agent reads it after starting the tunnel. Everything
     # here makes staying in `watch` the easy path, and a blocking watch — re-invoked by the harness
     # when a long one is backgrounded — is what re-enters you. The failure this project keeps
@@ -4792,15 +9056,19 @@ def run(
     # switch, so an agent that draws to the live lane before anyone switches draws onto a lane the
     # canvas is not showing. Sync the canvas to the voice live lane once, here, where both are known.
     from .canvas import server as _canvas
-    _canvas.set_live(app["state"].lanes.current)
+    # Spec 059: the active session's canvas (each session's own; others sync on first switch).
+    _act = _active(app["state"])
+    _canvas.set_live(_act.lanes.current, session=_act.session)
     # Liaison mode survives a restart (spec 037): the canvas learns it before any edit arrives.
-    _canvas.set_liaisons(app["state"].liaisons)
+    _canvas.set_liaisons(_act.liaisons, session=_act.session)
     print(f"  canvas             {restored} frame(s) restored, on this same server", flush=True)
+    loop = asyncio.new_event_loop()
+    _steady_accept(loop)
     if lan:
         # ALSO the Wi-Fi address and only that one (spec 034 FR1): never 0.0.0.0, never the
         # corporate Ethernet or a VPN adapter. Same app, so the LAN gate sees every request.
         print(f"  home wi-fi         {lan['url']}  (key or token required on every route; "
               f"peers in {lan['subnet']} only)", flush=True)
-        web.run_app(app, host=[host, lan["ip"]], port=port, print=None)
+        web.run_app(app, host=[host, lan["ip"]], port=port, print=None, loop=loop)
     else:
-        web.run_app(app, host=host, port=port, print=None)
+        web.run_app(app, host=host, port=port, print=None, loop=loop)

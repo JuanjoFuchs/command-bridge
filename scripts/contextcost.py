@@ -185,7 +185,9 @@ def forget_branches(session: str = SESSION) -> None:
     `quiet_rounds`. Deleting the file would reset it too and make the `before` run differ from the
     `after` run by a field this spec never touched.
     """
-    cli._update_session_state(session, next_branch={})
+    # Spec 061 replaced the per-command `next_branch` memo with `next_why_sent` (the rationale goes
+    # out once per session, lane and branch); both are emptied so either era's memo starts blank.
+    cli._update_session_state(session, next_branch={}, next_why_sent={})
 
 
 def size(payload: dict) -> int:
@@ -346,7 +348,6 @@ def _answer_run(tmp: str, clips: int, full_every_time: bool) -> dict:
 def measure_three_clip_answer(tmp: str, clips: int = ANSWER_CLIPS) -> Exchange:
     before = _answer_run(tmp, clips, full_every_time=True)
     after = _answer_run(tmp, clips, full_every_time=False)
-    repeats = clips - 1
     return Exchange(
         name=f"{clips}-clip answer (`say --now`)",
         before=sum(before["sizes"]),
@@ -359,8 +360,10 @@ def measure_three_clip_answer(tmp: str, clips: int = ANSWER_CLIPS) -> Exchange:
             # key, and on an exchange this small the marker is a material share of the result — so
             # it is reported rather than left for somebody to rediscover from a percentage that
             # does not match the one in the requirement.
-            "marker_cost": cli.NEXT_REPEAT_MARKER_COST * repeats,
-            "after_without_marker": sum(after["sizes"]) - cli.NEXT_REPEAT_MARKER_COST * repeats,
+            # Spec 061 retired the `next_repeated` marker: `next` is always the bare command and
+            # the rationale is a separate `next_why`, so the marker costs nothing now.
+            "marker_cost": 0,
+            "after_without_marker": sum(after["sizes"]),
         },
     )
 

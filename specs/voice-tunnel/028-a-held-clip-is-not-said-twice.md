@@ -85,7 +85,7 @@ ambiguous.
   AC-6, which failed. **The window is left open deliberately:** the measured failure was
   eighty-five seconds wide, agents call `say` sequentially rather than concurrently, and closing a
   millisecond race would mean reserving keys before synthesis — defensive handling for a scenario
-  that has not happened, which rule 7 of the spec-writing rules says to cut.
+  that has not happened, which a spec cuts (no defence against what has not happened).
 
 ### Non-functional
 

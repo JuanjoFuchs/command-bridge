@@ -48,6 +48,10 @@ class NativeClient:
     device: int | None = None
     mic_error: str | None = None
     hands: dict[str, int] = field(default_factory=dict)
+    # Spec 047: what this app was last told per lane — (count, text) — so only a change is sent.
+    unread: dict[str, tuple[int, str]] = field(default_factory=dict)
+    # Spec 049: the path list this app was last given.
+    paths: list[dict[str, str]] | None = None
 
     def as_status(self) -> dict[str, Any]:
         return {"protocol": self.protocol, "app": self.app, "ops": sorted(self.ops),
@@ -138,8 +142,50 @@ def _notify(client: NativeClient, key: str, style: str, title: str, text: str) -
     return [{"type": "native", "op": "notify", "key": key, "style": style, "title": title, "text": text}]
 
 
+def unread_directives(client: NativeClient, held: dict[str, list[dict]], colours: dict[str, str],
+                      *, initial: bool = False) -> list[dict]:
+    """SPEC 047: the per-lane unread counts the app shows in its notifications and on its launcher
+    badge. A lane's unread count is its held REGULAR clips — an intent-only backlog is a supersedable
+    "on it…" (spec 012) and is not unread, the same emphasis as the page's card badge. Only a change
+    from what this app was last told is sent; a rise while the app is not in front rings, anything else
+    updates silently; `initial` (the picture on connect) never rings."""
+    if "unread" not in client.ops:
+        return []
+    want: dict[str, tuple[int, str]] = {}
+    for lane, clips in (held or {}).items():
+        regular = [c for c in clips or [] if not (c.get("header") or {}).get("intent")]
+        if regular:
+            newest = regular[-1].get("header") or {}
+            want[str(lane)] = (len(regular), str(newest.get("text") or regular[-1].get("text") or ""))
+    out = []
+    for lane in sorted(set(want) | set(client.unread)):
+        count, text = want.get(lane, (0, ""))
+        before = client.unread.get(lane, (0, ""))
+        if (count, text) == before:
+            continue
+        if count:
+            client.unread[lane] = (count, text)
+        else:
+            client.unread.pop(lane, None)
+        out.append({"type": "native", "op": "unread", "lane": lane, "count": count,
+                    "title": f"{_lane_title(lane)} · {count} waiting", "text": text,
+                    "color": colours.get(lane),
+                    "alert": bool(count > before[0] and not client.foreground and not initial)})
+    return out
+
+
+def paths_directive(client: NativeClient, paths: list[dict[str, str]]) -> list[dict]:
+    """SPEC 049: every address this server can be reached on, in the order the app tries them. Sent
+    when it differs from what this app was last given, so a new tunnel URL needs no re-pair."""
+    if "paths" not in client.ops or client.paths == paths:
+        return []
+    client.paths = [dict(p) for p in paths]
+    return [{"type": "native", "op": "paths", "paths": [dict(p) for p in paths]}]
+
+
 def on_broadcast(payload: dict[str, Any], client: NativeClient, *, channel_open: bool,
-                 picked: int | None) -> list[dict]:
+                 picked: int | None, held: dict[str, list[dict]] | None = None,
+                 colours: dict[str, str] | None = None) -> list[dict]:
     """The directives one driven app gets alongside a broadcast, sent BEFORE the payload itself.
     Every notification rule the app used to hold is here."""
     kind = payload.get("type")
@@ -168,6 +214,10 @@ def on_broadcast(payload: dict[str, Any], client: NativeClient, *, channel_open:
         who = _lane_title(str(payload.get("lane") or payload.get("agent") or "Agent"))
         return _notify(client, "speak", "alert", who, text)
     if kind == "lane_waiting":
+        if "unread" in client.ops:
+            # Spec 047: the per-lane unread notification replaces "raised a hand" for an app that
+            # can render it. It is built from the server's whole hold, not this one payload.
+            return unread_directives(client, held or {}, colours or {})
         # A heads-up only when a lane's hand count goes UP (spec 032 review NICE 6).
         lane = str(payload.get("lane") or "an agent")
         now = int(payload.get("waiting") or 0)

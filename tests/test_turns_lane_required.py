@@ -35,8 +35,8 @@ def test_a_named_lane_returns_only_that_lanes_turns(monkeypatch):
     _log(TURNS, monkeypatch)
     result = cli.cmd_turns(_args(lane="magnus"))
     assert [t["id"] for t in result["turns"]] == [1, 3, 5]
-    assert result["count"] == 3
-    assert result["lane"] == "magnus"
+    assert len(result["turns"]) == 3
+    assert all("lane" not in t for t in result["turns"]), "your own lane is not echoed per turn"
     assert result.get("code") != "no_lane"
 
 
@@ -47,7 +47,7 @@ def test_laneless_read_is_refused_on_a_multilane_log(monkeypatch):
     assert result["code"] == "no_lane"
     assert result["reason"] == "no_lane"
     assert result["turns"] == []
-    assert result["count"] == 0
+    assert len(result["turns"]) == 0
     assert "--lane" in result["remedy"]
     assert set(result["lanes"]) == {"magnus", "atlas"}
 
@@ -56,7 +56,7 @@ def test_lane_all_returns_every_lane(monkeypatch):
     """The explicit whole-session escape hatch: `--lane all` opts back into all lanes."""
     _log(TURNS, monkeypatch)
     result = cli.cmd_turns(_args(lane="all"))
-    assert result["count"] == 5
+    assert len(result["turns"]) == 5
     assert {t["lane"] for t in result["turns"]} == {"magnus", "atlas"}
 
 
@@ -66,7 +66,7 @@ def test_a_single_lane_log_allows_a_laneless_read(monkeypatch):
     _log(single, monkeypatch)
     result = cli.cmd_turns(_args())
     assert result.get("code") != "no_lane"
-    assert result["count"] == 3
+    assert len(result["turns"]) == 3
 
 
 def test_a_pre_lanes_log_allows_a_laneless_read(monkeypatch):
@@ -75,7 +75,7 @@ def test_a_pre_lanes_log_allows_a_laneless_read(monkeypatch):
     _log(old, monkeypatch)
     result = cli.cmd_turns(_args())
     assert result.get("code") != "no_lane"
-    assert result["count"] == 2
+    assert len(result["turns"]) == 2
 
 
 def test_limit_applies_after_the_lane_filter(monkeypatch):
@@ -83,4 +83,4 @@ def test_limit_applies_after_the_lane_filter(monkeypatch):
     _log(TURNS, monkeypatch)
     result = cli.cmd_turns(_args(lane="magnus", limit=2))
     assert [t["id"] for t in result["turns"]] == [3, 5]
-    assert result["count"] == 2
+    assert len(result["turns"]) == 2

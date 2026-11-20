@@ -22,19 +22,28 @@ dies at seven.
 from __future__ import annotations
 
 import json
+import mimetypes
+import os
 import queue
+import re
 import subprocess
 import sys
 import threading
 import time
+import types
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from ..config import CANVAS_READABLE_PX
+from ..config import CANVAS_POINT_FILE_WAIT_S, CANVAS_READABLE_PX, canvas_frame_max_age_s
 from . import folder as canvas_folder
 from .cue import schedule as cue_schedule
 from .follow import Follower
 from .page import PAGE_VERSION, render
+
+if TYPE_CHECKING:
+    from .watcher import Watcher
 
 # The readable floor for a focused frame's smallest text (spec 019). `readable = min_font_px >=
 # READABLE_PX`, where `min_font_px` is the EFFECTIVE min font the PAGE measured — the frame's
@@ -44,71 +53,492 @@ from .page import PAGE_VERSION, render
 READABLE_PX = CANVAS_READABLE_PX
 
 DEFAULT_PORT = 8770
+VENDOR_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "vendor")
 STATE_FILE = Path.home() / ".command-bridge.json"
 DEFAULT_FRAME = "main"
 DEFAULT_LANE = "main"
 
-# Every connected browser gets its own queue; a push fans out to all of them.
-_subscribers: list[queue.Queue] = []
 _lock = threading.Lock()
 
-# lane -> ordered {frame id: frame}. A lane appears the moment it is written to.
-_lanes: dict[str, dict[str, dict]] = {}
-# lane -> {"count": int, "why": str}. Cleared when the human switches to it.
-_hands: dict[str, dict] = {}
-_live = DEFAULT_LANE
 
-# Geometry and viewport per lane, as last reported BY THE PAGE. Never inferred.
-_geometry: dict[str, dict] = {}
-_viewport: dict[str, dict] = {}
+class CanvasState:
+    """ONE SESSION'S CANVAS (spec 059 FR7). A session is a conversation — its transcript and its
+    canvas — and a server now holds several side by side, so everything below is per session: the
+    lane folders under `sessions/<session>.canvas/` already were (spec 022), and the state riding on
+    them (live lane, hands, points, liaisons…) is now too. What stays process-wide is only what is
+    one-of by nature: the lock, the `inspect` counter, and the standalone follower."""
 
-# lane -> a cue schedule waiting for that lane to go live. Replayed to a page
-# that connects late, because the whole point is that it survives until the
-# moment of the switch.
-_armed: dict[str, dict] = {}
+    def __init__(self, name: str) -> None:
+        self.name = name
+        # WHICH SESSION'S TURN LOG a human draw/point surfaces into (spec 015 AC4). The canvas writes
+        # the SAME `<session>.jsonl` the voice server and `command-bridge watch` read, so an inbound
+        # canvas action rides the one agent contract — watch → turns → act — instead of a second
+        # channel the agent would have to poll.
+        self.session = name
+        # Every connected browser gets its own queue; a push fans out to all of them — the browsers
+        # showing THIS session only, so a frame drawn in one session never paints on another's page.
+        self.subscribers: list[queue.Queue] = []
+        # lane -> ordered {frame id: frame}. A lane appears the moment it is written to.
+        self.lanes: dict[str, dict[str, dict]] = {}
+        # lane -> {"count": int, "why": str}. Cleared when the human switches to it.
+        self.hands: dict[str, dict] = {}
+        self.live = DEFAULT_LANE
+        # Geometry and viewport per lane, as last reported BY THE PAGE. Never inferred.
+        self.geometry: dict[str, dict] = {}
+        self.viewport: dict[str, dict] = {}
+        # lane -> a cue schedule waiting for that lane to go live. Replayed to a page that connects
+        # late, because the whole point is that it survives until the moment of the switch.
+        self.armed: dict[str, dict] = {}
+        # lane -> the CURRENT static point on that lane's canvas, or absent when nothing is pointed.
+        # A `point` was published and then forgotten, so it did not survive the two things that
+        # happen constantly mid-explanation: JJ switching AWAY from a lane and back (the point was
+        # never re-sent, so it vanished — "the pointing didn't work", 2026-09-07), and a page
+        # reconnecting (the SSE replay carried frames and armed cues but not the highlight). Stored
+        # so both restore it, exactly as `armed` is restored — a reference whose referent disappears
+        # the moment his attention returns is worse than no reference at all.
+        self.point: dict[str, dict] = {}
+        # lane -> the ONE camera move (`say --show`'s `look <id>`) an off-lane agent asked for and
+        # could not run, because a background lane may not move the camera (see `_camera`). Held
+        # here instead of refused (spec 017), and drained by `set_live` the instant that lane goes
+        # live — BEFORE the lane's held voice clips play — so JJ lands already looking at the frame
+        # the clip is about. At most ONE per lane (KD1/KD2): the camera has a single position, not a
+        # timeline. Only the INTENT is held (the frame id / `--all`), never frozen pixel coordinates
+        # (KD3). In-memory like `armed` and `hands`: it survives until the switch, not a restart.
+        self.look_held: dict[str, dict] = {}
+        # lane -> the LAST camera move an agent made there: (event, payload stamped with `at`), replayed to a page
+        # that (re)connects (JJ, 2026-11-07 12:19:54, his phone's screen off: "You didn't focus the frame"). A look
+        # sent while his page was asleep went to a stream that had died, and nothing sent it again. The page applies
+        # a replay only when it is newer than the last look it landed or his own hand since, so a reconnect never
+        # re-runs a move he panned away from (2026-10-22). In-memory like `point`.
+        self.last_look: dict[str, tuple[str, dict]] = {}
+        self.closed_at: dict[str, float] = {}   # lane -> when his canvas was last closed: see closed_since
+        # lane -> {"id", "t"}: the frame that lane last put IN FRONT of him — `point`ed or `look`ed at
+        # (an edit puts nothing there) — and when. `say` gates on THIS frame landing (rendered, readable
+        # at the look's zoom), never on the rest of the canvas (JJ, 2026-10-15).
+        self.shown: dict[str, dict] = {}
+        # In-flight `inspect` questions: id -> [Event, answer]. The page is the only thing that
+        # knows what a selector resolves to, so the answer has to come back FROM it.
+        self.asked: dict[str, list] = {}
+        # Specs 037/038: the liaison lanes. While any is set, edits never move the camera and only a
+        # liaison's explicit camera moves do. Set by the voice server (`set_liaisons`).
+        self.liaisons: frozenset[str] = frozenset()
+        # The canvas on disk: a folder of native files per lane (spec 022). Inert until the session
+        # is started, so importing the module (tests, `describe`) never touches a real folder.
+        self.store = canvas_folder.FolderStore(Path("."), enabled=False)
+        # The file watcher that turns an agent's edits into frame ops (spec 022 FR3).
+        self.watcher: Watcher | None = None
+        self.started = False
 
-# lane -> the CURRENT static point on that lane's canvas, or absent when nothing
-# is pointed. A `point` was published and then forgotten, so it did not survive
-# the two things that happen constantly mid-explanation: JJ switching AWAY from a
-# lane and back (the point was never re-sent, so it vanished — "the pointing
-# didn't work", 2026-09-07), and a page reconnecting (the SSE replay carried
-# frames and armed cues but not the highlight). Stored here so both restore it,
-# exactly as `_armed` is restored — a reference whose referent disappears the
-# moment his attention returns is worse than no reference at all.
-_point: dict[str, dict] = {}
 
-# lane -> the ONE camera move (`look <id>` / `look --all`) an off-lane agent asked for and could
-# not run, because a background lane may not move the camera (see `_camera`). Held here instead of
-# refused (spec 017), and drained by `set_live` the instant that lane goes live — BEFORE the lane's
-# held voice clips play — so JJ lands already looking at the frame the clip is about, the camera
-# half of the held-clip mechanism spec 013 gave voice. At most ONE per lane (KD1/KD2): a later
-# `look` with nothing spoken between overwrites the earlier one, because the camera has a single
-# position, not a timeline. Only the INTENT is held (the frame id / `--all`), never frozen pixel
-# coordinates — the actual camera is recomputed in the page from its current viewport on replay
-# (KD3), so a window resized between the hold and the switch still frames correctly. In-memory like
-# `_armed` and `_hands`: it survives until the switch, not across a restart.
-_look_held: dict[str, dict] = {}
+_states: dict[str, CanvasState] = {}
+_states_lock = threading.RLock()
 
-# In-flight `inspect` questions: id -> [Event, answer]. The page is the only
-# thing that knows what a selector resolves to, so the answer has to come back
-# FROM it — one request out on the stream, one POST back.
-_asked: dict[str, list] = {}
+# Set by `init_canvas` / `serve`: from then on a session's folder, writer and watcher start the first
+# time a request names it, so `session tinkerers` needs no restart to have a canvas. Off by default so
+# an inert import never starts a thread.
+_serving = False
+
+
+def default_session() -> str:
+    """The session a request with no `session` reaches — `config.DEFAULT_SESSION`, read here and
+    nowhere else in the canvas (spec 059: absent = the default, never the page's active one)."""
+    from ..config import DEFAULT_SESSION
+    return DEFAULT_SESSION
+
+
+class InvalidSession(ValueError):
+    """A session name that is not `^[a-z0-9][a-z0-9-]*$` — refused, because it becomes a path."""
+
+
+def resolve_session(session: str | None) -> str:
+    """A requested session as the canvas keys it: absent means the default, a retired name the
+    session it became (`dev` → `main`), and a name that cannot be a path is refused — all decided by
+    `store.resolve_session`, the one resolver every surface shares."""
+    from .. import store
+    try:
+        return store.resolve_session(str(session or "").strip() or None)
+    except ValueError:
+        raise InvalidSession(str(session)) from None
+
+
+def state(session: str | None = None) -> CanvasState:
+    """The canvas of `session` (absent = the default), created on first use and kept for the life of
+    the process (spec 059 FR1). While serving, a new session's lane folders load and its watcher
+    starts right here, so a frame written to `sessions/<s>.canvas/<lane>/` renders without a restart."""
+    name = resolve_session(session)
+    with _states_lock:
+        st = _states.get(name)
+        if st is None:
+            st = _states[name] = CanvasState(name)
+        if _serving and not st.started:
+            start_folder(name, st=st)
+    return st
+
+
+class _CanvasModule(types.ModuleType):
+    """The module-level names this canvas had while it held ONE session (`_lanes`, `_live`, `_store`,
+    …) stay readable and writable, as views onto the DEFAULT session's state. Every call site that
+    predates spec 059 — the suite's fixtures, `meeting.py`, the voice server's `set_live` — therefore
+    keeps meaning exactly what it meant: the one canvas a server without sessions had."""
+
+
+for _alias, _attr in {"_subscribers": "subscribers", "_lanes": "lanes", "_hands": "hands",
+                      "_live": "live", "_geometry": "geometry", "_viewport": "viewport",
+                      "_armed": "armed", "_point": "point", "_look_held": "look_held",
+                      "_shown": "shown", "_asked": "asked", "_session": "session",
+                      "_store": "store", "_watcher": "watcher", "_liaisons": "liaisons"}.items():
+    setattr(_CanvasModule, _alias, property(
+        lambda _m, a=_attr: getattr(state(), a),
+        lambda _m, v, a=_attr: setattr(state(), a, v)))
+sys.modules[__name__].__class__ = _CanvasModule
+
 _ask_n = 0
 
-# WHICH SESSION'S TURN LOG a human draw/point surfaces into (spec 015 AC4). The canvas writes the
-# SAME `<session>.jsonl` the voice server and `command-bridge watch` read, so an inbound canvas
-# action rides the one agent contract — watch → turns → act — instead of a second channel the agent
-# would have to poll. Set by `serve` / `init_canvas`; the default matches the voice server's so an
-# inert import (tests, `describe`) never guesses a real session.
-_session = "dev"
 
-# The canvas on disk: a folder of native files per lane (spec 022). Replaced by `serve` /
-# `init_canvas`; the default is inert so importing the module (tests, `describe`) never touches a
-# real folder.
-_store = canvas_folder.FolderStore(Path("."), enabled=False)
+def _mark_shown(lane: str, fid: str, st: CanvasState | None = None) -> None:
+    st = st or state()
+    with _lock:
+        if fid in st.lanes.get(lane, {}):
+            st.shown[lane] = {"id": fid, "t": time.time()}
 
-# The file watcher that turns an agent's edits into frame ops (spec 022 FR3). None until serve.
-_watcher = None
+
+def _frame_file(st: CanvasState, lane: str, fid: str) -> Path | None:
+    """The file in `lane`'s folder that renders as frame `fid`, if there is one."""
+    try:
+        with os.scandir(st.store.lane_dir(lane)) as it:
+            for e in it:
+                kk = canvas_folder.kind_of(e.name)
+                if (kk and kk[1] == fid and not canvas_folder.ignored(e.name)
+                        and not canvas_folder.bookkeeping(e.name) and e.is_file()):
+                    return Path(e.path)
+    except OSError:
+        pass
+    return None
+
+
+def keep_fresh(lane: str, fid: str, st: CanvasState | None = None) -> bool:
+    """An agent just put this frame in front of him: it counts as fresh for another `hide_after`, and if
+    it was hidden it goes back on the page. Returns whether `fid` is a frame on `lane`.
+
+    **Recorded, never by touching the file.** `shown_at` rides in the lane's index.json, so it survives a
+    restart. `os.utime` would be one line less, and it would trip the "file changed since read" guard of
+    the agent about to edit that frame, re-report the frame in `canvas_check` (one report per change to its
+    file) and make it the "latest edited" frame he lands on, none of which a show is.
+
+    Coming back is written at once, not on the debounce, so a stop a moment later cannot lose it. The frame
+    goes out before whatever camera move or highlight the caller publishes next. Its recorded position is
+    dropped: it is days stale and the board may have re-packed, so it takes a free spot, as a new frame does."""
+    st = st or state()
+    with _lock:
+        f = st.lanes.get(lane, {}).get(fid)
+        if f is None:
+            return False
+        inside = fid in _embedded(st.lanes.get(lane, {}))   # an image a document embeds: shown alone, it comes out
+        f["shown_at"] = time.time()
+        back = bool(f.pop("hidden", False)) or inside
+        if back:
+            f.pop("at", None)
+        frame, frames = dict(f), dict(st.lanes[lane])
+        geometry = dict(st.geometry.get(lane) or {})
+    if not back:
+        st.store.touch()
+        return True
+    try:
+        st.store.write_lane(lane, frames, geometry)
+    except OSError:
+        st.store.touch()
+    _publish_hidden(st, lane)
+    _publish_frame(st, lane, frame)
+    return True
+
+
+def closed_since(lane: str, said_at: object, st: CanvasState) -> bool:
+    """Was this lane's canvas closed, by him or an agent, after this say was sent? Then nothing that say
+    sends may open it or move the camera (JJ's tap wins; the verifier of 8f30bdb). The clip's own show is
+    checked on his page; these are the two that go out from here: the look at acceptance and the marks."""
+    return isinstance(said_at, (int, float)) and st.closed_at.get(lane, 0) > said_at
+
+
+def look_for_clip(lane: str, fid: str, st: CanvasState | None = None, said_at: float | None = None) -> None:
+    """A say about `fid` was accepted: if he is on that lane, the camera goes to it now, ahead of the
+    synthesis, so the frame is there before the first word. Off-lane nothing moves: the clip's header
+    carries the frame and his page opens it when the clip plays."""
+    st = st or state()
+    if lane == st.live and not closed_since(lane, said_at, st):
+        _publish_look(st, "look", {"id": fid, "all": False, "lane": lane})
+
+
+def _is_hidden(lane: str, fid: str, st: CanvasState) -> bool:
+    with _lock:
+        return bool((st.lanes.get(lane, {}).get(fid) or {}).get("hidden"))
+
+
+def _is_frame(lane: str, fid: str, st: CanvasState, revive: bool = True) -> bool:
+    """Whether `fid` is a frame on `lane`, registering it from its file first when the watcher has not.
+
+    JJ, 2026-10-23 10:46: *"I am not seeing that frame. For whatever reason you have focused the driving
+    frame from two hours ago."* `canvas copy` wrote the file and the agent pointed at it at once; the
+    watcher (a poll plus a settle debounce) had not ingested it, so the look went to an id his page had
+    no element for and did nothing. A point at a frame whose file is THERE now renders it first, through
+    the watcher's own `claim` (so the watcher sees the hash and does not render it twice), and the frame
+    event goes out before the point does. It keeps trying for `CANVAS_POINT_FILE_WAIT_S` in case the
+    file is still being written or the watcher is mid-ingest on its own thread.
+
+    Every `point`, `look` and armed cue at a frame comes through here, so this is also what brings a hidden
+    frame back and keeps a shown one fresh (`keep_fresh`). `revive=False` only asks: a `say --show` is
+    checked before it knows it will be spoken, and a refused say changes nothing on his board, so the say
+    keeps the frame fresh once it is accepted (`handle_say`)."""
+    if not fid:
+        return False
+
+    def known() -> bool:
+        if revive:
+            return keep_fresh(lane, fid, st)
+        with _lock:
+            return fid in st.lanes.get(lane, {})
+    if known():
+        return True
+    path = _frame_file(st, lane, fid)
+    if path is None:
+        return False
+    from .watcher import claim
+    deadline = time.monotonic() + CANVAS_POINT_FILE_WAIT_S
+    while True:
+        frame = claim(st.store, lane, path)
+        if frame is not None:
+            _ops.apply("/frame", {**frame, "lane": lane}, st)
+        if known():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+def _keep_cue_fresh(cue: dict, lane: str, st: CanvasState) -> None:
+    """Every frame a cue names, by its `look` or a `frame` / `frame:node` mark. A mark is a show too, and
+    a highlight at a frame his page does not hold would light nothing."""
+    names = [str(cue.get("look") or "")] + [str(m.get("selector") or "") for m in cue.get("marks") or []]
+    for name in names:
+        fid = re.sub(r"^[#.]", "", name.split(":", 1)[0])
+        if fid:
+            keep_fresh(lane, fid, st)
+
+
+def _slug(s: str) -> str:
+    """The page's `slug()`: how it matches a sequence-diagram arrow by its label."""
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def _no_target(selector: str, lane: str, st: CanvasState) -> dict | None:
+    """The refusal for a `point` at something that cannot be on `lane`, or None when it can be.
+
+    The server only knows FRAMES; a node, an alias or an arrow label inside one is resolved by the page.
+    So this refuses only what is certainly missing: a name — a frame id, `frame:x`, or an arrow label
+    such as `push: the turn` — that is neither a frame nor written anywhere in one of the lane's frames
+    (every name the page resolves — a mermaid id, a participant alias, an arrow label or its slug — is
+    text in the frame's source). A CSS-looking selector (`#a .b`, `[data-x]`) is the page's alone and
+    always passes."""
+    scoped = re.match(r"^([#.]?[A-Za-z0-9._-]+):(.+)$", selector)
+    bare = re.sub(r"^[#.]", "", scoped.group(1) if scoped else selector)
+    if _is_frame(lane, bare, st):
+        return None
+    if not scoped and not re.fullmatch(r"[A-Za-z_][\w-]*", selector):
+        return None
+    # `frame:x` whose frame is not there is searched for whole, as the page does: `push: the turn` is
+    # an arrow's label, not a frame called `push`.
+    needle = (selector if scoped else bare).lower()
+    sl = _slug(needle)
+
+    def names(f: dict) -> bool:
+        s = str(f.get("content") or "")
+        return f.get("kind") != "image" and (needle in s.lower() or bool(sl and sl in _slug(s)))
+    with _lock:
+        lane_frames = dict(st.lanes.get(lane, {}))
+    if any(names(f) for f in _rendered(lane_frames).values()):
+        return None
+    # Only a hidden frame names it. The page has no such node to find, so an "ok" would light nothing.
+    # Not brought back from here: a common word can be in fifty old frames, and only the agent knows which.
+    named_in = [fid for fid, f in lane_frames.items() if f.get("hidden") and names(f)][:8]
+    if named_in:
+        return {"error": "%r is only in hidden frames on lane %r: nothing edited or shown for a while "
+                         "is on his page" % (selector, lane),
+                "code": "in_hidden_frame", "lane": lane, "named_in": named_in,
+                "remedy": "name the frame, which brings it back: command-bridge point --lane %s %s:%s --look"
+                          % (lane, named_in[0], selector)}
+    what = "no frame %r on lane %r, and no frame there names %r" % (bare, lane, selector)
+    frames = list(_rendered(lane_frames))
+    return {"error": what, "code": "no_such_frame", "lane": lane, "frames": frames,
+            "remedy": "point at one of `frames`, or write the frame's file into your lane folder "
+                      "first (`command-bridge status --lane %s` -> canvas.folder) — a point at a "
+                      "file that is there waits for it to render" % lane}
+
+
+_HIGHLIGHT_NAME = re.compile(r"[A-Za-z0-9_-]{1,40}")
+
+
+def _short_names(v: object, cap: int = 64) -> list[str]:
+    """What a page reported an animation can light or seek to: short names only, at most `cap`."""
+    if not isinstance(v, list):
+        return []
+    return [n for n in v if isinstance(n, str) and _HIGHLIGHT_NAME.fullmatch(n)][:cap]
+
+
+_ATTR_NAMES = re.compile(r"""\b(id|data-id|name)\s*=\s*["']([^"']+)["']""", re.I)
+_CLASS_NAMES = re.compile(r"""\bclass\s*=\s*["']([^"']+)["']""", re.I)
+_MERMAID_BLOCK = re.compile(r"```\s*mermaid\s*\n([\s\S]*?)```")
+# A node's text, not its id: quoted strings, [box] (round) {rhombus} shapes, |edge labels|, and the asymmetric
+# `id>text]` shape (only right after an id, so an arrow's `-->` is never taken for one).
+_MERMAID_LABELS = re.compile(r'"[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\||(?<=\w)>[^\]\n]*\]')
+
+
+def _dom_answers(f: dict, name: str, as_class: bool = False) -> bool:
+    """Whether the page's own lookup (findEls / findDomEl in page.py) would find `name` in this frame's DOM, so an
+    unscoped point lights that element rather than anything inside an animation. It matches what the page matches,
+    and no more: an element's id (exact, a `-`/`_` segment of it, or a substring, the page's last tier), a `data-id` or
+    `name` alias, a class for a `.name` selector, a mermaid node id, and a sequence arrow's label (the page's
+    messageEls). Prose that merely contains the word is not an element: on a1e7cc4 "the mic is on" in a note made the
+    server report nothing while the page lit `mic` inside the animation (mizar, vela 2026-11-20 10:29)."""
+    kind, src = f.get("kind"), str(f.get("content") or "")
+    if kind in ("anim", "image", "live", "text") or not src:
+        return False                         # an iframe or a picture: nothing of it is in the page's DOM
+    low = name.lower()
+
+    # CASE-SENSITIVE, as the page is (mizar on afccd6f): querySelector, findIn's id and segment and substring matches,
+    # the [data-id=..] / [name=..] alias and a class all compare exactly, so <div id="Mic"> does not answer `mic` there.
+    # Only an arrow label is compared in any case, as messageEls lowercases both sides.
+    def id_hit(v: str) -> bool:
+        return v == name or name in re.split(r"[-_]", v) or name in v
+
+    if kind in ("html", "svg", "ink", "markdown"):
+        if any(id_hit(v) for _, v in _ATTR_NAMES.findall(src)):
+            return True
+        if as_class and any(name in c.split() for c in _CLASS_NAMES.findall(src)):
+            return True
+    blocks = [src] if kind == "mermaid" else _MERMAID_BLOCK.findall(src) if kind == "markdown" else []
+    for block in blocks:
+        for line in block.splitlines():
+            line = line.split("%%", 1)[0]
+            head, sep, label = line.partition(":")
+            # A sequence diagram's arrow label is text the page matches (messageEls); elsewhere `:` is not a label.
+            if sep and re.search(r"-+>>?|--?[x)]", head) and low in label.lower():
+                return True
+            ids = re.findall(r"[A-Za-z_][\w-]*", _MERMAID_LABELS.sub(" ", head if sep and re.search(r"-+>>?", head) else line))
+            if any(id_hit(i) for i in ids):
+                return True
+    return False
+
+
+def _anim_inside(selector: str, lane: str, st: CanvasState) -> dict | None:
+    """What a point does INSIDE an animation (vela's design, 2026-11-19 15:38), for the point's and each cue
+    mark's result, or None when it doesn't reach into one.
+
+    The page resolves it; the server knows only what the page reported on render (`/rendered`: the names a
+    file declared in `window.highlights`, None for no API, and its beats). So this answers the agent:
+    `{frame, highlight, beat}` when a declared name lights it, or `{frame, reason, highlights, beats}` when it
+    lights nothing in particular: `not_declared`, `no_highlight_api` or `not_loaded` (no report yet). Why:
+    on 2026-11-19 magnus narrated [point:#v3-mic] marks into an animation for a minute and nothing lit, and
+    nothing told him. A scoped beat that is not a highlight, the frame itself, a clear and a CSS selector
+    say nothing here, as before. An unscoped name another (non-animation) frame's source holds is the
+    page's DOM match, which always wins. The page prefers the frame its camera is on; the server does not
+    know which, so a name two animations declare names both (`also_in`)."""
+    sel = str(selector or "").strip()
+    if not sel:
+        return None
+    with _lock:
+        frames = dict(st.lanes.get(lane, {}))
+    anims = {fid: f for fid, f in frames.items() if f.get("kind") == "anim" and not f.get("hidden")}
+    if not anims:
+        return None
+
+    def why(fid: str, f: dict) -> dict:
+        if "highlights" not in f:
+            return {"frame": fid, "reason": "not_loaded"}
+        lights = f.get("highlights")
+        return {"frame": fid, "reason": "no_highlight_api" if lights is None else "not_declared",
+                "highlights": list(lights or []), "beats": list(f.get("beats") or [])}
+
+    def lit(fid: str, name: str) -> dict:
+        return {"frame": fid, "highlight": name, "beat": name in (anims[fid].get("beats") or [])}
+
+    scoped = re.match(r"^([#.]?[A-Za-z0-9._-]+):(.+)$", sel)
+    if scoped:
+        fid, name = re.sub(r"^[#.]", "", scoped.group(1)), scoped.group(2)
+        f = anims.get(fid)
+        if f is None:
+            return None
+        if name in (f.get("highlights") or []):
+            return lit(fid, name)
+        if name in (f.get("beats") or []):
+            return None                      # a beat, as it always was
+        return why(fid, f)
+    if not re.fullmatch(r"[#.]?[A-Za-z0-9_-]+", sel):
+        return None                          # CSS: the page's alone
+    name = re.sub(r"^[#.]", "", sel)
+    if name in frames:
+        return None                          # the frame itself
+    low = name.lower()
+    if any(not f.get("hidden") and _dom_answers(f, name, sel.startswith(".")) for f in frames.values()):
+        return None                          # an element on the page answers it: the DOM wins
+    declared = [fid for fid, f in anims.items() if name in (f.get("highlights") or [])]
+    if declared:
+        out = lit(declared[0], name)
+        if len(declared) > 1:
+            out["also_in"] = declared[1:]
+        return out
+    named = [fid for fid, f in anims.items() if low in str(f.get("content") or "").lower()]
+    return why(named[0], anims[named[0]]) if named else None
+
+
+def _stamp_inside(st: CanvasState, lane: str, selector: str, inside: dict) -> None:
+    """The timing log says why a point into an animation lit what it did. A stamp never stops the point."""
+    name = getattr(st, "name", None)
+    if not name:
+        return
+    try:
+        from .. import timing
+        timing.stamp(name, "canvas_point_inside", lane=lane, selector=str(selector)[:80], **inside)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _no_frame(fid: str, lane: str, st: CanvasState) -> dict:
+    """The refusal for a `look` (and `say --show`) at a frame that is not on `lane`. A say about a
+    frame that is not there would have him hear "on screen" and see nothing, so it is refused."""
+    with _lock:
+        frames = list(_rendered(st.lanes.get(lane, {})))
+    return {"error": "no frame %r on lane %r" % (fid, lane), "code": "no_such_frame",
+            "lane": lane, "frames": frames,
+            "remedy": "name one of `frames`, or write the frame's file into your lane folder first "
+                      "(`command-bridge status --lane %s` -> canvas.folder)" % lane}
+
+
+def _off_lane_refusal(path: str, payload: dict, lane: str, st: CanvasState) -> dict:
+    """A camera verb from a lane he is not on (`point`, `zoom`, a plain `cue`). The camera is the
+    live lane's, so nothing moves — but `point --look` off-lane is not a dead end any more: the remedy
+    is the say that CARRIES the frame, which opens his canvas on it when the clip plays.
+
+    JJ, 2026-10-27, twice: *"You didn't focus the frame, so I didn't understand what you were saying
+    ... That issue has happened multiple times already."* The old remedy ("just say what you have")
+    was followed to the letter: the agent said "on screen: X", the clip was held, and when he came
+    back he heard "on screen" over an old frame."""
+    sel = str(payload.get("selector") or "")
+    bare = re.sub(r"^[#.]", "", sel.split(":", 1)[0]) if sel else ""
+    with _lock:
+        frame = bare if bare and bare in st.lanes.get(lane, {}) else "<frame>"
+    return {"error": "lane %r is not live — %r has the floor" % (lane, st.live),
+            "code": "off_lane", "live_lane": st.live, "lane": lane,
+            "remedy": "command-bridge say --lane %s --show %s \"...\" — the camera is the live lane's, "
+                      "so carry the frame on your say: it is held for your lane (a raised hand) and "
+                      "opens his canvas on that frame before the clip plays" % (lane, frame)}
+
+
+def shown_frame(lane: str, session: str | None = None) -> dict | None:
+    """`{id, age_s}` of the frame `lane` last showed, for `/canvas/status`; None when nothing is."""
+    st = state(session)
+    s = st.shown.get(lane)
+    if not s or s["id"] not in _rendered(st.lanes.get(lane, {})):
+        return None
+    return {"id": s["id"], "age_s": round(time.time() - s["t"], 2)}
 
 
 def canvas_root(session: str) -> Path:
@@ -118,66 +548,282 @@ def canvas_root(session: str) -> Path:
     return Path(session_dir()) / ("%s.canvas" % session)
 
 
-def lane_folder(lane: str) -> str | None:
+def lane_folder(lane: str, session: str | None = None) -> str | None:
     """Where an agent writes a frame for `lane` — the path `status` and `describe` hand out."""
-    if not _store.enabled:
+    st = state(session)
+    if not st.store.enabled:
         return None
-    return str(_store.lane_dir(lane))
+    return str(st.store.lane_dir(lane))
 
 
-_liaisons: frozenset[str] = frozenset()
-"""Specs 037/038: the liaison lanes. While any is set, edits never move the camera and only a
-liaison's explicit camera moves do. Set by the voice server (`set_liaisons`), which owns the mode."""
+def set_liaisons(liaisons, session: str | None = None) -> None:
+    state(session).liaisons = frozenset(liaisons or ())
 
 
-def set_liaisons(liaisons) -> None:
-    global _liaisons
-    _liaisons = frozenset(liaisons or ())
+def _on_file_upsert(lane: str, frame: dict, session: str | None = None) -> None:
+    """The watcher saw a frame file created or changed: render it (spec 022 FR3). Nothing else.
+
+    AN EDIT NEVER MOVES THE CAMERA, on any lane, in any mode. Spec 022 FR7 flew the camera to every
+    edit and held the move off-lane; spec 037 turned that off in liaison mode, and JJ turned it off
+    everywhere (2026-10-22 15:37): *"we need to remove the feature or turn off the feature that makes
+    the camera move whenever there are edits on a frame. I think the way to move the camera is through
+    pointing [with point --look]."* An agent brings the camera with `point <id> --look`."""
+    _ops.apply("/frame", {**frame, "lane": lane}, state(session))
 
 
-def _on_file_upsert(lane: str, frame: dict) -> None:
-    """The watcher saw a frame file created or changed: render it, and focus it (spec 022 FR3/FR7).
-
-    Focus rides ON the frame event (`focus: True`) for the live lane, so the page moves the camera
-    only once the card has rendered and been laid out — a separate `look` would race the paint and
-    frame an empty card. Off the live lane the look is HELD (spec 017) and a later edit overwrites it,
-    which is the coalesce-to-latest JJ asked for. A `_`-prefixed file never takes focus.
-
-    In LIAISON MODE (spec 037) no edit takes focus, on any lane: JJ, "I want you to focus on a frame
-    while you speak to me about that frame" — an agent's save must not pull the camera off it."""
-    quiet = canvas_folder.background(frame.get("file") or "") or bool(_liaisons)
-    apply("/frame", {**frame, "lane": lane, "focus": not quiet})
-    if not quiet and lane != _live:
-        _ops._hold_look({"id": frame["id"]}, lane)
+def _hidden_count(st: CanvasState, lane: str) -> int:
+    """How many of a lane's frames are past the expiry. Caller holds `_lock`."""
+    return sum(1 for f in st.lanes.get(lane, {}).values() if f.get("hidden"))
 
 
-def _on_file_delete(lane: str, fid: str, name: str) -> None:
+DOCUMENT_KINDS = ("markdown", "html", "svg")
+
+
+def _embedded(frames: dict[str, dict]) -> set[str]:
+    """The image frames a document frame on the same lane draws inside itself: its media, not frames of their own
+    (magnus 2026-11-18 13:32 via vela: a `canvas copy` of an .md brought its pictures, and each became a stray frame).
+    A LINK to an image keeps it a frame (a link flies the camera to it), and an image an agent showed itself
+    (`point`, `say --show`: `shown_at`) is a frame while that show is fresh (vela 13:40). From the frames in memory, a
+    document's own text: nothing is read from disk. Caller holds `_lock`."""
+    refs: set[str] = set()
+    for f in frames.values():
+        # Only a document still on the page holds its media, as only a staying frame keeps its sidecars in the
+        # archive (mizar on 1ba5b8e): a document past its age gives its fresh images back.
+        if f.get("kind") in DOCUMENT_KINDS and isinstance(f.get("content"), str) and not f.get("hidden"):
+            refs |= canvas_folder.embedded_refs(f["content"])
+    if not refs:
+        return set()
+    now, max_age = time.time(), canvas_frame_max_age_s()
+    out = set()
+    for fid, f in frames.items():
+        if f.get("kind") != "image" or Path(str(f.get("file") or "")).name not in refs:
+            continue
+        shown = f.get("shown_at") or 0
+        if not shown or (max_age and now - shown > max_age):
+            out.add(fid)
+    return out
+
+
+def _rendered(frames: dict[str, dict]) -> dict[str, dict]:
+    """A lane's frames as the page knows them: the ones not hidden, and not an image a document there embeds."""
+    inside = _embedded(frames)
+    return {fid: f for fid, f in frames.items() if not f.get("hidden") and fid not in inside}
+
+
+def _publish_embedding(st: CanvasState, lane: str, before: set[str], skip: str | None = None) -> None:
+    """After a lane changed: an image a document now embeds leaves the page, one no longer embedded comes back."""
+    with _lock:
+        frames = st.lanes.get(lane, {})
+        after = _embedded(frames)
+        back = [dict(frames[fid]) for fid in sorted(before - after)
+                if fid != skip and fid in frames and not frames[fid].get("hidden")]
+        gone = [fid for fid in sorted(after - before) if fid != skip]
+    for fid in gone:
+        _publish(st, "remove", {"id": fid, "lane": lane})
+    for frame in back:
+        frame.pop("at", None)
+        _publish_frame(st, lane, frame)
+
+
+def hidden_view(lane: str, st: CanvasState) -> list[dict]:
+    """A lane's hidden frames as `status` lists them, most recently fresh first. Caller holds `_lock`."""
+    now = time.time()
+    rows = sorted((f for f in st.lanes.get(lane, {}).values() if f.get("hidden")),
+                  key=canvas_folder.fresh_at, reverse=True)
+    return [{"id": f.get("id"), **({"file": f["file"]} if f.get("file") else {}),
+             "idle_h": round((now - canvas_folder.fresh_at(f)) / 3600.0, 1)} for f in rows]
+
+
+def _publish_hidden(st: CanvasState, lane: str) -> None:
+    """The lane's hidden count, for the page's empty state, on every change to it: a sweep's crossing, a
+    bring-back, a hidden file deleted, an old file arriving. The page held "4 older frames are hidden" with
+    2 on the server while only a crossing sent it (the verifier of b1b8862)."""
+    with _lock:
+        count = _hidden_count(st, lane)
+    _publish(st, "hidden", {"lane": lane, "count": count})
+
+
+def _publish_frame(st: CanvasState, lane: str, frame: dict) -> int:
+    """A frame's event, and a chart's rows after it or a late page renders empty axes."""
+    n = _publish(st, "frame", {**frame, "lane": lane})
+    if frame.get("rows"):
+        _publish(st, "rows", {"id": frame["id"], "lane": lane, "insert": frame["rows"], "remove_all": True,
+                              "data_name": frame.get("data_name", "table")})
+    return n
+
+
+def sweep_expired(st: CanvasState | None = None, now: float | None = None,
+                  why: str = "tick") -> dict[str, list[str]]:
+    """Hide what has crossed the line since the last sweep, off every open page, without a reload
+    (JJ, 2026-11-06 10:41: "We should have frames expiring automatically."). Nothing happens on disk.
+    Returns {lane: [ids]} newly hidden. Survivors left far apart re-pack, as after a mass archive.
+    `why` is what ran it (`tick`, the watcher's clock; `connect`, a page connecting), for that stamp."""
+    st = st or state()
+    now = time.time() if now is None else now
+    max_age = canvas_frame_max_age_s()
+    gone: dict[str, list[str]] = {}
+    held: dict[str, set[str]] = {}
+    with _lock:
+        for lane, frames in st.lanes.items():
+            inside = None
+            for fid, f in frames.items():
+                if not f.get("hidden") and canvas_folder.expired(f, now, max_age):
+                    if inside is None:
+                        inside = held[lane] = _embedded(frames)    # before this lane's documents leave
+                    f["hidden"] = True
+                    gone.setdefault(lane, []).append(fid)
+    for lane, ids in gone.items():
+        _publish_hidden(st, lane)        # first, so the last card leaving uncovers the right number
+        for fid in ids:
+            _publish(st, "remove", {"id": fid, "lane": lane})
+        _publish_embedding(st, lane, held.get(lane, set()))   # a document gone by age gives its images back
+        _on_lane_shrunk(lane, st.name, why=why)
+    return gone
+
+
+def _replay(st: CanvasState) -> tuple[list[tuple[str, dict]], dict[str, list[str]], dict[str, int]]:
+    """What a page connecting is told (`/events`): the frames to render, the ids per lane it may keep,
+    and how many each lane has hidden, which is what its empty state counts. A lane of only hidden frames
+    stays listed, empty, so a page still holding its cards drops them. Caller holds `_lock`."""
+    backlog = [(lane, dict(f)) for lane, frames in st.lanes.items() for f in _rendered(frames).values()]
+    lane_ids = {lane: list(_rendered(frames)) for lane, frames in st.lanes.items()}
+    hidden = {lane: n for lane in st.lanes if (n := _hidden_count(st, lane))}
+    return backlog, lane_ids, hidden
+
+
+def replay(st: CanvasState | None = None) -> tuple[list[tuple[str, dict]], dict[str, list[str]], dict[str, int]]:
+    """`_replay` for a caller not already holding the lock, up to the moment: swept first, so a page
+    connecting between two sweeps is not sent a frame it would have to drop a moment later."""
+    st = st or state()
+    sweep_expired(st, why="connect")
+    with _lock:
+        return _replay(st)
+
+
+def _on_file_touched(lane: str, fid: str, mtime: float, session: str | None = None) -> None:
+    """A frame's file settled with the bytes already on screen, and its mtime is what it is now. A running
+    server has to agree with a restarted one, which reads only the mtime: a backdated file drops off, and
+    a touched hidden one comes back."""
+    st = state(session)
+    now, max_age = time.time(), canvas_frame_max_age_s()
+    with _lock:
+        f = st.lanes.get(lane, {}).get(fid)
+        if f is None or f.get("mtime") == mtime:
+            return
+        f["mtime"] = f["updated"] = mtime
+        old = canvas_folder.expired(f, now, max_age)
+        drop, back = old and not f.get("hidden"), f.get("hidden") and not old
+        if drop:
+            f["hidden"] = True
+        if back:
+            del f["hidden"]
+            f.pop("at", None)                        # a stale spot: it takes a free one, as a new frame does
+        frame = dict(f)
+    if drop or back:
+        _publish_hidden(st, lane)
+    if drop:
+        _publish(st, "remove", {"id": fid, "lane": lane})
+        _on_lane_shrunk(lane, st.name, why="ingest")
+    if back:
+        _publish_frame(st, lane, frame)
+
+
+def _on_file_delete(lane: str, fid: str, name: str, session: str | None = None) -> None:
     """The watcher saw a frame file deleted: remove the frame. Removing IS deleting the file (FR8)."""
-    apply("/remove", {"id": fid, "lane": lane, "file_gone": True})
+    _ops.apply("/remove", {"id": fid, "lane": lane, "file_gone": True}, state(session))
 
 
-def start_folder(session: str, fresh: bool = False) -> int:
-    """Point the canvas at `sessions/<session>.canvas/`, migrate the old single-file store once,
-    load every lane folder, and start the index writer and the watcher. Returns frames restored."""
-    global _store, _watcher
+def _on_lane_shrunk(lane: str, session: str | None = None, why: str = "delete") -> bool:
+    """A lane's frame removals have settled (the watcher debounces the burst): if the survivors are
+    left SCATTERED, re-pack the lane exactly as `command-bridge relayout` does. Also run on every lane
+    at boot, for frames archived while the server was down. Returns whether it re-packed.
+
+    JJ, 2026-10-15, after ~118 frames were archived and the 4 survivors sat tens of thousands of px
+    apart: *"I wonder if that's something that can be part of the tooling and happens automatically
+    … so that this doesn't happen again and you don't have to remember it to fix it."* Sticky layout
+    still holds for an ordinary delete: only a band wider than `folder.scattered` allows triggers.
+
+    Sizes come from the page's last report, else from the lane's index.json (which keeps the
+    page's w/h across a restart, when no page has reported yet). Ink is exempt, as in the packer.
+
+    A re-pack is stamped `canvas_repacked` in the timing log with the lane, what ran the check (`why`:
+    `delete`, `tick` or `connect` for the expiry sweep, `ingest` for an old file, `boot`) and both axes'
+    widest band against the limit, because the board moving under him used to leave no trace (2026-11-10)."""
+    st = state(session)
+    sizes: dict[str, dict] = {e["file"]: e for e in st.store.read_index(lane) or [] if e.get("file")}
+    with _lock:
+        geo = st.geometry.get(lane) or {}
+        rows, cols = [], []
+        for fid, f in (st.lanes.get(lane) or {}).items():
+            at = f.get("at")
+            # A hidden frame is not on the board, so it neither holds a gap open nor closes one.
+            if not at or f.get("kind") == "ink" or f.get("hidden"):
+                continue
+            g, disk = geo.get(fid) or {}, sizes.get(f.get("file") or "") or {}
+
+            def size(k: str, g: dict = g, disk: dict = disk) -> float | None:
+                v = g.get(k) or disk.get(k)
+                return v if isinstance(v, (int, float)) else None
+            rows.append((at[1], size("h")))
+            cols.append((at[0], size("w")))
+    # both axes: the page packs toward the screen's shape, so a wide board scatters sideways too
+    rows_gap, limit = canvas_folder.widest_band(rows)
+    cols_gap, cols_limit = canvas_folder.widest_band(cols)
+    if not (rows_gap > limit or cols_gap > cols_limit):
+        return False
+    _ops.apply("/relayout", {"lane": lane, "auto": why}, st)   # `auto`: the page waits until he can't see it
+    try:
+        from .. import timing
+        timing.stamp(st.name, "canvas_repacked", lane=lane, why=why, frames=len(rows),
+                     rows_gap=round(rows_gap), cols_gap=round(cols_gap), limit=round(limit),
+                     cols_limit=round(cols_limit))
+    except Exception:  # noqa: BLE001 — a log line must never stop the re-pack
+        pass
+    return True
+
+
+def _unstarted(name: str) -> CanvasState:
+    """Get-or-create a session's state WITHOUT starting it — for `start_folder`, which is the start."""
+    with _states_lock:
+        st = _states.get(name)
+        if st is None:
+            st = _states[name] = CanvasState(name)
+        return st
+
+
+def start_folder(session: str, fresh: bool = False, st: CanvasState | None = None) -> int:
+    """Point a canvas at `sessions/<session>.canvas/`, migrate the old single-file store once, load
+    every lane folder, and start the index writer and the watcher. Returns frames restored.
+
+    `st` is the session state to load into; absent, the DEFAULT session's — what this function meant
+    when a server had one canvas, so its existing callers keep that meaning."""
+    if st is None:
+        st = _unstarted(default_session())
+    st.started = True
     root = canvas_root(session)
     migrated = canvas_folder.migrate(canvas_folder.LEGACY_FILE, root)
     if migrated:
         print(json.dumps({"canvas_migrated": migrated}), file=sys.stderr, flush=True)
-    _store = canvas_folder.FolderStore(root)
+    st.store = canvas_folder.FolderStore(root)
     restored = 0
     if not fresh:
-        lanes, geo, _ = _store.load()
+        lanes, geo, _ = st.store.load()
         with _lock:
-            _lanes.update(lanes)
-            _geometry.update(geo)
+            st.lanes.update(lanes)
+            st.geometry.update(geo)
         restored = sum(len(f) for f in lanes.values())
-    _store.start(_canvas_snapshot)
-    if _watcher is not None:
-        _watcher.stop()
+        for lane in lanes:
+            _on_lane_shrunk(lane, st.name, why="boot")
+    st.store.start(partial(_canvas_snapshot, st))
+    if st.watcher is not None:
+        st.watcher.stop()
     from .watcher import Watcher
-    _watcher = Watcher(_store, _on_file_upsert, _on_file_delete)
-    _watcher.start()
+    st.watcher = Watcher(st.store, partial(_on_file_upsert, session=st.name),
+                         partial(_on_file_delete, session=st.name),
+                         partial(_on_lane_shrunk, session=st.name),
+                         on_touched=partial(_on_file_touched, session=st.name),
+                         on_tick=partial(sweep_expired, st))
+    st.watcher.start()
     return restored
 
 # Mirrors the voice tunnel's live lane, when there is one. Replaced by `serve`;
@@ -185,30 +831,36 @@ def start_folder(session: str, fresh: bool = False) -> int:
 _follower = Follower(enabled=False)
 
 
-def set_live(lane: str) -> int:
-    """Give a lane the floor. The one place `_live` moves.
+def set_live(lane: str, session: str | None = None) -> int:
+    """Give a lane the floor — in one session's canvas (absent = the default). The one place a live
+    lane moves.
 
     Factored out because there are now two callers with the same semantics: the
     human clicking a chip, and the canvas following the voice tunnel. A second
     copy of "switch, clear the hand, publish, persist" would drift.
     """
-    global _live
+    st = state(session)
     with _lock:
-        if _live == lane:
+        if st.live == lane:
             return 0
-        _live = lane
-        _hands.pop(lane, None)
-        _lanes.setdefault(lane, {})
+        st.live = lane
+        st.hands.pop(lane, None)
+        st.lanes.setdefault(lane, {})
         # The page fires its own copy on the switch. Drop ours so a browser
         # connecting AFTER the switch does not replay a schedule that has
         # already run.
-        _armed.pop(lane, None)
-        pt = _point.get(lane)
+        armed = st.armed.pop(lane, None)
+        pt = st.point.get(lane)
         # A camera move held while this lane was in the background (spec 017). Popped here, published
         # below, and gone — it fires exactly once, on the switch it was waiting for.
-        look = _look_held.pop(lane, None)
-    _store.touch()
-    n = publish("switch", {"lane": lane})
+        look = st.look_held.pop(lane, None)
+    st.store.touch()
+    # What was held may have crossed the line while it waited: its frame goes back on the page first.
+    if look and look.get("id"):
+        keep_fresh(lane, str(look["id"]), st)
+    if armed:
+        _keep_cue_fresh(armed, lane, st)
+    n = _publish(st, "switch", {"lane": lane})
     # REPLAY A HELD `look` BEFORE THE HELD CLIPS (spec 017 FR2/FR3). The voice server flushes this
     # lane's held voice clips immediately AFTER this returns (`_set_lane` → `set_live` → then
     # `_flush_lane_held`), so publishing the camera move here — synchronously, before the flush —
@@ -216,21 +868,21 @@ def set_live(lane: str) -> int:
     # the `switch` event so the page has already made this lane's canvas current, and before the
     # point restore so the deliberate pre-position wins the camera and the highlight lands on top.
     if look:
-        publish("look", look)
+        _publish_look(st, "look", look)
     # RESTORE THE LANE'S POINT (2026-09-07). The page renders the newly-live lane fresh, so a
     # highlight set on it earlier is gone until re-sent. Without this, pointing at a box, switching
     # away to another agent, and switching back left the box unmarked — the referent vanished the
     # moment his attention returned. Published AFTER the switch so the lane's canvas is up first.
     if pt:
-        publish("point", pt)
+        _publish(st, "point", pt)
     return n
 
 
-def live_lane() -> str:
-    return _live
+def live_lane(session: str | None = None) -> str:
+    return state(session).live
 
 
-def _surface_canvas_turn(lane: str, text: str) -> dict | None:
+def _surface_canvas_turn(lane: str, text: str, session: str | None = None) -> dict | None:
     """Append a canvas-sourced turn so the agent's `watch` returns it (spec 015 AC4).
 
     The whole agent contract is `watch` → turns → act; an inbound canvas action (a draw, later a
@@ -248,7 +900,7 @@ def _surface_canvas_turn(lane: str, text: str) -> dict | None:
     try:
         now = time.time()
         return turnlog.append_turn(
-            session=_session, text=text, t_start=now, t_end=now,
+            session=state(session).session, text=text, t_start=now, t_end=now,
             addressed=True, reason="canvas", lane=lane, stamp_lane=True, source="canvas")
     except Exception:  # noqa: BLE001 — surfacing is best-effort; the draw itself already succeeded
         return None
@@ -267,7 +919,7 @@ def _draw_shot_path(lane: str, fid: str) -> Path:
     return DRAW_SHOTS_DIR / ("%s-%d.png" % (safe, int(time.time() * 1000)))
 
 
-def _spawn_draw_shot(lane: str, out: Path) -> None:
+def _spawn_draw_shot(lane: str, out: Path, session: str | None = None) -> None:
     """Shoot `lane`'s canvas in a private browser, in the BACKGROUND, so a human draw reaches the
     agent WITH its picture rather than a pointer to go run `shot` (JJ 2026-09-09: "wouldn't it be
     better that whatever you receive is the screenshot").
@@ -282,44 +934,109 @@ def _spawn_draw_shot(lane: str, out: Path) -> None:
         out.parent.mkdir(parents=True, exist_ok=True)
         subprocess.Popen(
             [sys.executable, "-m", "command_bridge", "shot",
-             "--session", _session, "--lane", lane, "--out", str(out)],
+             "--session", state(session).session, "--lane", lane, "--out", str(out)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
     except Exception:  # noqa: BLE001 — a shot that cannot even start must not fail the draw
         pass
 
 
-def _canvas_snapshot() -> dict:
-    """What the writer thread persists. Called off the request path."""
+def _canvas_snapshot(st: CanvasState | None = None) -> dict:
+    """What the writer thread persists (one session's canvas). Called off the request path."""
+    st = st or state()
     with _lock:
-        return {"lanes": {lane: dict(frames) for lane, frames in _lanes.items()
+        return {"lanes": {lane: dict(frames) for lane, frames in st.lanes.items()
                           if frames},
-                "geometry": {lane: dict(g) for lane, g in _geometry.items() if g},
-                "live": _live}
+                "geometry": {lane: dict(g) for lane, g in st.geometry.items() if g},
+                "live": st.live}
 
 
-def publish(event: str, payload: dict) -> int:
-    """Fan one SSE event out to every connected browser. Returns the count."""
+def _live_subscribers(st: CanvasState) -> list:
+    """The queues whose stream is still open, the dead ones dropped from the list. Caller holds `_lock`.
+
+    A stream's end marks its queue `dead` rather than removing it, because that end must never take `_lock`
+    (canvas/aio.py handle_events): the removal happens here, under the lock its callers already hold."""
+    if any(getattr(q, "dead", False) for q in st.subscribers):
+        st.subscribers[:] = [q for q in st.subscribers if not getattr(q, "dead", False)]
+    return st.subscribers
+
+
+def subscriber_count(session: str | None = None) -> int:
+    """How many streams are open on `session` (absent = the default), dead ones already dropped."""
+    st = state(session)
     with _lock:
-        targets = list(_subscribers)
+        return len(_live_subscribers(st))
+
+
+def _fanout(st: CanvasState, event: str, payload: dict) -> int:
+    with _lock:
+        targets = list(_live_subscribers(st))
     for q in targets:
         q.put((event, payload))
     return len(targets)
+
+
+def _publish(st: CanvasState, event: str, payload: dict) -> int:
+    """Every canvas event goes out here. The default session's still goes through the module-level
+    `publish` BY NAME, as it did when there was one canvas, so a wrapper installed on it (the suite's
+    event tracers) keeps seeing it."""
+    if st.name == default_session():
+        return publish(event, payload)
+    return _fanout(st, event, payload)
+
+
+def _publish_look(st: CanvasState, event: str, payload: dict) -> int:
+    """An agent's camera move: stamped on the server's clock and kept as its lane's last, for `last_look`."""
+    msg = {**payload, "at": time.time()}
+    with _lock:
+        st.last_look[_lane_of(msg)] = (event, msg)
+    n = _publish(st, event, msg)
+    # SENT, AND TO HOW MANY PAGES (backlog 10-02, focus misses on a long-open page; vela, 2026-11-14). The
+    # page stamps what it did with it as `canvas_look_outcome`, keyed by the same `at`: a look sent to a page
+    # with no outcome never arrived.
+    # A stamp never stops the look it describes.
+    name = getattr(st, "name", None)
+    if name:
+        try:
+            from .. import timing
+            timing.stamp(name, "canvas_look_sent", event=event, lane=_lane_of(msg), at=msg["at"],
+                         target=str(msg.get("id") or msg.get("selector") or "")[:80], delivered_to=n)
+        except Exception:  # noqa: BLE001
+            pass
+    return n
+
+
+def last_look(st: CanvasState, lane: str) -> tuple[str, dict] | None:
+    """The live lane's last camera move, as a replay for a page connecting now (see `CanvasState.last_look`)."""
+    with _lock:
+        got = st.last_look.get(lane)
+    return (got[0], {**got[1], "replay": True}) if got else None
+
+
+def publish(event: str, payload: dict, session: str | None = None) -> int:
+    """Fan one SSE event out to every browser showing `session` (absent = the default). Returns the
+    count."""
+    return _fanout(state(session), event, payload)
+
+
+def publish_all(event: str, payload: dict) -> int:
+    """Fan one SSE event out to every browser on EVERY session — for what is about the page itself
+    (a `reload`), never about one conversation's canvas."""
+    with _states_lock:
+        sts = list(_states.values())
+    return sum(_fanout(st, event, payload) for st in sts)
 
 
 def _lane_of(payload: dict) -> str:
     return str(payload.get("lane") or DEFAULT_LANE)
 
 
-def _frames_of(lane: str) -> dict[str, dict]:
-    return _lanes.setdefault(lane, {})
-
-
-def _frame_view(lane: str, fid: str, measured: bool = True) -> dict:
+def _frame_view(lane: str, fid: str, measured: bool = True, st: CanvasState | None = None) -> dict:
     """A frame as `status` reports it: what it is, plus where it landed.
 
     `measured` says whether a page is connected (its geometry can be trusted): with none, the spec-019
     legibility is nulled the same way the viewport is, since a stale reading is a lie (FR2)."""
-    f = _lanes[lane][fid]
+    st = st or state()
+    f = st.lanes[lane][fid]
     out = {"id": fid, "kind": f["kind"], "title": f["title"]}
     # A render failure the page reported (JJ, 2026-09-24) — carried on the frame, not the geometry, so
     # it survives with no live page and reaches an agent that drew off the lane JJ is watching.
@@ -336,28 +1053,31 @@ def _frame_view(lane: str, fid: str, measured: bool = True) -> dict:
         out["created"] = f["created"]
     if f.get("updated"):
         out["updated_s"] = round(time.time() - f["updated"], 1)
-    geo = (_geometry.get(lane) or {}).get(fid)
+    geo = (st.geometry.get(lane) or {}).get(fid)
     if geo:
         out.update(geo)
     # spec 019: the effective min font, fit scale and `readable` verdict — nulled when no page is
     # connected (see `measured`). frame_legibility re-states min_font_px / fit_scale from the geometry
     # merged above and adds `readable`, so a stale geo value cannot leak in as a live reading.
     out.update(frame_legibility(geo if measured else None))
+    if not measured:
+        out.pop("image_px", None)   # merged from the raw geometry above; with no page it is a stale reading
     return out
 
 
-def _lane_summary() -> list[dict]:
+def _lane_summary(st: CanvasState | None = None) -> list[dict]:
     # An EMPTY lane is not a lane, it is a name somebody typed. Switching to one
     # materialises it (`/switch` setdefaults so the floor always has somewhere to
     # land), and clicking a chip is a switch — so browsing the header used to
     # leave a permanent empty chip behind, and every agent that ever touched the
     # canvas added one. Show a lane when it has something to show, is live, or is
     # asking to be.
+    st = st or state()
     return [
-        {"lane": name, "frames": len(frames), "live": name == _live,
-         **({"raised": _hands[name]} if name in _hands else {})}
-        for name, frames in sorted(_lanes.items())
-        if frames or name == _live or name in _hands
+        {"lane": name, "frames": len(_rendered(frames)), "live": name == st.live,
+         **({"raised": st.hands[name]} if name in st.hands else {})}
+        for name, frames in sorted(st.lanes.items())
+        if _rendered(frames) or name == st.live or name in st.hands
     ]
 
 
@@ -392,7 +1112,26 @@ def frame_legibility(geo: dict | None) -> dict:
     mf = g.get("min_font_px")
     fs = g.get("fit_scale")
     readable = (mf >= READABLE_PX) if isinstance(mf, (int, float)) else None
-    return {"min_font_px": mf, "readable": readable, "fit_scale": fs}
+    out = {"min_font_px": mf, "readable": readable, "fit_scale": fs}
+    # THE WORST PICTURE the page measured (low-res, 2026-11-13), relayed the same way and only with a page
+    # connected. Left out of this projection, /canvas/status read image_px None for every frame and `say`
+    # never warned (mizar's block C FAIL): the page measured it and /placed stored it for nothing.
+    if isinstance(g.get("image_px"), dict):
+        out["image_px"] = g["image_px"]
+    return out
+
+
+def vendor_file(route: str) -> tuple[bytes, str] | None:
+    """A vendored library for this standalone server, as `aio.setup` mounts them for the other: the page names them
+    by `/vendor/...` wherever it is served from. None for anything outside that folder."""
+    if not route.startswith("/vendor/"):
+        return None
+    root = os.path.realpath(VENDOR_DIR)
+    path = os.path.realpath(os.path.join(root, route[len("/vendor/"):]))
+    if not path.startswith(root + os.sep) or not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        return f.read(), mimetypes.guess_type(path)[0] or "application/octet-stream"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -444,6 +1183,8 @@ class Handler(BaseHTTPRequestHandler):
             ms = min(20000, max(0, int((q.get("ms") or ["2500"])[0])))
             time.sleep(ms / 1000)
             self._send(200, b"// settled", "application/javascript")
+        elif (found := vendor_file(route)) is not None:
+            self._send(200, *found)
         else:
             self._json(404, {"error": "not found"})
 
@@ -454,24 +1195,27 @@ class Handler(BaseHTTPRequestHandler):
         if "?" in self.path:
             from urllib.parse import parse_qs, urlsplit
             want = (parse_qs(urlsplit(self.path).query).get("lane") or [""])[0]
+        st = state()   # the standalone canvas serves ONE session, the one `serve` started
+        folder = lane_folder(want or st.live)
         with _lock:
-            clients = len(_subscribers)
-            lane = want or _live
-            frames = [_frame_view(lane, fid, measured=bool(clients))
-                      for fid in _lanes.get(lane, {})]
+            clients = len(_live_subscribers(st))
+            lane = want or st.live
+            frames = [_frame_view(lane, fid, measured=bool(clients), st=st)
+                      for fid in _rendered(st.lanes.get(lane, {}))]
             # With nobody connected there IS no viewport. Say so rather than
             # reporting a stale one: an agent told "nothing is visible" behaves
             # correctly, an agent told a lie does not. When there IS one, its
             # aspect ratio rides along so an agent can author to the canvas shape
             # (spec 018 FR3).
-            viewport = viewport_with_aspect(_viewport.get(lane)) if clients else None
-            body = {"clients": clients, "lane": lane, "live_lane": _live,
-                    "lanes": _lane_summary(), "frames": frames,
+            viewport = viewport_with_aspect(st.viewport.get(lane)) if clients else None
+            body = {"clients": clients, "lane": lane, "live_lane": st.live,
+                    "lanes": _lane_summary(st), "frames": frames,
+                    "hidden": hidden_view(lane, st),
                     "viewport": viewport, "page_version": PAGE_VERSION,
                     # Named so a human can find, inspect or delete the record
                     # without being told where it lives.
-                    "canvas_dir": str(_store.root) if _store.enabled else None,
-                    "folder": lane_folder(lane),
+                    "canvas_dir": str(st.store.root) if st.store.enabled else None,
+                    "folder": folder,
                     # Says out loud whether the canvas is following the voice
                     # tunnel. A soft dependency that fails silently must still
                     # be visible when someone asks.
@@ -480,11 +1224,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _stream(self) -> None:
         q: queue.Queue = queue.Queue()
+        st = state()
+        sweep_expired(st, why="connect")
         with _lock:
-            _subscribers.append(q)
-            backlog = [(lane, dict(f)) for lane, frames in _lanes.items()
-                       for f in frames.values()]
-            live, hands = _live, dict(_hands)
+            st.subscribers.append(q)
+            backlog, lane_ids, hidden = _replay(st)
+            live, hands = st.live, dict(st.hands)
+            armed = list(st.armed.values())
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -499,15 +1245,13 @@ class Handler(BaseHTTPRequestHandler):
             # believes in BEFORE replaying it: a page that survived a restart is
             # still holding cards this server never heard of, and without this
             # it would show a canvas nobody can address.
-            self._event("sync", {"live": live,
-                                 "lanes": {lane: [f["id"] for f in fr.values()]
-                                           for lane, fr in _lanes.items()},
-                                 "hands": hands})
+            self._event("sync", {"live": live, "lanes": lane_ids, "hands": hands,
+                                 **({"hidden": hidden} if hidden else {})})
             # An armed cue is waiting for a switch that has not happened yet, so
             # a page connecting in the meantime has to receive it or the
             # highlights are lost to a reload.
-            for armed in list(_armed.values()):
-                self._event("cue", armed)
+            for a in armed:
+                self._event("cue", a)
             for lane, frame in backlog:
                 self._event("frame", {**frame, "lane": lane})
                 # A chart's accumulated rows follow its spec, or a late browser
@@ -529,13 +1273,12 @@ class Handler(BaseHTTPRequestHandler):
             pass
         finally:
             with _lock:
-                if q in _subscribers:
-                    _subscribers.remove(q)
+                if q in st.subscribers:
+                    st.subscribers.remove(q)
 
     # ---- mutations -------------------------------------------------------
 
     def do_POST(self) -> None:
-        global _live
         length = int(self.headers.get("Content-Length") or 0)
         try:
             payload = json.loads(self.rfile.read(length) or b"{}")
@@ -550,18 +1293,19 @@ class Handler(BaseHTTPRequestHandler):
 
     # Verb -> route, so a batch element can name the verb an agent already knows
     # rather than a URL it should never have had to learn.
-    # spec 022: no draw/remove/clear/look/zoom op — a frame is a file in the lane folder, and focus
-    # follows the latest edit. What an agent still CALLS is pointing and switching.
+    # spec 022: no draw/remove/clear/look/zoom op — a frame is a file in the lane folder, and the
+    # camera moves only on `point --look`. What an agent still CALLS is pointing and switching.
     OPS = {"point": "/point", "cue": "/cue", "switch": "/switch", "relayout": "/relayout",
            "show": "/show"}
 
-    def _batch(self, payload: dict) -> list[dict]:
+    def _batch(self, payload: dict, st: CanvasState | None = None) -> list[dict]:
         """Apply many operations in order, and never abort on one failure.
 
         A batch is a picture. Losing one frame is better than losing the
         picture, so a failed operation returns its error in place and the rest
         still run — the caller can see exactly which one went wrong.
         """
+        st = st or state()
         ops = payload if isinstance(payload, list) else payload.get("ops") or []
         results = []
         for i, op in enumerate(ops):
@@ -575,20 +1319,20 @@ class Handler(BaseHTTPRequestHandler):
                                 "known": sorted(self.OPS)})
                 continue
             try:
-                code, body = self.apply(route, {k: v for k, v in op.items() if k != "op"})
+                code, body = self.apply(route, {k: v for k, v in op.items() if k != "op"}, st)
             except Exception as exc:  # noqa: BLE001 - one bad op must not kill the batch
                 results.append({"error": "%s: %s" % (type(exc).__name__, exc), "op": name})
                 continue
             results.append(body if code == 200 else {**body, "status": code})
         return results
 
-    def apply(self, path: str, payload: dict) -> tuple[int, dict]:
-        """One operation. Returns (status, body).
+    def apply(self, path: str, payload: dict, st: CanvasState | None = None) -> tuple[int, dict]:
+        """One operation on one session's canvas (absent = the default). Returns (status, body).
 
         Split out from `do_POST` so `/batch` can run many without re-parsing
         or re-dispatching through HTTP.
         """
-        global _live
+        st = st or state()
         lane = _lane_of(payload)
 
         if path == "/frame":
@@ -605,47 +1349,70 @@ class Handler(BaseHTTPRequestHandler):
             # is written into the lane folder FIRST, atomically, with its hash recorded so the
             # watcher recognises it as already on screen (TC3). One ingestion path, one home for
             # content: the file.
+            if payload.get("mtime"):
+                frame["mtime"] = payload["mtime"]
             if payload.get("file"):
                 frame["file"] = str(payload["file"])
-            elif _store.enabled:
+            elif st.store.enabled:
                 try:
-                    frame["file"] = _store.write_frame(lane, fid, str(frame["kind"]),
+                    frame["file"] = st.store.write_frame(lane, fid, str(frame["kind"]),
                                                        str(frame["content"]))
                 except OSError as exc:
                     return 500, {"error": "could not write the frame file: %s" % exc,
-                                 "folder": lane_folder(lane)}
+                                 "folder": lane_folder(lane, st.name)}
             # The full path rides on the frame so the page's "copy path" button can hand it to him
             # (JJ, 2026-10-01: "another one to copy a path to the file the frame is rendering").
-            folder = lane_folder(lane)
+            folder = lane_folder(lane, st.name)
             if frame.get("file") and folder:
                 frame["path"] = str(Path(folder) / str(frame["file"]))
             with _lock:
+                before = _embedded(st.lanes.get(lane, {}))      # which images documents embed, before this one
                 # STICKY (spec 022 FR6): a re-render keeps the position the frame already has, so
-                # editing a file never makes it jump.
-                old = _lanes.get(lane, {}).get(fid)
-                if old and old.get("at") and not frame.get("at"):
+                # editing a file never makes it jump. A hidden frame has no position on the board any
+                # more: its record is days stale, so it takes a free spot, as a new frame does.
+                old = st.lanes.get(lane, {}).get(fid)
+                if old and old.get("at") and not frame.get("at") and not old.get("hidden"):
                     frame["at"] = old["at"]
+                if old and old.get("shown_at"):
+                    frame["shown_at"] = old["shown_at"]
                 # Age is stamped HERE, not by the caller: an agent that could
                 # set its own timestamps could make a stale frame look fresh,
                 # and the whole point of showing age is that it is not a claim.
                 # Re-placing an id keeps `created` and moves `updated`, so a
                 # chart refreshed all afternoon reads as old-and-live rather
                 # than new.
-                prev = _lanes.get(lane, {}).get(fid)
+                prev = st.lanes.get(lane, {}).get(fid)
                 frame["created"] = prev["created"] if prev and prev.get("created") \
                     else time.time()
                 frame["updated"] = time.time()
+                # A file arriving with an old mtime (`cp -p`, a restored file) is as old as it says: a
+                # restart would hide it, so this does too, and its page never gets a frame to drop.
+                hide = canvas_folder.expired(frame, frame["updated"], canvas_frame_max_age_s())
+                if hide:
+                    frame["hidden"] = True
                 # Re-placing an id replaces that frame in place. dict preserves
                 # insertion order, so an existing id keeps its layout slot.
-                _frames_of(lane)[fid] = frame
-                count = len(_lanes[lane])
-            _store.touch()
-            # `focus` rides on the EVENT, never the stored frame, so a reconnect's replay of the
-            # backlog does not fly the camera around (spec 022 FR7).
-            event = {**frame, "lane": lane}
-            if payload.get("focus"):
-                event["focus"] = True
-            return 200, {"ok": True, "delivered_to": publish("frame", event),
+                st.lanes.setdefault(lane, {})[fid] = frame
+                count = len(_rendered(st.lanes[lane]))
+                inside = fid in _embedded(st.lanes[lane])
+            st.store.touch()
+            _publish_embedding(st, lane, before, skip=fid)   # a document's edit can take images off or put them back
+            if inside:
+                # An image a document on this lane draws: its media, never sent as a frame of its own.
+                sent = _publish(st, "remove", {"id": fid, "lane": lane}) if fid not in before and old else 0
+                return 200, {"ok": True, "delivered_to": sent, "id": fid, "lane": lane, "kind": frame["kind"],
+                             "frames": count, "embedded": True,
+                             **({"file": frame["file"]} if frame.get("file") else {})}
+            if hide or (old and old.get("hidden")):
+                _publish_hidden(st, lane)
+            if hide:
+                # On the page already, and this version of its file is past the line: it drops.
+                sent = _publish(st, "remove", {"id": fid, "lane": lane}) \
+                    if old and not old.get("hidden") else 0
+                return 200, {"ok": True, "delivered_to": sent, "id": fid, "lane": lane, "kind": frame["kind"],
+                             "frames": count, "hidden": True,
+                             **({"file": frame["file"]} if frame.get("file") else {})}
+            return 200, {"ok": True, "delivered_to": _publish(st, "frame", {**frame, "lane": lane}),
                          "id": fid, "lane": lane, "kind": frame["kind"], "frames": count,
                          **({"file": frame["file"]} if frame.get("file") else {})}
 
@@ -660,9 +1427,9 @@ class Handler(BaseHTTPRequestHandler):
             # `/frame` is the agent's OUTBOUND verb (spec 011); firing a canvas turn on every agent
             # draw would be wrong, so the turn-surfacing lives HERE and `/frame` stays untouched (the
             # constraint: this adds the inbound direction, it does not touch the outbound one).
-            target = _live
+            target = st.live
             with _lock:
-                existing = _lanes.get(target, {})
+                existing = st.lanes.get(target, {})
                 # A stable, collision-free id per sketch so several drawings coexist as SEPARATE
                 # frames (KD4 — his raw sketch and the agent's polish sit side by side).
                 fid = str(payload.get("id") or "")
@@ -677,7 +1444,7 @@ class Handler(BaseHTTPRequestHandler):
             code, body = self.apply("/frame", {
                 "id": fid, "kind": "ink", "content": payload.get("content", ""),
                 "title": payload.get("title") or "sketch", "lane": target,
-                **({"at": payload["at"]} if payload.get("at") else {})})
+                **({"at": payload["at"]} if payload.get("at") else {})}, st)
             if code != 200:
                 return code, body
             # SURFACE IT (AC4), and PUSH THE PICTURE, not a pointer (JJ 2026-09-09). The shot path is
@@ -686,68 +1453,85 @@ class Handler(BaseHTTPRequestHandler):
             # already stored and delivered to the page, so neither the turn nor the shot can fail it.
             shot_out = _draw_shot_path(target, fid)
             turn = _surface_canvas_turn(
-                target, "drew on lane %s, frame %s · shot: %s" % (target, fid, shot_out))
-            _spawn_draw_shot(target, shot_out)
+                target, "drew on lane %s, frame %s · shot: %s" % (target, fid, shot_out), st.name)
+            _spawn_draw_shot(target, shot_out, st.name)
             return 200, {**body, "kind": "ink", "source": "canvas", "shot": str(shot_out),
                          "turn": (turn.get("id") if turn else None)}
 
         if path == "/remove":
             fid = str(payload.get("id") or "")
             with _lock:
-                known = fid in _lanes.get(lane, {})
-                gone = _lanes.get(lane, {}).pop(fid, None)
-                (_geometry.get(lane) or {}).pop(fid, None)
+                before = _embedded(st.lanes.get(lane, {}))
+                known = fid in st.lanes.get(lane, {})
+                gone = st.lanes.get(lane, {}).pop(fid, None)
+                (st.geometry.get(lane) or {}).pop(fid, None)
+                if (st.shown.get(lane) or {}).get("id") == fid:
+                    st.shown.pop(lane, None)
                 # A held focus on a frame that no longer exists would replay a look at nothing.
-                if (_look_held.get(lane) or {}).get("id") == fid:
-                    _look_held.pop(lane, None)
-                count = len(_lanes.get(lane, {}))
+                if (st.look_held.get(lane) or {}).get("id") == fid:
+                    st.look_held.pop(lane, None)
+                count = len(st.lanes.get(lane, {}))
             # Removing a frame IS deleting its file (spec 022 FR8) — otherwise it would come back
             # on the next restart. Skipped when the watcher is reporting the file already gone.
-            if gone and gone.get("file") and not payload.get("file_gone") and _store.enabled:
-                _store.delete_frame(lane, gone["file"])
+            if gone and gone.get("file") and not payload.get("file_gone") and st.store.enabled:
+                st.store.delete_frame(lane, gone["file"])
             if not known:
                 return 404, {"error": "no frame %r in lane %r" % (fid, lane),
-                             "frames": list(_lanes.get(lane, {}))}
-            _store.touch()
-            return 200, {"ok": True, "removed": fid, "lane": lane, "frames": count,
-                         "delivered_to": publish("remove", {"id": fid, "lane": lane})}
+                             "frames": list(st.lanes.get(lane, {}))}
+            st.store.touch()
+            if gone and gone.get("hidden"):
+                _publish_hidden(st, lane)
+            out = {"ok": True, "removed": fid, "lane": lane, "frames": count,
+                   "delivered_to": _publish(st, "remove", {"id": fid, "lane": lane})}
+            _publish_embedding(st, lane, before, skip=fid)   # its document gone, an embedded image comes back
+            return 200, out
 
         if path == "/clear":
             # Scoped to the caller's lane on purpose: a lane must not be able
             # to delete another lane's work.
+            # What is on his page, never a hidden frame: those are the files that "stay in the lane
+            # folder" (magnus, 2026-11-06), and nothing he can see asked for them to go.
             with _lock:
-                dropped = _lanes.pop(lane, None) or {}
-                _geometry.pop(lane, None)
-                _viewport.pop(lane, None)
+                frames = st.lanes.pop(lane, None) or {}
+                dropped = _rendered(frames)
+                kept = {fid: f for fid, f in frames.items() if fid not in dropped}
+                if kept:
+                    st.lanes[lane] = kept
+                st.geometry.pop(lane, None)
+                st.viewport.pop(lane, None)
+                st.shown.pop(lane, None)
                 # A camera move held for a lane whose frames are being thrown away has nothing left
                 # to focus (spec 017) — drop it so a later switch does not replay a look at nothing.
-                _look_held.pop(lane, None)
-                empty = not any(_lanes.values())
+                st.look_held.pop(lane, None)
+                empty = not any(st.lanes.values())
             # The files ARE the frames (spec 022): clearing a lane deletes its frame files.
-            if _store.enabled:
+            if st.store.enabled:
                 for f in dropped.values():
                     if f.get("file"):
-                        _store.delete_frame(lane, f["file"])
+                        st.store.delete_frame(lane, f["file"])
             # `clear` is the explicit throw-this-away verb, so it must not leave
             # a copy that reappears on the next restart. Clearing the LAST lane
             # removes the file outright rather than writing an empty one.
             if empty:
-                _store.discard()
+                st.store.discard()
             else:
-                _store.touch()
-            return 200, {"ok": True, "lane": lane,
-                         "delivered_to": publish("clear", {"lane": lane})}
+                st.store.touch()
+            sent = _publish(st, "clear", {"lane": lane})
+            if kept:
+                _publish_hidden(st, lane)
+            return 200, {"ok": True, "lane": lane, **({"hidden_kept": len(kept)} if kept else {}),
+                         "delivered_to": sent}
 
         if path == "/rows":
             fid = str(payload.get("id") or DEFAULT_FRAME)
-            frame = _lanes.get(lane, {}).get(fid)
+            frame = st.lanes.get(lane, {}).get(fid)
             # A row append with no chart to append to is a mistake worth naming:
             # silently drawing nothing would look like a rendering bug.
             if not frame or frame.get("kind") != "vega":
                 return 404, {"error": "no chart %r in lane %r" % (fid, lane),
                              "remedy": "send the spec first: "
                                        "command-bridge chart --id %s --spec <file>" % fid,
-                             "charts": [k for k, f in _lanes.get(lane, {}).items()
+                             "charts": [k for k, f in st.lanes.get(lane, {}).items()
                                         if f.get("kind") == "vega"]}
             msg = {"id": fid, "lane": lane,
                    "insert": payload.get("insert") or [],
@@ -764,49 +1548,66 @@ class Handler(BaseHTTPRequestHandler):
                     frame["rows"] = []
                 frame.setdefault("rows", []).extend(msg["insert"])
                 frame["data_name"] = msg["data_name"]
-            _store.touch()
-            return 200, {"ok": True, "delivered_to": publish("rows", msg),
+            keep_fresh(lane, fid, st)   # a chart still taking rows is in use, whatever its file's age
+            st.store.touch()
+            return 200, {"ok": True, "delivered_to": _publish(st, "rows", msg),
                          "id": fid, "lane": lane,
                          "inserted": len(msg["insert"])}
 
         if path in ("/point", "/look", "/zoom", "/cue"):
-            return self._camera(path, payload, lane)
+            return self._camera(path, payload, lane, st)
+
+        if path == "/reveal":
+            # A click in a frame on a link to a hidden one. The frame is on disk, so "no frame" would be
+            # false (JJ, 2026-10-22: a click flies the camera there). Same-lane and moves nothing itself.
+            fid = str(payload.get("id") or "")
+            if not _is_frame(lane, fid, st):
+                return 404, _no_frame(fid, lane, st)
+            return 200, {"ok": True, "id": fid, "lane": lane}
 
         if path == "/switch":
             target = str(payload.get("to") or lane)
             return 200, {"ok": True, "live_lane": target,
-                         "delivered_to": set_live(target)}
+                         "delivered_to": set_live(target, st.name)}
 
         if path == "/inspect":
             global _ask_n
             with _lock:
                 _ask_n += 1
                 ask = "q%d" % _ask_n
-                _asked[ask] = [threading.Event(), None]
-            sent = publish("inspect", {"id": ask, "lane": lane,
-                                       "selector": payload.get("selector", "")})
+                st.asked[ask] = [threading.Event(), None]
+            sent = _publish(st, "inspect", {"id": ask, "lane": lane,
+                                            "selector": payload.get("selector", "")})
             if not sent:
                 with _lock:
-                    _asked.pop(ask, None)
+                    st.asked.pop(ask, None)
                 return 409, {"error": "nobody is looking — no browser is connected",
                              "remedy": "hand him the url from `status`"}
-            ev, _ = _asked[ask]
+            ev, _ = st.asked[ask]
             # A short wait: this is a localhost round trip through an already-open
             # stream. If it does not answer in a second the page is wedged, and
             # saying so beats hanging.
             ok = ev.wait(1.5)
             with _lock:
-                answer = _asked.pop(ask, [None, None])[1]
+                answer = st.asked.pop(ask, [None, None])[1]
             if not ok or answer is None:
+                # Delivered but unanswered: every page that got the question is asleep. A hidden tab,
+                # a locked phone or a sleeping browser keeps its stream open and runs no script, so it
+                # counts as "delivered" and can never answer (live, 2026-10-21: orb off, pages hidden).
                 return 504, {"error": "the page did not answer in time",
-                             "selector": payload.get("selector", "")}
+                             "code": "page_silent", "asked": sent,
+                             "selector": payload.get("selector", ""),
+                             "remedy": "his page(s) got the question but none answered — a hidden "
+                                       "tab or locked phone runs no script. Ask him to bring the "
+                                       "page to the front, or `command-bridge shot --lane <you>` "
+                                       "to see the canvas headless"}
             return 200, {"ok": True, "selector": payload.get("selector", ""),
                          **answer}
 
         if path == "/inspected":
             ask = str(payload.get("id") or "")
             with _lock:
-                slot = _asked.get(ask)
+                slot = st.asked.get(ask)
                 if slot:
                     slot[1] = {k: v for k, v in payload.items() if k != "id"}
                     slot[0].set()
@@ -816,36 +1617,40 @@ class Handler(BaseHTTPRequestHandler):
             # The page telling us what it measured. Not fanned out — this is
             # inbound truth, and echoing it would be a loop.
             with _lock:
-                _geometry[lane] = payload.get("frames") or {}
-                _viewport[lane] = payload.get("viewport") or {}
+                st.geometry[lane] = payload.get("frames") or {}
+                st.viewport[lane] = payload.get("viewport") or {}
                 # PIN each frame where the page laid it (spec 022 FR6): from then on it is an `at`,
                 # replayed to every page and written into the lane's index.json, so neither a
                 # reconnect nor a restart re-packs the board. The page is the only placer (it alone
                 # knows sizes), so its report is the truth — including the one case it moves a
                 # pinned frame, an overlap with an older one that grew. Only a frame it actually
                 # measured (non-zero size): a still-rendering card has not found its real spot yet.
-                for fid, g in _geometry[lane].items():
-                    f = _lanes.get(lane, {}).get(fid)
+                for fid, g in st.geometry[lane].items():
+                    f = st.lanes.get(lane, {}).get(fid)
                     if (f is not None and isinstance(g, dict)
                             and (g.get("w") or 0) > 0 and (g.get("h") or 0) > 0):
                         f["at"] = [g.get("x", 0), g.get("y", 0)]
             # Geometry is persisted so a restored canvas keeps its layout rather
             # than re-packing into a different one. This fires often; the
             # debounce is what makes that free.
-            _store.touch()
+            st.store.touch()
             return 200, {"ok": True}
 
         if path == "/relayout":
             # THE ON-DEMAND RE-PACK (spec 022 FR6). The board is sticky — a new frame never moves
             # the others — so when JJ WANTS it tidied, this forgets every pinned position on the lane
             # and has the page pack it once more from scratch; the new positions are then pinned again.
+            # A hidden frame is off the board: it keeps its recorded spot, and takes a free one if it returns.
             with _lock:
-                for f in _lanes.get(lane, {}).values():
+                for f in _rendered(st.lanes.get(lane, {})).values():
                     f.pop("at", None)
-                _geometry.pop(lane, None)
-            _store.touch()
+                st.geometry.pop(lane, None)
+                hidden = _hidden_count(st, lane)
+            st.store.touch()
             return 200, {"ok": True, "lane": lane,
-                         "delivered_to": publish("relayout", {"lane": lane})}
+                         **({"hidden_untouched": hidden} if hidden else {}),
+                         "delivered_to": _publish(st, "relayout", {
+                             "lane": lane, **({"auto": str(payload["auto"])} if payload.get("auto") else {})})}
 
         if path == "/show":
             # THE AGENT OPENS OR CLOSES ITS OWN CANVAS (JJ, 2026-10-13: *"I would also like a way for
@@ -854,8 +1659,31 @@ class Handler(BaseHTTPRequestHandler):
             want = str(payload.get("action") or "")
             if want not in ("open", "close"):
                 return 400, {"error": "action must be open or close", "code": "invalid_input"}
+            # NEVER ANOTHER AGENT'S TO MOVE (JJ, 2026-11-06: "I would like you to have control on when to
+            # show or hide the canvas"; magnus: only the lane he is on, and in liaison mode only the lead).
+            # What he has on screen belongs to the lane he is on, so from anywhere else this is refused out
+            # loud. It used to answer `ok` and do nothing, which an agent reads as done.
+            if st.liaisons and lane not in st.liaisons:
+                return 409, {"error": "liaison mode: only a liaison opens or closes his canvas (%s)"
+                                      % ", ".join(sorted(st.liaisons)),
+                             "code": "liaison_mode", "liaisons": sorted(st.liaisons), "lane": lane,
+                             "remedy": "brief your liaison; it decides what he sees"}
+            if lane != st.live:
+                remedy = ("command-bridge say --lane %s --show <frame> \"...\" — carry the frame on your say: "
+                          "it opens his canvas on that frame when he comes back and the clip plays" % lane
+                          if want == "open" else
+                          "nothing to do: he is looking at %s's canvas, not yours. Once `canvas_view.lane` on your "
+                          "next `say` or `watch` is %s, run command-bridge canvas close --lane %s"
+                          % (st.live, lane, lane))
+                return 409, {"error": "lane %r is not live — %r has the floor, so its canvas is his to see"
+                                      % (lane, st.live),
+                             "code": "off_lane", "live_lane": st.live, "lane": lane, "remedy": remedy}
+            # `at`: a `say --show` sent before this close must not undo it, and his page compares on this clock.
+            at = time.time()
+            if want == "close":
+                st.closed_at[lane] = at
             return 200, {"ok": True, "lane": lane, "action": want,
-                         "delivered_to": publish("show", {"lane": lane, "action": want})}
+                         "delivered_to": _publish(st, "show", {"lane": lane, "action": want, "at": at})}
 
         if path == "/rendered":
             # A diagram frame's RENDER OUTCOME (JJ, 2026-09-24): the page reports whether a mermaid
@@ -866,17 +1694,30 @@ class Handler(BaseHTTPRequestHandler):
             fid = str(payload.get("id") or "")
             err = payload.get("error")
             with _lock:
-                frame = _lanes.get(lane, {}).get(fid)
+                frame = st.lanes.get(lane, {}).get(fid)
                 if frame is not None:
                     if err:
                         frame["render_error"] = str(err)
                     else:
                         frame.pop("render_error", None)
+                    # The VERDICT, so `say` can tell "drew fine" from "never reported" (2026-10-15).
+                    # `pending` = the page only PARSED it (its lane is hidden, so it is not drawn yet)
+                    # — and mermaid.parse passes sources mermaid.render then rejects, so it is not ok.
+                    # A rewrite replaces the frame dict in /frame, which resets this to unreported.
+                    frame["render"] = ("error" if err else
+                                       "pending" if payload.get("pending") else "ok")
+                    # An animation's names (2026-11-20): what it declared it can light (None: no API) and its
+                    # beats, so a point into it can say what it lit or why not (`_anim_inside`).
+                    if "highlights" in payload:
+                        h = payload.get("highlights")
+                        frame["highlights"] = None if h is None else _short_names(h)
+                        frame["beats"] = _short_names(payload.get("beats"), cap=256)
             return 200, {"ok": True}
 
         return 404, {"error": "not found"}
 
-    def _camera(self, path: str, payload: dict, lane: str) -> tuple[int, dict]:
+    def _camera(self, path: str, payload: dict, lane: str,
+                st: CanvasState | None = None) -> tuple[int, dict]:
         """`point` / `look` / `zoom` — refused from a lane that is not live.
 
         This is the rule the whole lanes design exists for: an agent cannot
@@ -885,55 +1726,76 @@ class Handler(BaseHTTPRequestHandler):
         an off-lane `say` is held for that lane and raises a hand with a count,
         which is the signal that brings him back (there is no `raise` command).
         """
+        st = st or state()
         # LIAISON MODE (spec 037): the camera is the liaison's alone. Any other lane's camera move is
         # refused, live or not, held or not.
-        if _liaisons and lane not in _liaisons:
-            return 409, {"error": "liaison mode: only a liaison moves the camera (%s)" % ", ".join(sorted(_liaisons)),
-                         "code": "liaison_mode", "liaisons": sorted(_liaisons), "lane": lane,
+        if st.liaisons and lane not in st.liaisons:
+            return 409, {"error": "liaison mode: only a liaison moves the camera (%s)" % ", ".join(sorted(st.liaisons)),
+                         "code": "liaison_mode", "liaisons": sorted(st.liaisons), "lane": lane,
                          "remedy": "write your frame and brief your liaison; the liaison points at it"}
         # 🔴 ARMING is the one camera-adjacent thing a BACKGROUND lane may do,
         # and refusing it defeats the whole feature: an armed cue exists
         # precisely because the lane is not live yet. Nothing moves now — the
         # schedule is stored and only runs if and when he switches here, which
         # is still his decision. Everything else stays refused.
-        if lane != _live and not (path == "/cue" and payload.get("arm")):
+        if lane != st.live and not (path == "/cue" and payload.get("arm")):
             # 🔴 A `look` from a background lane is HELD, not refused (spec 017). It is the one camera
             # move that is meaningful WITHOUT a clip — pre-positioning — and the verb JJ hit. `point`
             # and `cue` are speech-synced and ride their clip's schedule, so they replay when that
             # held clip replays and need no separate hold; `zoom` is a live-only attention nudge.
             # Everything but `look` therefore stays refused off-lane (TC1/KD2).
             if path == "/look":
-                return self._hold_look(payload, lane)
-            return 409, {"error": "lane %r is not live — %r has the floor" % (lane, _live),
-                         "live_lane": _live, "lane": lane,
-                         "remedy": "you can't take the camera from the live lane — just say what "
-                                   "you have with `command-bridge say`; an off-lane say is held "
-                                   "for your lane and raises a hand with a count, which is what "
-                                   "brings him back"}
+                return self._hold_look(payload, lane, st)
+            return 409, _off_lane_refusal(path, payload, lane, st)
 
         if path == "/look":
             msg = {"id": payload.get("id") or "", "all": bool(payload.get("all")),
                    "lane": lane}
-            if msg["id"] and msg["id"] not in _lanes.get(lane, {}):
-                return 404, {"error": "no frame %r in lane %r" % (msg["id"], lane),
-                             "frames": list(_lanes.get(lane, {}))}
-            return 200, {"ok": True, "delivered_to": publish("look", msg), **msg}
+            # `clip`: `say --show`'s look, ahead of a say that can still be refused. It only validates. The
+            # camera moves once the say is accepted (`look_for_clip`): a refused say changes nothing on his
+            # board (the verifier, on main: the frame he was ruling on went from 100% in view to 0%, with
+            # nothing said, while he was mid-sentence).
+            clip = bool(payload.get("clip"))
+            if msg["id"] and not _is_frame(lane, msg["id"], st, revive=not clip):
+                return 404, _no_frame(msg["id"], lane, st)
+            if clip:
+                return 200, {"ok": True, "rides_clip": True, **msg,
+                             **({"deferred": "hidden: comes back when the say is accepted"}
+                                if _is_hidden(lane, msg["id"], st) else {})}
+            if msg["id"]:
+                _mark_shown(lane, msg["id"], st)
+            return 200, {"ok": True, "delivered_to": _publish_look(st, "look", msg), **msg}
 
         if path == "/point":
             msg = {"selector": payload.get("selector", ""),
                    "zoom": bool(payload.get("zoom")),
                    "look": bool(payload.get("look")), "lane": lane}
+            # A point at a frame whose file is there but not rendered yet renders it first; a point at
+            # something that cannot be there is refused — an "ok" for a look at nothing left him on an
+            # old frame while the agent talked about a new one (JJ, 2026-10-23).
+            if msg["selector"]:
+                missing = _no_target(str(msg["selector"]), lane, st)
+                if missing:
+                    return 404, missing
             # PERSIST so the highlight survives a switch-away-and-back and a reconnect (see
             # `_point`). An empty selector is the CLEAR, so it removes the stored point rather than
-            # storing a highlight of nothing.
+            # storing a highlight of nothing. Only the HIGHLIGHT is kept: replaying `--look` on a
+            # reconnect, a reload or a switch-back re-ran a camera move he may have panned away from
+            # since, and only a fresh `point --look` moves the camera (JJ, 2026-10-22).
             if msg["selector"]:
-                _point[lane] = msg
+                st.point[lane] = {**msg, "zoom": False, "look": False}
             else:
-                _point.pop(lane, None)
-            out = {"ok": True, "delivered_to": publish("point", msg), **msg}
+                st.point.pop(lane, None)
+            moves = msg["selector"] and (msg["zoom"] or msg["look"])
+            out = {"ok": True, "delivered_to": (_publish_look if moves else _publish)(st, "point", msg), **msg}
+            inside = _anim_inside(str(msg["selector"] or ""), lane, st)
+            if inside:
+                out["inside"] = inside
+                _stamp_inside(st, lane, msg["selector"], inside)
             # A highlight the viewer cannot see is a reference with no referent.
             target = str(msg["selector"] or "").lstrip("#.")
-            vp = _viewport.get(lane) or {}
+            _mark_shown(lane, target, st)   # a no-op unless the selector names a frame on this lane
+            vp = st.viewport.get(lane) or {}
             if target and target in (vp.get("offscreen") or []) \
                     and not (msg["zoom"] or msg["look"]):
                 # spec 022 retired `look`; `point --look` is the camera move an agent still has.
@@ -942,13 +1804,14 @@ class Handler(BaseHTTPRequestHandler):
             return 200, out
 
         if path == "/cue":
-            return self._cue(payload, lane)
+            return self._cue(payload, lane, st)
 
         msg = {"selector": payload.get("selector", ""), "scale": payload.get("scale"),
                "lane": lane}
-        return 200, {"ok": True, "delivered_to": publish("zoom", msg), **msg}
+        return 200, {"ok": True, "delivered_to": _publish(st, "zoom", msg), **msg}
 
-    def _hold_look(self, payload: dict, lane: str) -> tuple[int, dict]:
+    def _hold_look(self, payload: dict, lane: str,
+                   st: CanvasState | None = None) -> tuple[int, dict]:
         """Hold an off-lane `look` (spec 017 FR1) instead of refusing it, and record the target so
         `set_live` can replay it the moment this lane goes live — before the lane's held clips.
 
@@ -957,33 +1820,51 @@ class Handler(BaseHTTPRequestHandler):
         move at nothing. An empty `id` (and no `--all`) is the deliberate 'frame the whole canvas'
         look, held as-is. Storing overwrites any earlier held `look` on this lane, which IS the
         collapse rule (FR4): the camera has one position, so two consecutive holds with nothing
-        spoken between them keep only the last."""
+        spoken between them keep only the last.
+
+        `clip: true` is `say --show`'s look: the frame rides THAT clip's header, and his page opens
+        the canvas on it when the clip plays (JJ, 2026-10-27: *"You didn't focus the frame, so I
+        didn't understand what you were saying"*). So it is only validated: an accepted say marks it
+        shown, and it is NOT held for the lane: a lane slot fires once on the switch and is
+        overwritten by the next look, so two held clips about two frames played over one of them,
+        and a say refused after its look left a camera move behind with nothing to say about it."""
+        st = st or state()
         fid = str(payload.get("id") or "")
-        if fid and fid not in _lanes.get(lane, {}):
-            return 404, {"error": "no frame %r in lane %r" % (fid, lane),
-                         "frames": list(_lanes.get(lane, {}))}
+        clip = bool(payload.get("clip"))
+        if fid and not _is_frame(lane, fid, st, revive=not clip):
+            return 404, _no_frame(fid, lane, st)
         msg = {"id": fid, "all": bool(payload.get("all")), "lane": lane}
+        if fid and not clip:
+            _mark_shown(lane, fid, st)
+        if clip and fid:
+            return 200, {"held": True, "id": fid, "all": False, "lane": lane,
+                         "live_lane": st.live, "reason": "off_lane", "rides_clip": True,
+                         **({"deferred": "hidden: comes back when the say is accepted"}
+                            if _is_hidden(lane, fid, st) else {})}
         with _lock:
-            _look_held[lane] = msg
-            live = _live
+            st.look_held[lane] = msg
+            live = st.live
         return 200, {"held": True, "id": fid or None, "all": msg["all"], "lane": lane,
                      "live_lane": live, "reason": "off_lane",
                      "next": "HELD — it focuses your frame when he switches to your lane, "
                              "before your held clip."}
 
-    def _cue(self, payload: dict, lane: str) -> tuple[int, dict]:
+    def _cue(self, payload: dict, lane: str, st: CanvasState | None = None) -> tuple[int, dict]:
         """One clip's worth of highlights, sent as ONE event.
 
         The schedule runs in the page, not here: N separately-timed messages
         would put the network jitter inside the sentence, and a CLI that slept
         for the length of its own clip could not listen while it spoke.
         """
+        st = st or state()
         if payload.get("cancel"):
             with _lock:
-                _armed.pop(lane, None)
+                st.armed.pop(lane, None)
             msg = {"cancel": True, "lane": lane}
             return 200, {"ok": True, "cancelled": True, "lane": lane,
-                         "delivered_to": publish("cue", msg)}
+                         "delivered_to": _publish(st, "cue", msg)}
+        if closed_since(lane, payload.get("said_at"), st):
+            return 200, {"ok": True, "closed_since": True, "lane": lane, "delivered_to": 0}
 
         text = str(payload.get("text") or "")
         if not text:
@@ -992,6 +1873,9 @@ class Handler(BaseHTTPRequestHandler):
 
         plan = cue_schedule(text, payload.get("words"), payload.get("seconds"))
         msg = {"marks": plan["marks"], "timing": plan["timing"], "lane": lane}
+        if payload.get("clip"):
+            msg["clip"] = str(payload["clip"])   # the page starts the marks when this clip starts playing
+        _keep_cue_fresh(msg, lane, st)
 
         # ARMED: the schedule is set but the clock does not start until this lane
         # goes live. That is the held-clip case — a background agent's clip plays
@@ -1006,21 +1890,22 @@ class Handler(BaseHTTPRequestHandler):
             # live at the moment the schedule starts.
             if payload.get("look"):
                 msg["look"] = str(payload["look"])
+                _is_frame(lane, msg["look"], st)   # a file not rendered yet is rendered before the cue
             with _lock:
-                _armed[lane] = msg
+                st.armed[lane] = msg
             out = {"ok": True, "armed": True, "lane": lane,
-                   "delivered_to": publish("cue", msg), **plan,
+                   "delivered_to": _publish(st, "cue", msg), **plan,
                    "lead_ms": msg["lead_ms"],
                    "note": "fires when lane %r goes live, after lead_ms" % lane}
             return 200, out
 
-        out = {"ok": True, "delivered_to": publish("cue", msg), **plan, "lane": lane}
+        out = {"ok": True, "delivered_to": _publish(st, "cue", msg), **plan, "lane": lane}
 
         # Same referent check `point` makes, once per mark. The server only knows
         # about FRAMES — a selector naming something inside one is resolved in the
         # page and skipped there if it misses, exactly as a plain `point` does.
-        frames = _lanes.get(lane, {})
-        vp = _viewport.get(lane) or {}
+        frames = st.lanes.get(lane, {})
+        vp = st.viewport.get(lane) or {}
         offscreen = set(vp.get("offscreen") or [])
         warnings = []
         for mk in plan["marks"]:
@@ -1032,6 +1917,9 @@ class Handler(BaseHTTPRequestHandler):
                                 % sel)
             elif sel in frames:
                 mk["frame"] = True
+            inside = _anim_inside(str(mk.get("selector") or ""), lane, st)
+            if inside:
+                mk["inside"] = inside
         if warnings:
             out["warnings"] = warnings
         return 200, out
@@ -1046,26 +1934,32 @@ class Handler(BaseHTTPRequestHandler):
 _ops = Handler.__new__(Handler)
 
 
-def apply(path: str, payload: dict) -> tuple[int, dict]:
-    """One canvas operation by route (`/frame`, `/point`, `/switch`, …). Pure w.r.t. HTTP:
-    mutates the canvas state, fans an SSE event through `publish`, and returns `(status, body)`."""
-    return _ops.apply(path, payload)
+def apply(path: str, payload: dict, session: str | None = None) -> tuple[int, dict]:
+    """One canvas operation by route (`/frame`, `/point`, `/switch`, …) on one session's canvas
+    (absent = the default). Pure w.r.t. HTTP: mutates that canvas, fans an SSE event to the browsers
+    showing it, and returns `(status, body)`."""
+    return _ops.apply(path, payload, state(session))
 
 
-def run_batch(payload: dict) -> list[dict]:
+def run_batch(payload: dict, session: str | None = None) -> list[dict]:
     """Many operations in order; one failure returns its error in place and the rest still run."""
-    return _ops._batch(payload)
+    return _ops._batch(payload, state(session))
 
 
 def serve(port: int = DEFAULT_PORT, verbose: bool = False,
           fresh: bool = False, follow: bool = True,
-          session: str = "dev") -> None:
-    """Run until interrupted. Binds loopback only — nothing else can reach it."""
-    global _follower, _session
-    _session = session  # spec 015: the log a human draw surfaces its canvas turn into (AC4)
+          session: str | None = None) -> None:
+    """Run until interrupted. Binds loopback only — nothing else can reach it.
+
+    The STANDALONE canvas holds one session, kept in the default slot so its routes need no
+    `session` parameter."""
+    global _follower
+    session = session or default_session()
+    st = state()
+    st.session = session  # spec 015: the log a human draw surfaces its canvas turn into (AC4)
     # spec 022: the lane folders under sessions/<session>.canvas/, watched. `--fresh` starts empty
     # WITHOUT destroying what is on disk — "not today's canvas", not "throw the canvas away".
-    restored = start_folder(session, fresh=fresh)
+    restored = start_folder(session, fresh=fresh, st=st)
 
     # Soft: if there is no voice tunnel, this finds nothing, says so in
     # `status`, and never mentions it again.
@@ -1080,9 +1974,9 @@ def serve(port: int = DEFAULT_PORT, verbose: bool = False,
     # so the agent never has to remember which one it started.
     STATE_FILE.write_text(json.dumps({"port": port, "url": url, "started": time.time()}))
     print(json.dumps({"serving": url, "port": port, "page_version": PAGE_VERSION,
-                      "canvas_dir": str(_store.root),
+                      "canvas_dir": str(st.store.root),
                       "restored_frames": restored,
-                      "restored_lanes": sorted(_lanes)}), flush=True)
+                      "restored_lanes": sorted(st.lanes)}), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

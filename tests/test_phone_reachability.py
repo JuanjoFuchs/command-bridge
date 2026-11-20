@@ -134,13 +134,17 @@ def test_a_proxy_can_be_asserted_when_it_cannot_be_detected(monkeypatch):
     """`tailscale serve`, cloudflared and reverse proxies have no local API to ask. The operator
     always knows; the tool never can. So it can be said, once, and persisted."""
     monkeypatch.setenv("COMMAND_BRIDGE_PUBLIC_URL", "https://box.tail1234.ts.net")
+    # ...and since 2026-11-14 it is CHECKED, live, by the server: the claim is ready only while the front answers
+    # (mizar: ready true with Tailscale down). The other cases are tests/test_phone_live_front.py.
+    import time
+    seen = {"url": "https://box.tail1234.ts.net", "ok": True, "at": time.time()}
 
-    verdict = cli._phone_reachability("127.0.0.1", 8765)
+    verdict = cli._phone_reachability("127.0.0.1", 8765, front_check=seen)
 
     assert verdict["ready"] is True
     assert verdict["url"] == "https://box.tail1234.ts.net"
-    assert "NOT VERIFIED" in verdict["why"], (
-        "an asserted fact must not be reported in the same voice as a measured one"
+    assert "answered /health" in verdict["why"], (
+        "an asserted fact is reported with how it was checked, not in the voice of a guess"
     )
 
 

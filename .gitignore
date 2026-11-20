@@ -1,5 +1,11 @@
 # Secrets
 .env
+# The user's app registry (frame apps, retired 11-19): commands that run on this machine, his to set
+/apps.json
+# Live frames' pins and the verified copies their actions run from (COMMAND_BRIDGE_LIVE_HOME; a checkout's root by
+# default): what lets a folder's code run on his machine, never a commit's to carry
+/live-pins.json
+/live-run/
 
 # Python
 __pycache__/

@@ -88,8 +88,9 @@ def _recognizer(monkeypatch, tmp_path, cuda_ok):
     monkeypatch.setattr(asr, "_add_cuda_dll_dirs", lambda: 0)
     monkeypatch.setattr(asr, "_sherpa_has_cuda", lambda: True)
     r = asr.Recognizer.__new__(asr.Recognizer)
-    r._model, r._hotwords = None, ""
+    r._model, r._biased = None, False
     r.provider_effective, r.provider_note = None, None
+    r._provider_override = None
     return r, fake
 
 

@@ -18,16 +18,16 @@ def test_roles_are_read_by_name_from_the_roster(monkeypatch, tmp_path):
     """The card shows each agent's role (JJ, 2026-10-05), from the same roster file."""
     roster = tmp_path / "roster.json"
     roster.write_text(json.dumps({"agents": {
-        "rigel": {"hue": "#7fae2e", "role": "reviewer"}, "nobody": {"hue": "#000"}}}), encoding="utf-8")
+        "rigel": {"hue": "#7fae2e", "role": "life-admin"}, "nobody": {"hue": "#000"}}}), encoding="utf-8")
     monkeypatch.setenv("COMMAND_BRIDGE_ROSTER", str(roster))
-    assert config.lane_roles() == {"rigel": "reviewer"}
+    assert config.lane_roles() == {"rigel": "life-admin"}
     roster.write_text("{broken", encoding="utf-8")
     assert config.lane_roles() == {}
 
 
 def test_the_roster_can_live_in_a_markdown_note(monkeypatch, tmp_path):
-    """JJ keeps the roster written down once, in a markdown note, as a ```json block."""
-    note = tmp_path / "example-roster.md"
+    """JJ keeps the roster written down once, in one of his notes, as a ```json block."""
+    note = tmp_path / "Roster.md"
     note.write_text("# Roster\n\nprose\n\n```json\n"
                     + json.dumps({"agents": {"magnus": {"hue": "#3b6fe0"}}})
                     + "\n```\n\nmore prose\n", encoding="utf-8")

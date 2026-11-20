@@ -1,0 +1,86 @@
+{
+ "mermaid-11.17.2": {
+  "package": "mermaid",
+  "version": "11.17.2",
+  "license": "MIT",
+  "files": {
+   "LICENSE": "ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80",
+   "mermaid.min.js": "581ed7d74bd9048d0e3a91363927d72ef22942d7722546b27f7cc29e35390eb8"
+  }
+ },
+ "highlightjs-11.12.0": {
+  "package": "@highlightjs/cdn-assets",
+  "version": "11.12.0",
+  "license": "BSD-3-Clause",
+  "files": {
+   "LICENSE": "6c081431591d9df696c82dc598fe1423765b8a299b200ed00b281afd0f64c490",
+   "github-dark.min.css": "9f208d022102b1d0c7aebfecd8e42ca7997d5de636649d2b31ea63093d809019",
+   "github.min.css": "3a9a5def8b9c311e5ae43abde85c63133185eed4f0d9f67fea4b00a8308cf066",
+   "highlight.min.js": "8ab71eb09c51f501e5e25157d9cff100e46cc29bcbfc744d0b746d451fca7f53"
+  }
+ },
+ "marked-14.1.4": {
+  "package": "marked",
+  "version": "14.1.4",
+  "license": "MIT",
+  "files": {
+   "LICENSE.md": "8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c",
+   "marked.min.js": "0a0fbf5ea62f007e7ede02d6f75b4eb142ee8acb310cd957ed566af3304c0bcc"
+  }
+ },
+ "vega-5.33.1": {
+  "package": "vega",
+  "version": "5.33.1",
+  "license": "BSD-3-Clause",
+  "files": {
+   "LICENSE": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8",
+   "vega.min.js": "463f3db6a40b20e9747b4ed38f37ed0add508838f9141b1cf8366784b07b30c8"
+  }
+ },
+ "vega-lite-5.23.0": {
+  "package": "vega-lite",
+  "version": "5.23.0",
+  "license": "BSD-3-Clause",
+  "files": {
+   "LICENSE": "f618900fd0d64046963b29f40590cdd1e341a2f41449f99110d82fd81fea808c",
+   "vega-lite.min.js": "58c27358e26f2d319cf62f45bc17a4c8362f08645001df2ec8d341eee4097c7f"
+  }
+ },
+ "vega-embed-6.29.0": {
+  "package": "vega-embed",
+  "version": "6.29.0",
+  "license": "BSD-3-Clause",
+  "files": {
+   "LICENSE": "32df67148f0fc3db0eb9e263a7b75d07f1eb14c61955005a4a39c6918d10d137",
+   "vega-embed.min.js": "12d02acfbe3ec59ef9a37dd4822a2e04e2961b5bbb671bbe661d2221715b99da"
+  }
+ },
+ "iconify-logos-1.2.19": {
+  "package": "@iconify-json/logos",
+  "version": "1.2.19",
+  "license": "CC0-1.0",
+  "files": {
+   "LICENSE.txt": "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673",
+   "icons.json": "318ec92512431158879843ad2469f2ccafa274374aaa70f761ca1a9a5fd10586"
+  }
+ },
+ "iconify-mdi-1.2.3": {
+  "package": "@iconify-json/mdi",
+  "version": "1.2.3",
+  "license": "Apache-2.0",
+  "files": {
+   "LICENSE": "3bae6305bcaa6d10219b999f65c342034c2d40b1c0e8567fa08605e73ccba829",
+   "icons.json": "f38bcea6e945f01004384c1dbb66ddb2a538d81b7f6af3cf6b95fc603603833a",
+   "LICENSE-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  }
+ },
+ "iconify-simple-icons-1.2.101": {
+  "package": "@iconify-json/simple-icons",
+  "version": "1.2.101",
+  "license": "CC0-1.0",
+  "files": {
+   "LICENSE.md": "9046848b63a5c92bff14e4accca80bd987e0623b74adf9226ce5198d312b79d5",
+   "icons.json": "b349ae46935e208a8f400a9fb04e9e57f2432cf68bf75454440bf385e5b8755c"
+  }
+ }
+}

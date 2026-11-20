@@ -26,7 +26,8 @@ nobody else, until he switches again.
 
 **The purpose is bandwidth**, which is this project's stated *why* (Voice Tunnel: *"I am trying
 to increase the bandwidth between me, my intent, my ideas, and my agents"*). Today he can only talk to
-one agent at a time and the others are idle while he does.
+one agent at a time and the others are idle while he does. JJ, 2026-08-21: *"I am on a critical need of
+increasing my intent per minute."*
 
 ## JJ's design, verbatim (dictated 2026-08-21, stitched from eight consecutive turns)
 
@@ -107,7 +108,7 @@ it has crossed into the anti-goal and the design is wrong, not the anti-goal.
 alone he can already hold two conversations from one microphone, with the existing page, because voice is
 the switch and the transcript is already shared. FR6–FR8 are a second slice.
 
-⚠ **This spec is too big for one session as a whole** (the spec-writing rules); the
+⚠ **This spec is too big for one session as a whole** (one spec, one session); the
 implementer should split it at that seam rather than starting everywhere.
 
 **Split taken:** **Slice A = FR1–FR5 + FR9** (routing, CLI, server, turn schema — no page changes).
@@ -183,6 +184,14 @@ switches a lane.
 | scores < 0.55 against **every** lane | stay on `current` — it is just the next word of a sentence |
 | scores ≥ 0.55, and the **strict top scorer is `current`** | stay on `current` — a mangled form of the name already live changes nothing |
 | scores ≥ 0.55, top scorer is **not** `current` (or ties) | **REFUSE.** No lane. `addressed: false`, `lane: null`, `reason: "ambiguous:<candidates>"`. Not delivered to anyone, and audibly signalled |
+
+> **Amended in Command Bridge, 2026-10-28: the last row refuses only a BARE call** (greeting + the token,
+> nothing after). With words after the token the utterance is a sentence, and refusing it delivered it to
+> nobody: the cost the table assumed was "one repeat", and in use it was the sentence. 18 turns were
+> logged `ambiguous`, 9 of them sentences, among them a 54 s reply opening "Hi Roger" (turn 14917; JJ:
+> *"I replied and for some reason it didn't recognize it. Check the turns."*). A sentence now stays on
+> `current`, addressed, and the turn carries `near: [<candidates>]` so that agent can see he may have
+> meant someone else. The switch rule is unchanged: still exact names only.
 
 **Why refusal and not a best guess:** the two errors are not symmetrical and the metaspec is right about
 the asymmetry. A refusal costs one repeat. A mis-switch puts an instruction into an agent's context where
@@ -595,6 +604,6 @@ harness that proves it started no server.
   open question this spec closes.
 - `specs/007` — the refusal machinery and the loop the tool now enforces; FR9 extends its surface.
 - `specs/005` — the one wait gated on speech, which `watch --lane` must not break.
-- the voice operating guide (not in this repo) — the standing rules for how an agent behaves in a session, all of which become
+- The agent-facing operating rules — the standing rules for how an agent behaves in a session, all of which become
   per-lane rules.
 - `ai-docs/reference/turn-log.md` — the cursor contract the `lane` filter extends.

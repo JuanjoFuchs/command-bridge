@@ -113,6 +113,42 @@ def test_a_click_shorter_than_the_minimum_is_discarded():
     assert out is None
 
 
+def _feed_until_done(b, sr, seconds=3.0):
+    out = None
+    for _ in range(int(seconds / 0.1)):
+        out = b.feed(_silence(int(sr * 0.1)))
+        if out is not None:
+            break
+    return out
+
+
+def test_soft_speech_after_a_long_quiet_stretch_is_kept():
+    """JJ, 2026-10-27 12:02: "Somehow the transcription didn't pick that up." Turn 16295 closed on a
+    pause ("But it has to"); his next words began 9 s later and never reached ASR. The discard test
+    averaged energy over the WHOLE buffer, silent run-up included, so soft speech after a quiet stretch
+    read as noise. Spec 027 fixed the same averaging for pieces (`has_speech`); this is the turn."""
+    b = asr.UtteranceBuffer()
+    sr = config.TARGET_SR
+    for _ in range(90):
+        b.feed(_speech(int(sr * 0.1), level=0.0008, seed=1))   # 9 s of a quiet room
+    b.feed(_speech(int(sr * 2.0), level=0.012, seed=2))        # 2 s of soft speech
+    out = _feed_until_done(b, sr)
+    assert out is not None, "two seconds of speech must not be discarded for the silence before it"
+    samples, _, _ = out
+    assert len(samples) < sr * 4, "and the run-up is still trimmed off what ASR gets"
+
+
+def test_a_click_after_a_long_quiet_stretch_is_still_discarded():
+    """The guard the change must keep: the length test also measured the run-up, so a click after a
+    quiet stretch only failed the averaged-energy test. Both now measure the speech span alone."""
+    b = asr.UtteranceBuffer()
+    sr = config.TARGET_SR
+    for _ in range(90):
+        b.feed(_silence(int(sr * 0.1)))
+    b.feed(_speech(int(sr * 0.05)))                             # a 50 ms click
+    assert _feed_until_done(b, sr) is None
+
+
 def test_flush_emits_a_pending_utterance():
     b = asr.UtteranceBuffer()
     b.feed(_speech(config.TARGET_SR))

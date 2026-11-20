@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Spec 047: the icon's background, a navy a shade above the page's near-black, so the icon
+         still has an edge on a black home screen. -->
+    <color name="ic_launcher_bg">#0B1220</color>
+    <!-- Spec 048: the page's background (shell.html), so the starting window and the cover are the
+         colour the page will be, with nothing old and nothing of the other theme flashing first. -->
+    <color name="page_bg">#E7E9E7</color>
+</resources>

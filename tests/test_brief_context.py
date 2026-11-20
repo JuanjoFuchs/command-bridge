@@ -61,6 +61,47 @@ def test_briefs_pending_reads_only_this_lane():
     assert cli._briefs_pending(None, "magnus") == 0
 
 
+class _WS:
+    """A page socket that records what it was sent."""
+    def __init__(self):
+        self.sent = []
+
+    async def send_json(self, payload):
+        self.sent.append(payload)
+
+
+def _with_page(st, *lanes):
+    for n in lanes:
+        st.lanes.add(n)
+    ws = _WS()
+    st.clients.add(ws)
+    return ws
+
+
+def test_a_brief_tells_the_page_who_briefed_whom_and_nothing_else(monkeypatch, tmp_path):   # 060 FR2
+    st = _state(monkeypatch, tmp_path)
+    ws = _with_page(st, "magnus", "dexter")
+    _call(server.handle_brief, st, {"lane": "dexter", "text": "[from magnus] draft the caption"})
+    briefs = [m for m in ws.sent if m.get("type") == "brief"]
+    assert briefs == [{"type": "brief", "from": "magnus", "to": "dexter"}]   # never the text
+
+
+def test_an_explicit_sender_wins_over_the_prefix(monkeypatch, tmp_path):                     # 060 FR2
+    assert server.brief_sender({"from": "phoenix"}, "[from magnus] x") == "phoenix"
+    assert server.brief_sender({}, "  [FROM bellatrix] done") == "bellatrix"
+    assert server.brief_sender({}, "no prefix here") is None
+
+
+def test_a_brief_from_nobody_known_draws_nothing(monkeypatch, tmp_path):                     # 060 FR2
+    st = _state(monkeypatch, tmp_path)
+    ws = _with_page(st, "magnus", "dexter")
+    _call(server.handle_brief, st, {"lane": "dexter", "text": "no sender"})
+    _call(server.handle_brief, st, {"lane": "dexter", "text": "[from stranger] hi"})
+    _call(server.handle_brief, st, {"lane": "dexter", "text": "[from dexter] to myself"})
+    assert [m for m in ws.sent if m.get("type") == "brief"] == []
+    assert st.snapshot()["lane_briefs_pending"] == {"dexter": 3}   # still delivered to the agent
+
+
 def test_brief_requires_text(capsys):
     args = types.SimpleNamespace(text=None, file=None, session="dev", lane="magnus")
     assert cli.cmd_brief(args)["code"] == "empty"

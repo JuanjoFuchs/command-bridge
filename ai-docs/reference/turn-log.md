@@ -8,15 +8,23 @@ read_before: changing the turn schema, watch semantics, or anything that appends
 # Turn log and cursor contract
 
 One JSONL file per session at `<COMMAND_BRIDGE_DIR>/<session>.jsonl`, one turn per line. The server appends;
-readers read. Single writer, many readers, line-buffered append — safe without locking.
+readers read. The default session is `main` (`config.DEFAULT_SESSION`); `dev`, its name before spec 059,
+is an alias, and the first `serve` renames every `dev.*` file and folder to `main.*` once — ids and
+cursors unchanged, refusing rather than overwriting an existing `main.*`. Turns logged before the
+rename keep `"session": "dev"` inside them; nothing reads that field back. Single writer, many readers, line-buffered append — safe without locking.
 
 ## Schema
 
 ```json
-{"id": 0, "session": "dev", "t_start": 1.24, "t_end": 3.90,
+{"id": 0, "session": "main", "t_start": 1.24, "t_end": 3.90,
  "text": "hey claude what is the status", "addressed": true, "lane": "claude",
  "final": true, "wall": "2026-07-28T17:44:02-04:00"}
 ```
+
+That is the record ON DISK. What `watch`, `turns` and a refused `say` hand an agent is slimmer
+(spec 061 FR6): `{id, text, at}` (`at` = the local HH:MM:SS of `wall`), plus `reason` when it is not
+the routine `wake`, `lane` when it is not the caller's, `speaker`, and `addressed`/`final` only when
+false. `turns --full` returns the record as written.
 
 - **`id`** — int, monotonic per session, 0-based. **This is the cursor.**
 - **`addressed`** — did the wake gate consider this turn directed at the agent? The agent
@@ -59,6 +67,20 @@ of agents in the room.
 **The single-waiter rule is per LANE, not per session.** Two waits on the same lane still race for
 the same turns and one cursor still falls behind, so that is refused. Two waits on *different*
 lanes are the normal case here and both run.
+
+## A restart does not end a watch
+
+Because the log is on disk and the cursor is the contract, a server restart is not news to the
+agent (JJ, 2026-10-27: *"I don't know if a graceful restart should resolve the watches from all the
+agents. What would be the reason behind that?"*). When the server goes away mid-wait, `watch` waits
+for it to come back on the same port and token, re-registers with the same `watch_id` from its
+current cursor, and keeps waiting — so no turn is lost or returned twice across it. A new server
+process is recognised either by a refused connection or, when the outage fell between two looks, by
+the boot time its `/status` implies (`now - uptime_s`). A `stop --restart` is ridden for the watch's
+whole remaining wait; an unannounced outage for `WATCH_CRASH_GRACE_S`. The ways out are `server_down`
+(never came back), `server_moved` (came back on another port or token — not followed silently) and a
+plain `stop` (runtime file removed → `no_server`). Control differences are ignored for
+`WATCH_RESTART_SETTLE_S` while the page reconnects.
 
 ## Why a log and not a blocking call
 

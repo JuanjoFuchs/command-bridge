@@ -16,7 +16,34 @@ class PrimitivesTest {
         assertEquals(1, h.getInt("protocol"))
         assertEquals("0.8.0", h.getString("app"))
         val ops = (0 until h.getJSONArray("ops").length()).map { h.getJSONArray("ops").getString(it) }
-        assertEquals(listOf("audio", "notify", "notify_cancel", "awake"), ops)
+        // Spec 047 `unread`, spec 049 `paths`: an older server never sends either.
+        assertEquals(listOf("audio", "notify", "notify_cancel", "awake", "unread", "paths"), ops)
+    }
+
+    @Test fun anUnreadCountParses() {                                       // spec 047 AC3
+        val d = Primitives.parse(j("""{"type":"native","op":"unread","lane":"magnus","count":2,
+            "title":"Magnus · 2 waiting","text":"the build is green","color":"#4f9dff","alert":true}"""))
+        assertEquals(Primitives.Directive.Unread("magnus", 2, "Magnus · 2 waiting", "the build is green",
+            "#4f9dff", alert = true), d)
+        // count 0 clears; a missing colour is none; no lane is no directive.
+        assertEquals(Primitives.Directive.Unread("kepler", 0, "", "", null, alert = false),
+            Primitives.parse(j("""{"type":"native","op":"unread","lane":"kepler","count":0,"color":null}""")))
+        assertNull(Primitives.parse(j("""{"type":"native","op":"unread","count":3}""")))
+    }
+
+    @Test fun eachLaneHasItsOwnUnreadNotification() {                       // spec 047 AC3
+        assertEquals("unread:magnus", Primitives.unreadTag("magnus"))
+        assertTrue(Primitives.unreadTag("magnus") != Primitives.unreadTag("kepler"))
+    }
+
+    @Test fun thePathsDirectiveKeepsOnlyValidPaths() {                      // spec 049 AC3
+        val d = Primitives.parse(j("""{"type":"native","op":"paths","paths":[
+            {"kind":"tailscale","url":"https://pc.tail1.ts.net"},
+            {"kind":"lan","url":"http://192.168.1.169:8765"},
+            {"kind":"ngrok","url":"http://evil.example"},
+            {"kind":"lan","url":"http://8.8.8.8:8765"}]}""")) as Primitives.Directive.PathsUpdate
+        assertEquals(listOf(AppPath("lan", "http://192.168.1.169:8765"), AppPath("tailscale", "https://pc.tail1.ts.net")),
+            d.paths)
     }
 
     @Test fun drivenOnlyWhenTheAckSaysSo() {
@@ -60,6 +87,24 @@ class PrimitivesTest {
         // Equal reports compare equal: the service sends only on a change.
         assertEquals(Primitives.Report(true, listOf(2), false, false, null, null),
             Primitives.Report(true, listOf(2), false, false, null, null))
+    }
+
+    @Test fun theReportCarriesTheNetworkTransportOrNull() {
+        // heard_via (JJ 2026-11-15: "Over the internet or the Wi-Fi"): the server reads `network`.
+        val on = Primitives.Report(false, listOf(2), true, true, 2, null, network = "wifi").toJson()
+        assertEquals("wifi", on.getString("network"))
+        val off = Primitives.Report(false, listOf(2), true, true, 2, null).toJson()
+        assertTrue("no transport known is sent as null, never guessed", off.isNull("network"))
+        // A transport change alone is a change, so it is sent.
+        assertTrue(Primitives.Report(false, listOf(2), true, true, 2, null, "wifi") !=
+            Primitives.Report(false, listOf(2), true, true, 2, null, "cellular"))
+    }
+
+    @Test fun theTransportIsNamedOnlyFromWhatAndroidReports() {
+        assertEquals("wifi", Primitives.transportName(wifi = true, cellular = true, ethernet = false))
+        assertEquals("cellular", Primitives.transportName(wifi = false, cellular = true, ethernet = false))
+        assertEquals("ethernet", Primitives.transportName(wifi = false, cellular = false, ethernet = true))
+        assertEquals(null, Primitives.transportName(wifi = false, cellular = false, ethernet = false))
     }
 
     @Test fun aSplitDirectiveReleasesBeforeItAcquires() {

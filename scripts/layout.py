@@ -52,9 +52,59 @@ VIEWPORTS = [
     ("desktop",                         1280, 900),
 ]
 
-# Build rows exactly as `addRow` does — a .row is a TWO-COLUMN grid (3.5rem tag | 1fr text), so a
-# fixture with a single span drops the text into the 3.5rem column and wraps it one word per
-# line. That inflates every height and measures a page nobody will ever see.
+# THE TRANSCRIPT FIXTURE IS SERVED AS THE PAGE'S OWN `/history`. It used to be appended to #log by
+# POPULATE, 700 ms after load. But the page rebuilds #log from `/history` on every socket connect
+# (`loadHistory` removes every .row first), so whenever the connect and fetch landed after POPULATE
+# the fixture was wiped, and MEASURE read `rows[-1]` of nothing: the 740x360 crash of 2026-11-10
+# ("Cannot read properties of undefined (reading 'getBoundingClientRect')"). Served this way, the
+# page's own `addRow` draws the rows (the real two-column grid), a later rebuild redraws the same
+# rows, and `main` waits for them instead of for a fixed delay.
+_SAID = [
+    ("you", "what is the status of the deploy right now"),
+    ("agent", "That is running clean. 225 tests, no failures, and the tunnel is up."),
+]
+
+
+def _history_row(i: int) -> dict:
+    """Row `i` in the shape the server's `/history` sends and `loadHistory` reads."""
+    who, text = _SAID[i % 2]
+    wall = f"2026-01-01T00:00:{i:02d}"
+    if who == "you":
+        return {"key": f"t:{i}", "from": "you", "id": i, "text": text, "lane": None,
+                "addressed": True, "wall": wall}
+    return {"key": f"c:fixture-{i}", "from": "agent", "text": text, "lane": None, "wall": wall}
+
+
+FIXTURE_HISTORY = [_history_row(i) for i in range(12)]
+
+
+# THE DEVICE PICKERS COME FROM THE PAGE'S OWN DECISION. POPULATE used to unhide a picker by hand, but
+# the page's `refreshDevices("attach")` (enumerateDevices, applySink, applyPills) re-hides it from the
+# real devices whenever it finishes, and headless Chromium has none. On a fresh browser's cold media
+# stack it finished after POPULATE, so the first case of every run reported no picker (2026-11-12).
+# Now `enumerateDevices` is answered with this fixture and `pillsView` decides, the same answer on
+# every re-run. `grouped`: two headsets whose halves share a groupId, so the one combined pill shows.
+# `split`: devices with no groupId, so the separate pickers show; a phone (under 480px) gets one
+# output, because it cannot route audio per page and so has no output picker.
+def device_fixture(layout_name: str, width: int) -> list:
+    def dev(kind, did, label, group=""):
+        return {"kind": kind, "deviceId": did, "groupId": group, "label": label}
+    if layout_name == "grouped":
+        return [dev("audioinput", "hs-in", "Headset (WH-1000XM4)", "g-hs"),
+                dev("audioinput", "card-in", "Microphone Array (Realtek(R) Audio)", "g-card"),
+                dev("audiooutput", "hs-out", "Headset (WH-1000XM4)", "g-hs"),
+                dev("audiooutput", "card-out", "Speakers (Realtek(R) Audio)", "g-card")]
+    outs = [dev("audiooutput", "hp-out", "Headphones (Realtek(R) Audio)")]
+    if width >= 480:
+        outs.append(dev("audiooutput", "spk-out", "Speakers (Realtek(R) Audio)"))
+    return [dev("audioinput", "hs-mic", "Headset Microphone (Realtek(R) Audio)"),
+            dev("audioinput", "array-mic", "Microphone Array (Realtek(R) Audio)")] + outs
+
+
+# What `main` waits for before measuring: the picker the fixture should make the page show.
+PICKER_SHOWN = {"grouped": "() => !document.getElementById('devpick').hidden",
+                "split": "() => !document.getElementById('micpick').hidden"}
+
 POPULATE = """([layout, laneCount, sharing]) => {
   const log = document.getElementById('log');
   // THE LANE STRIP, when the fixture asks for it (spec 012). It is `hidden` below two agent lanes,
@@ -63,7 +113,10 @@ POPULATE = """([layout, laneCount, sharing]) => {
   // handler rather than by writing chips, so what gets measured is what the painter produces.
   if (laneCount >= 2) {
     const names = ['claude', 'codex', 'grok'].slice(0, laneCount);
-    window.__voiceTunnel.deliver({ type: 'ready', lanes: names, lane: names[0],
+    // `default_lane` is the live lane: the fixture's history rows carry no lane, so they fall on the
+    // default lane, and the transcript shows only the live lane's rows (spec 026). Without this every
+    // row was hidden in the lanes and meet cases and the newest-row check measured 0.
+    window.__voiceTunnel.deliver({ type: 'ready', lanes: names, lane: names[0], default_lane: names[0],
       broadcast: 'everyone',
       // The WORST case on purpose: one lane holding a two-digit count and another mid-work, so the
       // row is measured at its widest and tallest rather than at rest.
@@ -71,58 +124,20 @@ POPULATE = """([layout, laneCount, sharing]) => {
       lane_states: { [names[1]]: 'synthesizing' } });
   }
   document.getElementById('mute').setAttribute('aria-checked', 'false');
-  // TWO LAYOUTS, AND EXACTLY ONE OF THEM IS EVER ON SCREEN. `grouped` is the normal case: one
-  // pill for one physical device, because `enumerateDevices()` reports the two halves of a headset
-  // under a shared `groupId`. `split` is the fallback for platforms that group badly — and it is
-  // the WIDER arrangement, so both are measured rather than assuming the narrow one is worse.
-  //
-  // `hidden` lives on the WRAPPER, not the select. The pill is a <label> carrying the glyph that
-  // says which direction it points, and unhiding the select alone leaves the control collapsed to
-  // zero height. `pillsShown` below is the assertion that was missing for exactly that: nothing
-  // used to check that the thing being measured was actually on the page.
-  const show = (wrap, sel, text) => {
-    document.getElementById(wrap).hidden = false;
-    document.getElementById(sel).innerHTML = '<option>' + text + '</option>';
-  };
-  if (layout === 'grouped') {
-    show('devpick', 'dev', 'Headset (WH-1000XM4)');
-  } else {
-    show('micpick', 'mic', 'Headset Microphone (Realtek(R) Audio)');
-    // THE OUTPUT PICKER ONLY EXISTS WHERE THE PLATFORM CAN ROUTE AUDIO PER PAGE, which is never
-    // Android — `setSinkId` is unavailable there, so the page does not render a control it cannot
-    // honour. A phone therefore shows one pill and a desktop shows two, and the fixture reproduces
-    // that split rather than asserting one layout everywhere: forced into 360px, four controls wrap
-    // the two switches onto separate lines and fail `switchesSameRow` — a true measurement of a
-    // situation the target device cannot reach, which is the least useful kind of red.
-    if (window.innerWidth >= 480) {
-      show('spkpick', 'spk', 'Headphones (Realtek(R) Audio)');
-      // The page grants the wider cluster from `applyPills`, keyed on both pills being visible.
-      // The fixture is faking that visibility, so it has to fake the consequence too — otherwise
-      // this measures a two-pill row inside the one-pill width, which the page never renders.
-      document.getElementById('controls').classList.add('split');
-    }
-  }
-  const said = [
-    ['me', 'what is the status of the deploy right now'],
-    ['claude', 'That is running clean. 225 tests, no failures, and the tunnel is up.'],
-  ];
-  for (let i = 0; i < 12; i++) {
-    const [who, text] = said[i % 2];
-    const d = document.createElement('div');
-    d.className = 'row' + (who === 'claude' ? ' claude' : ' addressed');
-    const tag = document.createElement('span');
-    tag.className = 'tag'; tag.textContent = who;
-    const body = document.createElement('span');
-    body.textContent = text;
-    d.appendChild(tag); d.appendChild(body);
-    log.appendChild(d);
-  }
+  // TWO LAYOUTS, AND EXACTLY ONE OF THEM IS EVER ON SCREEN: `grouped` (one pill for one physical
+  // device) and `split` (the wider fallback). Neither is set here any more: the page shows the
+  // pickers itself from `device_fixture`, which `main` hands it as `enumerateDevices`, and its own
+  // `applyPills` also grants the wider two-pill cluster. `pillsShown` still catches a case that
+  // measured no picker at all.
+  // The transcript rows are not built here: they are FIXTURE_HISTORY, drawn by the page from /history.
   // THE MEETING LAYOUT (spec 016), when the fixture asks for it: `body.sharing` on a wide screen
   // reflows to the canvas-left / lanes-over-transcript-right grid. Set directly here (a lane count of
   // >= 2 is required, so the lane stack — not the solo orb — is what lands in the right column). The
   // SSE that normally toggles this is stubbed in this harness, so the class is ours to own.
+  // In the FLEET HOME (spec 021) the page sets `sharing` itself for any lane count, so removing it
+  // measured a state the page never renders. Only a page outside the fleet has the class removed.
   if (sharing) document.body.classList.add('sharing');
-  else document.body.classList.remove('sharing');
+  else if (!document.body.classList.contains('fleet')) document.body.classList.remove('sharing');
   log.scrollTop = log.scrollHeight;
 }"""
 
@@ -138,9 +153,31 @@ MEASURE = """() => {
   };
   const log = document.getElementById('log');
   const rows = log.querySelectorAll('.row');
-  const last = rows[rows.length - 1].getBoundingClientRect();
+  // No rows is a FINDING (`problems()` reports it), never a TypeError that ends the whole sweep.
+  const last = rows.length ? rows[rows.length - 1].getBoundingClientRect() : null;
   const lb = log.getBoundingClientRect();
-  const ub = document.getElementById('mute').getBoundingClientRect();
+  // THE TAP AREA, NOT THE DRAWN BOX (JJ, 2026-11-17 11:56:53: "make the spot you can tap bigger without
+  // changing how they look"). Down a vertical line through the control's centre, how many px a tap lands on
+  // it: the browser's own hit test, then the page's own rule for its row of dots (wvBandHit) where the hit is
+  // the row itself. A control drawn 36px with a 44px tap area passes; a 36px one with none fails.
+  const tapHeight = (el) => {
+    if (!el) return 0;
+    const b = el.getBoundingClientRect();
+    if (!b.width || !b.height) return 0;
+    const x = b.left + b.width / 2, cy = b.top + b.height / 2;
+    const vt = window.__voiceTunnel || {};
+    const band = document.body.classList.contains('wvband') && typeof vt.wvBandHit === 'function';
+    let n = 0;
+    for (let y = Math.floor(cy - 40); y <= Math.ceil(cy + 40); y++) {
+      const hit = document.elementFromPoint(x, y);
+      if (!hit) continue;
+      let on = el.contains(hit);
+      if (!on && band && hit.closest('#orbs') && !hit.closest('#orbs button')) on = vt.wvBandHit(x, y) === el;
+      if (on) n++;
+    }
+    return n;
+  };
+  const ub = { height: tapHeight(document.getElementById('mute')) };
   // Zero when a pill is not rendered, which is the honest reading rather than a missing
   // measurement — `problems()` skips the touch check at 0 instead of failing it, and
   // `pillsShown` is what stops "skipped everything" from reading as "passed everything".
@@ -154,7 +191,8 @@ MEASURE = """() => {
     bodyScrollWidth: document.body.scrollWidth,
     logBottom: Math.round(lb.bottom),
     logHeight: Math.round(lb.height),
-    lastRowBottom: Math.round(last.bottom),
+    rowCount: rows.length,
+    lastRowBottom: last ? Math.round(last.bottom) : null,
     logScrollsToEnd: Math.abs(log.scrollHeight - log.scrollTop - log.clientHeight) < 2,
     devTouchHeight: pill('devpick', 'dev'),
     micTouchHeight: pill('micpick', 'mic'),
@@ -169,6 +207,9 @@ MEASURE = """() => {
     // canvas is on-demand (hidden) rather than the centre. Checked in `problems()` with precedence
     // over the spec-016 meeting asserts, which now only describe the phone/canvas-open cases.
     fleet: document.body.classList.contains('fleet'),
+    // The fleet graph is #fleetcanvas, which fills #stage; #orbs is only the cards' positioning layer.
+    fleetBox: R('fleetcanvas'),
+    rowsHidden: Array.from(rows).filter((r) => r.classList.contains('offscope')).length,
     canvasBox: R('sharecanvas'),
     orbsBox: R('orbs'),
     logBoxR: R('log'),
@@ -183,9 +224,10 @@ MEASURE = """() => {
     // `wantLanes` guard exists to catch, and it did catch it: 10 red the moment the row shipped.
     laneStripShown: !document.getElementById('orbs').hidden,
     laneChips: document.querySelectorAll('#orbs button').length,
+    // Every card's tap area, the smallest reported: the dots on a phone are drawn 8-17px.
     laneTouchHeight: (() => {
-      const b = document.querySelector('#orbs button');
-      return b ? Math.round(b.getBoundingClientRect().height) : 0;
+      const hs = Array.from(document.querySelectorAll('#orbs button')).map(tapHeight).filter((h) => h > 0);
+      return hs.length ? Math.min(...hs) : 0;
     })(),
     // Does the row stay ONE row? Wrapping is allowed and costs height; reporting it means a
     // silent second line shows up as a number rather than as a mystery inside the overflow check.
@@ -206,7 +248,12 @@ def problems(m: dict) -> list:
                    f"— with overflow:hidden there is no way to scroll to what is below")
     if m["logBottom"] > m["innerHeight"] + 1:
         out.append(f"transcript bottom {m['logBottom']} is below the fold ({m['innerHeight']})")
-    if m["lastRowBottom"] > m["innerHeight"] + 1:
+    # THE TRANSCRIPT FIXTURE HAS TO BE THERE, or every row check below measured nothing (the same
+    # vacuity guard as `pillsShown`). Its absence is what crashed the 740x360 case on 2026-11-10.
+    if m.get("rowCount") != len(FIXTURE_HISTORY):
+        out.append(f"the transcript holds {m.get('rowCount')} rows, not the fixture's "
+                   f"{len(FIXTURE_HISTORY)} — the fixture measured nothing")
+    elif m["lastRowBottom"] > m["innerHeight"] + 1:
         out.append(f"the newest row ends at {m['lastRowBottom']}, off screen")
     # A page that overflows sideways has the same defect as one that overflows down: with
     # `overflow:hidden` on the body there is no scroll container to reach the clipped edge. The
@@ -231,7 +278,13 @@ def problems(m: dict) -> list:
     if m.get("wantLanes") and not m["laneStripShown"]:
         out.append("the lane strip was asked for and is not on screen — the fixture measured "
                    "nothing")
-    if not m.get("wantLanes") and m["laneStripShown"]:
+    # Outside the fleet the strip is hidden below two lanes (spec 012). THE FLEET HOME shows a card for
+    # every agent, one included ("one agent too — the orb is retired", 2026-09-29), so there it is the
+    # card that has to be there.
+    if m.get("fleet"):
+        if not m["laneStripShown"] or m["laneChips"] < 1:
+            out.append("fleet: no agent card is on screen")
+    elif not m.get("wantLanes") and m["laneStripShown"]:
         out.append("the lane strip is on screen with fewer than two agent lanes")
     if m["laneStripShown"] and m["laneTouchHeight"] < 44:
         out.append(f"lane chips are {m['laneTouchHeight']}px tall, under the 44px touch minimum — "
@@ -254,20 +307,39 @@ def problems(m: dict) -> list:
         # THE FLEET HOME (spec 021 FR1/FR4/FR6): the objective fleet graph is the MAIN area, the
         # transcript is full-height on the right, and the canvas is NOT on screen by default (it is
         # on-demand — opened only on a click to an agent with a pointable frame). The agent cards
-        # render over the fleet canvas as the centre cluster (#orbs is the positioning layer).
-        c, o, lg = m["canvasBox"], m["orbsBox"], m["logBoxR"]
+        # render over the fleet canvas; #orbs is only their positioning layer, so the graph measured
+        # here is #fleetcanvas, which fills #stage.
+        #
+        # TWO ARRANGEMENTS, by the same media query as the page's CSS: side by side at >= 760px or in
+        # landscape down to 560px (graph left, transcript a narrow full-height column right), and
+        # stacked on a phone in portrait (graph full width, the transcript a capped panel below it that
+        # the header toggle folds).
+        c, g, lg = m["canvasBox"], m.get("fleetBox"), m["logBoxR"]
+        landscape = m["innerWidth"] > m["innerHeight"]
+        side_by_side = m["innerWidth"] >= 760 or (landscape and m["innerWidth"] >= 560)
         if c and c.get("disp") != "none" and c.get("w", 0) > 10:
             out.append("fleet: the canvas is on screen by default — it must be on-demand (FR6)")
-        if not o or o["hidden"] or o["w"] < m["innerWidth"] * 0.5:
-            out.append("fleet: the fleet graph is not the main area (>= half the width)")
-        if not lg or lg.get("disp") == "none" or lg["hidden"]:
-            out.append("fleet: the transcript is not on screen")
+        log_shown = lg and lg.get("disp") != "none" and not lg["hidden"]
+        if not g or g.get("disp") == "none":
+            out.append("fleet: the fleet graph is not on screen")
+        elif side_by_side:
+            if g["w"] < m["innerWidth"] * 0.5:
+                out.append(f"fleet: the fleet graph is {g['w']}px of {m['innerWidth']} — not the main "
+                           f"area (>= half the width)")
+            if not log_shown:
+                out.append("fleet: the transcript is not on screen")
+            else:
+                if lg["x"] < g["right"] - 2:
+                    out.append("fleet: the transcript is not in the right column")
+                if lg["h"] < m["innerHeight"] * 0.6:
+                    out.append(f"fleet: the transcript is only {lg['h']}px tall of {m['innerHeight']} "
+                               f"— not full height (FR4)")
         else:
-            if lg["x"] < o["right"] - 2:
-                out.append("fleet: the transcript is not in the right column")
-            if lg["h"] < m["innerHeight"] * 0.6:
-                out.append(f"fleet: the transcript is only {lg['h']}px tall of {m['innerHeight']} "
-                           f"— not full height (FR4)")
+            if g["w"] < m["innerWidth"] * 0.9:
+                out.append(f"fleet/phone: the fleet graph is only {g['w']}px wide of "
+                           f"{m['innerWidth']} — it should span the width")
+            if log_shown and lg["top"] < g["bottom"] - 2:
+                out.append("fleet/phone: the transcript is not below the fleet graph")
     elif m.get("sharing"):
         c, o, lg = m["canvasBox"], m["orbsBox"], m["logBoxR"]
         # WHICH LAYOUT is on screen, not merely which width (JJ, 2026-09-15). The desktop side-by-side
@@ -391,12 +463,34 @@ def main() -> int:
                 top.add_init_script(
                     "window.EventSource = function () { this.addEventListener = function () {};"
                     "  this.close = function () {}; };")
+                # The devices the page enumerates, in every frame (see device_fixture).
+                top.add_init_script(
+                    "(() => { const D = " + json.dumps(device_fixture(layout, w)) + ";"
+                    "  if (navigator.mediaDevices) navigator.mediaDevices.enumerateDevices ="
+                    "    async () => D.map((d) => Object.assign({}, d)); })();")
+                # The transcript fixture is the page's /history (see FIXTURE_HISTORY), so the page's
+                # own rebuild on connect draws it instead of wiping it.
+                top.route("**/history*", lambda route: route.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps({"rows": FIXTURE_HISTORY})))
                 top.goto(f"http://127.0.0.1:{PORT}/?token={TOKEN}", wait_until="load")
                 # Spec 023: the layout is the UI frame's, which fills the shell's viewport exactly, so
                 # its measurements are the page's.
                 page = ui_frame(top)
-                page.wait_for_timeout(700)
+                # Wait for the page to have drawn the fixture, not for a fixed delay: the old 700 ms
+                # lost the race to the connect on a slow load. Times out (and the case fails loudly)
+                # if the history never lands.
+                page.wait_for_function("(n) => document.querySelectorAll('#log .row').length === n",
+                                       arg=len(FIXTURE_HISTORY), timeout=15000)
+                # And for the page to have enumerated the fixture devices and shown their picker.
+                page.wait_for_function(PICKER_SHOWN[layout], timeout=15000)
                 page.evaluate(POPULATE, [layout, lane_count, sharing])
+                # The fixture's `ready` rebuilds the transcript from /history with the new lanes; wait
+                # until the rows are back and on the live lane, not for a fixed delay.
+                page.wait_for_function(
+                    "(n) => { const r = document.querySelectorAll('#log .row');"
+                    " return r.length === n && ![...r].some((x) => x.classList.contains('offscope')); }",
+                    arg=len(FIXTURE_HISTORY), timeout=15000)
                 page.wait_for_timeout(400)
                 m = page.evaluate(MEASURE)
                 m["wantLanes"] = lane_count >= 2

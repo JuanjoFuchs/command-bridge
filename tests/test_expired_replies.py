@@ -155,32 +155,33 @@ def test_the_next_hint_leads_with_the_reissue_when_a_reply_expired():
     with the restate, ahead of the wait it displaced, and still names the wait."""
     from command_bridge import cli
 
-    result = {"next": "run `command-bridge watch --since 42`",
+    result = {"next": "command-bridge watch --lane magnus --since 42",
               "expired": [{"text": "the answer he never heard", "clip": "c1", "waited_s": 1904.3}]}
-    cli._lead_next_with_reissue(result, "magnus")
+    cli._lead_next_with_reissue(result, _args("magnus"))
 
-    assert result["next"].startswith("FIRST, REISSUE"), "the reissue must lead, not trail"
-    assert 'command-bridge say --lane magnus --now "…"' in result["next"], "with the runnable say"
-    assert "run `command-bridge watch --since 42`" in result["next"], "the displaced wait still follows"
+    # Spec 061: `next` is a command, so the reissue IS the next command — the runnable say — and
+    # the reason rides in `next_why` every time (an event, not a state).
+    assert result["next"] == 'command-bridge say --lane magnus --now "…"', "the reissue leads"
+    assert "REISSUE" in result["next_why"] and "EXPIRED" in result["next_why"]
 
 
 def test_the_reissue_hint_is_absent_when_nothing_expired():
     """The common case pays nothing: no `expired`, `next` is untouched."""
     from command_bridge import cli
 
-    result = {"next": "run `command-bridge watch --since 7`"}
-    cli._lead_next_with_reissue(result, "magnus")
+    result = {"next": "command-bridge watch --lane magnus --since 7"}
+    cli._lead_next_with_reissue(result, _args("magnus"))
 
-    assert result["next"] == "run `command-bridge watch --since 7`"
+    assert result == {"next": "command-bridge watch --lane magnus --since 7"}
 
 
 def test_the_reissue_hint_counts_and_pluralises_and_names_the_lane():
     from command_bridge import cli
 
     result = {"next": "X", "expired": [{"text": "a"}, {"text": "b"}]}
-    cli._lead_next_with_reissue(result, "atlas")
+    cli._lead_next_with_reissue(result, _args("atlas"))
 
-    assert "2 earlier replies" in result["next"]
+    assert "2 earlier replies" in result["next_why"]
     assert "--lane atlas" in result["next"]
 
 
@@ -189,7 +190,13 @@ def test_the_reissue_hint_drops_the_lane_flag_for_a_single_lane_session():
     from command_bridge import cli
 
     result = {"next": "X", "expired": [{"text": "a"}]}
-    cli._lead_next_with_reissue(result, None)
+    cli._lead_next_with_reissue(result, _args(None))
 
     assert 'command-bridge say --now "…"' in result["next"]
     assert "--lane" not in result["next"]
+
+
+def _args(lane):
+    """The caller's invocation, as `_lead_next_with_reissue` reads it (spec 061: it builds the say)."""
+    import types
+    return types.SimpleNamespace(session="main", lane=lane)

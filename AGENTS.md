@@ -13,17 +13,16 @@ the user talking to a tool nobody is reading, and from their side that is indist
 from a crash.
 
 **Never end a turn without either sitting in a blocking `watch` or saying out loud that you
-stopped listening.** And when `watch` hands you turns, **run `command-bridge watch --session <s>
---since <cursor>` again before you reply** — one thought routinely arrives as several turns, and an
-empty watch only means he had not started the next sentence yet. The second call costs
-milliseconds when he is quiet, because the wait is gated on the server's speech signals rather than
-on a schedule: `finished: true` is an answer to "may I speak", not a guess.
+stopped listening.** When `watch` hands you turns, start the work. There is no second `watch` before
+you reply (retired by spec 028), even though one thought routinely arrives as several turns.
 
-**You are no longer asked to remember that.** This paragraph used to, and he was interrupted four
-times in one session on 2026-08-14 — which is the argument for putting the rule in the tool. `say`
-now REFUSES when he has said something you never read: nothing is synthesized, nothing is queued,
-the cursor does not move, and the `remedy` is the literal `watch` that hands you the turns. There
-is no flag that disables it.
+**You are not asked to remember whether he has finished.** Agents used to be, and he was interrupted
+four times in one session on 2026-08-14 — which is the argument for putting the rule in the tool.
+`say` REFUSES when he has said something you never read or is still talking to your lane: nothing is
+synthesized and nothing is queued. A refusal carrying the full text of every unread turn counts as
+reading them (`marked_read: true`, spec 029 FR9). If the text is truncated or omitted, the cursor
+stays and the `remedy` is the literal `watch` that hands you the turns. There is no flag that
+disables it.
 
 **THERE IS ONE WAITING COMMAND AND IT IS `watch`.** A second name for it, `drain`, was removed on
 2026-08-19. The two spellings ran the same code, and the second one was not cosmetic — it is what
@@ -56,7 +55,7 @@ judgment in the agent is what makes the assistant *yours* rather than a generic 
 | Adding or changing a spec | @specs/ | One numbered spec per unit of work; WHAT + acceptance, not HOW |
 | Running the end-to-end check | `python -m pytest tests/ -v` then `python scripts/e2e.py` | e2e drives a real Chrome with a WAV as the fake mic |
 | Making a UI change LAND on his OPEN page — after editing `web/index.html`, `web/shell.html` or `canvas/page.py` | Run `command-bridge reload`; @ai-docs/reference/ui-reload.md | Push it; never tell him to refresh. Only server-code changes need stop+serve |
-| Changing the page — SIZE/POSITION, the ORB, the LANE STRIP, the DEVICE PICKERS, orb/mute/channel controls — or BARGE-IN / the voiceprint gate | @ai-docs/reference/page-harnesses.md | Run that part's harness. Only `lanestrip.py` / `devicepills.py` are safe during a live session |
+| Changing the page — SIZE/POSITION, the ORB, the LANE STRIP, the DEVICE PICKERS, orb/mute/channel controls, the REPO CANVAS layout (sunflower/tree), the bottom AGENT-STATE STRIP — or BARGE-IN / the voiceprint gate | @ai-docs/reference/page-harnesses.md | Run that part's harness. Only `lanestrip.py` / `devicepills.py` / `repotree.py` / `crewstrip.py` are safe during a live session |
 | Why it was SLOW — latency, where the time went in an exchange | Run `command-bridge timing` | Check before any slowness hypothesis. `consumed -> say_requested` is YOU. No server needed |
 | What an agent/lane actually RAN (flags and all), or a lane's turns after a compaction | Run `command-bridge audit` / `command-bridge turns --lane <l>` | Read from disk, no server needed. `turns` needs `--lane` on a multi-lane session |
 | Verifying a UI or canvas change — what a point selector hits, or how the page looks | Run `command-bridge inspect <selector>`, then `command-bridge shot` | inspect first (~50 tokens vs ~1500). OPEN the PNG — an unviewed shot verifies nothing |
@@ -65,6 +64,14 @@ judgment in the agent is what makes the assistant *yours* rather than a generic 
 | Speaker identity — who the voiceprint gallery knows, learning or forgetting a voice | Run `command-bridge voiceprint` | Additive only: a match can grant attention, never withhold it |
 | A codebase-wide RENAME, codemod, or structural search — "find every call missing X", moving a symbol | `ast-grep run -p '<pattern>' -l python`; Conventions #9 | A wrong pattern matches ZERO and reads as clean — check the hit count, `--debug-query=ast` |
 | Type-checking after any Python edit | `pyright` (1.1.410) | Run it on the files you touched before trusting a change |
+
+## Testing in layers
+
+The full suite is about 1,800 tests and takes over 10 minutes, so it isn't the working loop (JJ, 2026-11-02: "should we layer the tests").
+
+1. **While working:** only the tests touching what you changed (`pytest tests/test_x.py`), with a time limit.
+2. **A page change:** add its harness from `ai-docs/reference/page-harnesses.md`, on an isolated server.
+3. **Once, before deploying to the live server:** the full suite, in the background at below-normal priority.
 
 ## Conventions
 

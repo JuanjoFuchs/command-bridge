@@ -24,7 +24,7 @@
 <body>
 <!-- No `allow=microphone`: the UI frame never opens the mic or the socket itself (FR3). A tap in it
      still counts as his gesture HERE, because user activation propagates to ancestor frames (TC1). -->
-<iframe id="ui" title="command-bridge"></iframe>
+<iframe id="ui" title="command-bridge" allow="camera 'none'; microphone 'none'; display-capture 'none'"></iframe>
 <script>
 (() => {
   "use strict";
@@ -45,6 +45,12 @@
   const PRIMS = NATIVE && params.has("prims");
   // MOCK (`?mock=<scenario>`): the UI renders a fixture; the shell opens no socket and no mic.
   const MOCK = params.get("mock");
+  // HAS_CAMERA (vision slice 2, vela 2026-11-18 14:04): a PHONE's shell (the app's WebView, or a mobile browser) can
+  // answer a `camera_still` with one photo from its back camera, on his `look through my camera` grant, which the
+  // server checks. A laptop's shell says no: its webcam would photograph HIM, not what he points the phone at.
+  const HAS_CAMERA = !SPECTATE && !MOCK && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) &&
+    (NATIVE || (navigator.userAgentData ? navigator.userAgentData.mobile
+                                         : /Android|iPhone|iPad/i.test(navigator.userAgent)));
   // The signature of THIS file as served (spec 023). A pushed `reload` names the shell signature
   // now on disk; only a mismatch means the shell itself changed and needs a full reload.
   const SHELL_SIG = "__CB_PAGE_SIG__";
@@ -69,6 +75,42 @@
     lastError = t || "";
     if (t) diag.errors.push(t);
     ui("setError", lastError);
+  }
+  // A RESTART IS SAID ON THE PAGE, whatever the orb (JJ, 2026-11-13 11:43: "I did see that you killed
+  // Command Bridge. You didn't use the grace for restart"). It was a graceful restart: the server sent
+  // `server_restarting`, nothing here handled it, and the socket drop read as "disconnected"; the spoken
+  // notice plays only with the channel open, and his orb was off. `restartingSince` holds the restart
+  // text through the retry loop until the page is back; `missedRestartAt` is one that happened with the
+  // orb off, shown ONCE when it comes on (magnus, 11:49: "show restarted at HH:MM once on the page ...
+  // don't say it"). Small and removable on purpose: he can overrule it.
+  let restartingSince = 0, missedRestartAt = 0;
+  const RESTART_SLOW_MS = 60000, RESTART_NOTICE_MS = 8000;
+  function restartText(since, now) {
+    return now - since < RESTART_SLOW_MS ? "restarting — back in a few seconds"
+                                         : "the restart is taking longer — still retrying";
+  }
+  function restartedNotice(at) {
+    const d = new Date(at), two = (n) => String(n).padStart(2, "0");
+    return "restarted at " + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  function noteServerRestarting(now) {
+    restartingSince = now;
+    if (!running) missedRestartAt = now;
+    const soon = restartText(now, now);
+    setError(soon);
+    // "TAKING LONGER" ON TIME, from a timer of its own (mizar's slot, 2026-11-13): it used to repaint only on
+    // a reconnect retry, and the backoff could push that well past the minute. Only if THIS restart is still
+    // on and its text still showing: a page that came back, a newer restart, or another error stays as is.
+    setTimeout(() => {
+      if (restartingSince === now && lastError === soon) setError(restartText(now, now + RESTART_SLOW_MS));
+    }, RESTART_SLOW_MS);
+  }
+  function showMissedRestart() {
+    if (!missedRestartAt) return;
+    const t = restartedNotice(missedRestartAt);
+    missedRestartAt = 0;
+    setError(t);
+    setTimeout(() => { if (lastError === t) setError(""); }, RESTART_NOTICE_MS);
   }
   // RE-READ THE DEVICES AND RE-APPLY THE ROUTE. Enumeration and the pickers are the UI's
   // (`refreshDevices` there), which ends by calling `applySink`; with no UI loaded the route is
@@ -120,7 +162,7 @@
   let phase = "idle";          // page lifecycle: idle | starting | warming | live
   // The channel starts CLOSED and the first orb tap opens it, so a page left open in a
   // background tab is never quietly live.
-  let channelOpen = false, speakingSignal = false, speakingSince = 0, speakingRunStart = 0;
+  let channelOpen = false, speakingSignal = false;
   // HAS THE MICROPHONE EVER BEEN GRANTED ON THIS PAGE? It is what separates a cold page from one
   // he switched off, now that switching off RELEASES capture and therefore clears `running`.
   // Without it the orb would drop from "Off" back to "Tap to start" the moment the tracks end,
@@ -237,10 +279,16 @@
     micState: () => (micStream ? micStream.getAudioTracks().map((t) => t.readyState) : []),
   };
 
+  // A READ-ONLY PAGE NEVER CHANGES HIS SESSION (2026-10-28): a `?spectate` page that told the server
+  // "unmuted" un-muted him while his phone showed muted. These four are his session's switches.
+  const SESSION_SWITCHES = new Set(["muted", "channel", "capturing", "speaking"]);
   function tellServer(type, value) {
+    if (SPECTATE && SESSION_SWITCHES.has(type)) return;
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, value }));
   }
   diag.signal = tellServer;
+  // The real stop() for a harness (mizar on 913ca71: a socket dropped, stop(), timers advanced: no new socket).
+  diag.stop = (opts) => stop(opts);
 
   // Synthetic capture for a headless harness: `ms` of speech-shaped audio down the SAME socket
   // the microphone uses, so the server's ingest, segmenter and frame-recency guard all see
@@ -254,7 +302,7 @@
     // 48000 on load (`openSocket(ctx ? ctx.sampleRate : 48000)`), so without this the server
     // would resample synthetic 16 kHz audio as though it were 48 kHz — three times too fast,
     // and a fixture that is quietly the wrong length. `hello` is idempotent server-side.
-    ws.send(JSON.stringify({ type: "hello", sample_rate: 16000, streams: true }));
+    ws.send(JSON.stringify({ type: "hello", sample_rate: 16000, streams: true, camera: HAS_CAMERA, in_app: NATIVE }));
     const n = Math.round((ms || 200) * 16000 / 1000);
     const f32 = new Float32Array(n);
     for (let i = 0; i < n; i++) {
@@ -280,7 +328,18 @@
   // sentence and invite a reply into each one. It only clears after a stretch of quiet long
   // enough to be a real ending. Deliberately shorter than END_OF_UTTERANCE_MS: this decides
   // whether to hold a clip, not whether he has finished a thought.
-  const SPEAKING_RMS = 0.045;        // above the room, below a whisper
+  // >>> speech detector
+  // THE LEVEL FOLLOWS HIS ROOM (JJ, 2026-10-28 15:37: "I don't always see the animation of the
+  // waveform whenever I speak. It sometimes plays, sometimes it doesn't"). This used to be a fixed
+  // 0.045. His phrases that session peaked at 0.049-0.092, so only 16 of 29 ever tripped it, and the
+  // other 13 showed no waveform and held no reply off him. Now speech is SPEAKING_FLOOR_X times the
+  // room's own level: the quietest 250 ms block of the last 3 s. The gaps between his words are the
+  // room, so his speech never lifts it, while a steady fan lifts it to the fan. It is clamped between
+  // SPEAKING_RMS_MIN, still above a quiet room, and the old 0.045, so a loud room behaves as before.
+  const SPEAKING_RMS = 0.045;          // the most it ever asks for: the old fixed level
+  const SPEAKING_RMS_MIN = 0.015;      // the least: his quiet mic's syllables are ~0.03
+  const SPEAKING_FLOOR_X = 4;
+  const FLOOR_BLOCK_MS = 250, FLOOR_BLOCKS = 12;        // above the room, below a whisper
   const SPEAKING_HANGOVER_MS = 700;
   const SPEAKING_MIN_RUN_MS = 120;
   // A MINIMUM RUN before the signal asserts, borrowed from huggingface/speech-to-speech, whose
@@ -291,24 +350,40 @@
   // and holds the agent's reply for the whole 700 ms hangover. That is the same failure as being
   // interrupted, inverted: instead of the agent talking over him, the room silences the agent.
   // 120 ms is shorter than any syllable, so real speech never waits on it.
-  function reportSpeaking(rms) {
-    const now = performance.now();
-    if (rms >= SPEAKING_RMS) {
-      if (!speakingRunStart) speakingRunStart = now;
-      speakingSince = now;
-      if (!speakingSignal && now - speakingRunStart >= SPEAKING_MIN_RUN_MS) {
-        speakingSignal = true;
-        tellServer("speaking", true);
-      }
-      return;
+  // PURE, so tests/test_quiet_voice_is_heard.py runs this exact text in Chromium. One step per capture
+  // block: returns "on" / "off" on a transition, else null. `st.signal` is the detector's answer.
+  function newSpeechState() { return { signal: false, since: 0, runStart: 0, blocks: [], bMin: Infinity, bStart: 0 }; }
+  function speechThreshold(st) {
+    if (!st.blocks.length) return SPEAKING_RMS;   // the room not measured yet: the old level
+    const room = Math.min(...st.blocks);
+    return Math.min(SPEAKING_RMS, Math.max(SPEAKING_RMS_MIN, room * SPEAKING_FLOOR_X));
+  }
+  function speechStep(st, rms, now) {
+    // the room's level: the minimum of each 250 ms block, the last FLOOR_BLOCKS of them kept
+    if (!st.bStart) st.bStart = now;
+    if (rms < st.bMin) st.bMin = rms;
+    if (now - st.bStart >= FLOOR_BLOCK_MS) {
+      st.blocks.push(st.bMin); if (st.blocks.length > FLOOR_BLOCKS) st.blocks.shift();
+      st.bMin = Infinity; st.bStart = now;
+    }
+    if (rms >= speechThreshold(st)) {
+      if (!st.runStart) st.runStart = now;
+      st.since = now;
+      if (!st.signal && now - st.runStart >= SPEAKING_MIN_RUN_MS) { st.signal = true; return "on"; }
+      return null;
     }
     // Below the level: a run that never reached the minimum was noise, so forget it rather
     // than let the next burst continue it and sum past the threshold.
-    speakingRunStart = 0;
-    if (speakingSignal && now - speakingSince > SPEAKING_HANGOVER_MS) {
-      speakingSignal = false;
-      tellServer("speaking", false);
-    }
+    st.runStart = 0;
+    if (st.signal && now - st.since > SPEAKING_HANGOVER_MS) { st.signal = false; return "off"; }
+    return null;
+  }
+  // <<< speech detector
+  const speech = newSpeechState();
+  function reportSpeaking(rms) {
+    speech.signal = speakingSignal;          // a socket reopen clears speakingSignal directly
+    const edge = speechStep(speech, rms, performance.now());
+    if (edge) { speakingSignal = edge === "on"; tellServer("speaking", speakingSignal); }
   }
 
   // WHICH LANE A CLIP BELONGS TO, or null when the answer is nobody (spec 029 FR1/TC1).
@@ -372,10 +447,7 @@
   document.addEventListener("visibilitychange", async () => {
     if (!running || document.visibilityState !== "visible") return;
     if (wakeLock !== null) await acquireWakeLock();
-    // Coming back to the foreground is the ONE moment a reconnect is certain to be able to
-    // succeed, so retry immediately here rather than waiting out whatever backoff had accrued
-    // while the tab was suspended and every attempt was doomed.
-    if (!ws || ws.readyState !== WebSocket.OPEN) { reconnectDelay = 0; scheduleReconnect(true); }
+    // The reconnect on coming back is `reopenIfDead`'s now (below, not gated on `running`).
   });
 
   // --- capture --------------------------------------------------------------
@@ -498,6 +570,7 @@
   async function start() {
     if (SPECTATE || NATIVE) return;   // never acquire the microphone: read-only, or the app owns it
     if (running) return;
+    closedOnPurpose = false;          // HIS act undoes stop()'s close, nothing else does (mizar on 913ca71)
     phase = "starting";
     applyOrb();
     try {
@@ -603,12 +676,14 @@
       // canceller Chrome really used (`status.client_mic`) instead of asking him to check.
       const s = diag.settings || {};
       ws.send(JSON.stringify({ type: "hello", sample_rate: ctx.sampleRate, streams: true,
+        camera: HAS_CAMERA, in_app: NATIVE,
         mic: { device: diag.deviceLabel || null, echoCancellation: s.echoCancellation ?? null,
                echoCancellationType: s.echoCancellationType ?? null,
                noiseSuppression: s.noiseSuppression ?? null, autoGainControl: s.autoGainControl ?? null } }));
     } else {
       await openSocket(ctx.sampleRate);
     }
+    reportClientInfo("mic");   // a start is the only way a new microphone arrives (heard_via)
 
     source = ctx.createMediaStreamSource(micStream);
     // The waveform tap (spec 016). A small FFT is plenty for a 100px card; the smoothing keeps the
@@ -663,11 +738,15 @@
     `;
     const onChunk = (ch) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      // Mute is enforced HERE, by not sending. Not on the server, and not by stopping the audio
-      // graph: a mute that still ships audio to something promising to ignore it is not a mute
-      // anyone should have to trust, and tearing down the graph would cost a re-permission
-      // prompt to come back. The level ring goes still too, which is the visible proof.
-      if (muted) { levelTarget = 0; return; }
+      // MUTED STILL SENDS, SO "HEY MAGNUS, UNMUTE" CAN BE HEARD (spec 064; JJ, 2026-10-28 16:55: "the only
+      // thing you have to listen for while muted is hey Magnus unmute"). This used to be the mute itself,
+      // on the principle that a mute still shipping audio to something promising to ignore it is not one
+      // to trust. He chose the voice unmute knowing that, so the promise is now kept, and tested, on the
+      // server (7eb12c1 + spec 064). While muted, frames reach only a separate listener: no WAV, no turn,
+      // no partial, no kept audio, and anything over 5 s is never even recognised
+      // (tests/test_voice_mute.py). Still not sent: the level ring and the speaking signal, so nothing on
+      // screen or in a hold claims he is talking.
+      if (muted) { levelTarget = 0; ws.send(floatToPCM16(ch).buffer); diag.framesSent++; return; }
       // A closed channel sends nothing. The graph keeps running so reopening costs no permission
       // prompt, but no audio leaves the page.
       if (!channelOpen) { levelTarget = 0; return; }
@@ -719,6 +798,7 @@
     diag.capture = usedWorklet ? "audioworklet" : "scriptprocessor";
 
     running = true;
+    showMissedRestart();
     // Tell the server the microphone is actually live. A connected socket is not a listening
     // one, and the agent cannot tell those apart without being told.
     tellServer("capturing", true);
@@ -779,7 +859,9 @@
     // what was requested" failure this file spent 2026-08-15 removing. It matters more now that
     // the released state is somewhere he SITS rather than a moment between two starts.
     node = null; source = null; micStream = null;
-    if (!keepSocket) { try { if (ws) ws.close(); } catch {} }
+    // A deliberate close stays closed: a backoff reconnect already pending is cancelled, and `reconnect` bails while
+    // this holds (mizar on 913ca71: a pending or mid-flight reconnect reopened a socket after stop).
+    if (!keepSocket) { closedOnPurpose = true; clearTimeout(reconnectTimer); try { if (ws) ws.close(); } catch {} }
     try { if (wakeLock) { await wakeLock.release(); wakeLock = null; } } catch {}
     // CLOSE THE CONTEXT, and null it so nothing reaches a closed one. `start()` builds a fresh
     // AudioContext every time and this used to abandon the old one still holding its output
@@ -817,6 +899,49 @@
     // this section exists to remove, in the one state he now SITS in rather than passes through.
     // `liveSink()` answers null with no context, so this is the model correcting itself.
     devicesChanged();
+    reportClientInfo("closed");
+  }
+
+  // --- where he is speaking from (heard_via; JJ, 2026-11-15 11:32: "How am I speaking to you?") -------
+  // What this page truly knows of itself, sent as `client_info` whenever it changes: the mic track's label, the
+  // output's label, `userAgentData.mobile` (a real signal, not the user agent string), `connection.type` (Android
+  // Chrome only), whether it is visible, and its role (the app's own WebView, or a read-only spectator). Anything the
+  // browser does not say is sent as null, never guessed. A new mic only arrives through `start()` and a new output
+  // through `applySink` or `devicechange`, so those call it; the server builds the rest.
+  let clientInfoSent = "";
+  async function reportClientInfo(reason) {
+    if (MOCK || !ws || ws.readyState !== WebSocket.OPEN) return;
+    const track = micStream && micStream.getAudioTracks()[0];
+    let output = null;
+    try {
+      const sink = liveSink();
+      if (sink !== null && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+        const outs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audiooutput");
+        const hit = outs.find((d) => normSink(d.deviceId) === sink);
+        output = (hit && hit.label) || null;
+      }
+    } catch (_) { output = null; }
+    const uad = navigator.userAgentData;
+    const conn = navigator.connection;
+    const info = {
+      mobile: uad && typeof uad.mobile === "boolean" ? uad.mobile : null,
+      connection: conn && typeof conn.type === "string" ? conn.type : null,
+      visible: document.visibilityState === "visible",
+      role: NATIVE ? "app_view" : (SPECTATE ? "spectate" : null),
+      mic: { device: (track && track.readyState === "live" && track.label) || null, output },
+    };
+    const key = JSON.stringify(info);
+    if (key === clientInfoSent || !ws || ws.readyState !== WebSocket.OPEN) return;
+    clientInfoSent = key;
+    ws.send(JSON.stringify({ type: "client_info", reason, ...info }));
+  }
+  diag.reportClientInfo = reportClientInfo;
+  if (navigator.mediaDevices && "ondevicechange" in navigator.mediaDevices) {
+    navigator.mediaDevices.addEventListener("devicechange", () => { reportClientInfo("devicechange"); });
+  }
+  document.addEventListener("visibilitychange", () => { reportClientInfo("visibility"); });
+  if (navigator.connection && typeof navigator.connection.addEventListener === "function") {
+    navigator.connection.addEventListener("change", () => { reportClientInfo("connection"); });
   }
 
   function openSocket(sampleRate) {
@@ -828,16 +953,29 @@
       ws.onopen = () => {
         diag.connected = true;
         // `streams`: this page plays a streamed reply (`playStream`), so the server may send one.
-        ws.send(JSON.stringify({ type:"hello", sample_rate: sampleRate, streams: true }));
-        // Re-assert both toggles on every connect. The server holds them in memory, so a
-        // restart or a dropped socket would otherwise leave the page showing "Verbose" while
-        // the agent reads false — a disagreement neither side can see.
-        // Mute is a fact about THIS device's microphone, so the client still asserts it.
-        // Verbose is NOT pushed — the server owns it and sends it on the ready frame, because a
-        // preference about the agent must not be reverted by whichever page connected last.
+        // `camera`: a phone's shell can answer a camera_still (vision slice 2); `in_app`: it is the app's WebView,
+        // asked first. Every hello says both: the server forgets a page's camera on a hello without it.
+        // `reconnect_why`: why this socket was opened again (closed / resume), so the log says the page came back
+        // and how (vela 2026-11-18 21:33: his app's page went silent after a minimize and nothing said so).
+        ws.send(JSON.stringify({ type:"hello", sample_rate: sampleRate, streams: true,
+                                 camera: HAS_CAMERA, in_app: NATIVE, reconnect_why: reconnectWhy }));
+        reconnectWhy = null;
+        clientInfoSent = "";   // a new socket knows nothing of this page yet
+        reportClientInfo("connect");
+        reportShellReload();   // a shell reload this page came from, once, on whichever connect works first
         // In the app (NATIVE) the page asserts NOTHING on connect: the service owns capture, the
         // channel and the speaking signal, and mute is the session's, changed only by his tap.
-        if (!NATIVE) tellServer("muted", muted);
+        // 🔴 AND NO PAGE UN-MUTES THE SESSION JUST BY CONNECTING (2026-10-28). Every page used to assert its
+        // own mute here, default false, so a read-only `?spectate` page or a `shot` un-muted him while his
+        // phone still showed muted, and the app (which follows the session's mute) went back to sending
+        // his voice. JJ, 14:46: "I am muted ... Why are you receiving me when I'm speaking?" Asserting
+        // MUTED is always safe (it can only stop listening); asserting UNMUTED is allowed only for the page
+        // whose microphone has actually started. A spectate page asserts nothing.
+        // 🔴 AND NO PAGE ASSERTS ITS MUTE AT ALL ON CONNECT (2026-10-29, the phantom mute): since spec 064 the
+        // server holds the session's mute (persisted across a restart) and sends it on `ready`, which this
+        // page adopts. A saved "muted" re-asserted here was stale whenever he had been unmuted by voice or
+        // the CLI while this page was away, and it muted him with no tap: 18:04:19 and 18:09:09. Only his
+        // own tap tells the server (setMuted in the UI).
         // 🔴 ONLY A PAGE THAT HAS ACTUALLY STARTED re-asserts the mic and the channel. A fresh page —
         // a `shot`'s headless browser, or a tab just opened — has `running`/`channelOpen` false by
         // default, and asserting those on connect CLOBBERS the live session: reported 2026-09-02, a
@@ -860,7 +998,11 @@
       ws.onclose = () => {
         diag.connected = false;
         applyOrb();
-        if (running) scheduleReconnect();
+        // 🔴 NOT GATED ON `running` (2026-11-18, JJ 21:28 "you're not focusing that frame", 21:33 "only when Command
+        // Bridge has been minimized"). In the app the native service owns capture, so this page's `running` is false
+        // whenever the orb is off; Android cuts a minimized app's socket, and the gate meant it was never opened
+        // again: the page kept its last canvas, deaf to every look. Only stop()'s own close is meant.
+        if (!closedOnPurpose) { reconnectWhy = reconnectWhy || "closed"; scheduleReconnect(); }
       };
       ws.onerror = () => { diag.errors.push("websocket error"); resolve(); };
       ws.onmessage = onServerMessage;
@@ -874,10 +1016,24 @@
   // back is entirely self-inflicted. Live, 2026-08-01: "whenever I switch screens or lock my
   // phone for just up to a minute, it disconnects and I have to refresh."
   let reconnectTimer = null, reconnectDelay = 0, reconnecting = false;
+  let closedOnPurpose = false, reconnectWhy = null;   // stop() closed it; why the next socket opens (its hello says)
   const RECONNECT_MIN = 500, RECONNECT_MAX = 8000;
+  // BACK IN FRONT, A DEAD SOCKET IS REOPENED AT ONCE, whatever `running` says (the minimize bug, 2026-11-18): the
+  // visibility change, a page restored from the back/forward cache (pageshow) and a frozen page resumed (resume)
+  // are each the moment a reconnect can succeed, so none waits out a backoff that grew while it was away.
+  function reopenIfDead(why) {
+    if (closedOnPurpose || document.visibilityState !== "visible") return;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    reconnectWhy = why;
+    reconnectDelay = 0;
+    scheduleReconnect(true);
+  }
+  document.addEventListener("visibilitychange", () => reopenIfDead("resume"));
+  window.addEventListener("pageshow", () => reopenIfDead("resume"));
+  document.addEventListener("resume", () => reopenIfDead("resume"));
 
   function scheduleReconnect(immediate) {
-    if (reconnecting) return;
+    if (reconnecting || closedOnPurpose) return;      // stop() closed it: only his start() opens it again
     // Deliberately NOT gated on `running`. The page connects on load now, so the socket can drop
     // before the first tap — and when this was gated, that drop produced silence: no reconnect
     // attempt and no message. Live, 2026-08-01: "the server or the UI did not show me when it
@@ -893,7 +1049,8 @@
     ));
     // Say it plainly, and keep saying it. Every failed attempt repaints this, so the page can
     // never sit looking connected while it is not.
-    setError(reconnectDelay >= RECONNECT_MAX
+    setError(restartingSince ? restartText(restartingSince, Date.now())
+      : reconnectDelay >= RECONNECT_MAX
       ? "disconnected — still retrying"
       : "disconnected — reconnecting…");
     applyOrb();
@@ -901,7 +1058,7 @@
   }
 
   async function reconnect() {
-    if (reconnecting) return;
+    if (reconnecting || closedOnPurpose) return;
     if (ws && ws.readyState === WebSocket.OPEN) return;
     reconnecting = true;
     try {
@@ -909,9 +1066,11 @@
       // back and no audio ever flows, which looks exactly like a broken microphone — and is
       // precisely the "I tried speaking and the transcription didn't work" symptom.
       if (ctx && ctx.state === "suspended") { try { await ctx.resume(); } catch (e) {} }
+      if (closedOnPurpose) return;                    // stop() landed while the context resumed
       await openSocket(ctx ? ctx.sampleRate : 48000);
       if (ws && ws.readyState === WebSocket.OPEN) {
         reconnectDelay = 0;
+        restartingSince = 0;
         diag.reconnects = (diag.reconnects || 0) + 1;
         setError("");
         applyOrb();
@@ -972,6 +1131,15 @@
         playingLane = clipOwner(header, defaultLane);
         playingClipId = header.id;
         applyLaneOrbs();
+        // `say --show`: THE FRAME COMES BEFORE THE WORDS (JJ, 2026-10-27: "You didn't focus the frame,
+        // so I didn't understand what you were saying"). The clip names the frame it is about; the UI
+        // opens the canvas on it and looks, and says how long the camera needs — waited HERE, before
+        // the first sample, so a clip held off-lane and replayed on his switch-back lands on its frame
+        // first. 0 when the frame is already in front of him (a live `say --show` looked already).
+        if (header.show && !header.cue) {
+          const lead = Number(ui("clipShow", header)) || 0;
+          if (lead > 0) await new Promise((r) => setTimeout(r, lead));
+        }
         if (stream) await playStream(header, stream);
         else await playClip(header, buf);
         playingClipId = null;
@@ -1202,11 +1370,85 @@
     // The pills repaint from what the context now reports — visibility first, then the output and
     // grouped pickers (the UI's `devicesChanged` keeps that order and says why).
     devicesChanged();
+    reportClientInfo("output");
+  }
+
+  // --- vision slice 2: ONE photo from this phone's back camera, when the server asks (vela 2026-11-18 14:04) -------
+  // The server asks only after HIS words granted the camera to a lane ('hey <lane>, look through my camera'); the
+  // page takes one still and answers on the same socket (8 MB, not a 1 MB POST). The camera is open only while the
+  // photo is taken, and the red badge shows for exactly that long.
+  let cameraBusy = false;
+  function showCameraBadge(on) {
+    let b = document.getElementById("cb-camera-badge");
+    if (!b) {
+      b = document.createElement("div");
+      b.id = "cb-camera-badge";
+      b.setAttribute("role", "status");
+      b.textContent = "● camera";
+      b.style.cssText = "position:fixed;top:8px;right:8px;z-index:2147483647;padding:4px 10px;border-radius:12px;" +
+        "background:#b3261e;color:#fff;font:600 13px system-ui,sans-serif;display:none;pointer-events:none";
+      document.body.appendChild(b);
+    }
+    b.style.display = on ? "block" : "none";
+  }
+  // KEEP AN EYE (vela 14:35): while a watch runs, he can see it's on, in the camera badge's style.
+  function showWatchBadge(sources) {
+    let b = document.getElementById("cb-watch-badge");
+    if (!b) {
+      b = document.createElement("div");
+      b.id = "cb-watch-badge";
+      b.setAttribute("role", "status");
+      b.style.cssText = "position:fixed;top:36px;right:8px;z-index:2147483647;padding:4px 10px;border-radius:12px;" +
+        "background:#b3261e;color:#fff;font:600 13px system-ui,sans-serif;display:none;pointer-events:none";
+      document.body.appendChild(b);
+    }
+    const list = Array.isArray(sources) ? sources.map(String) : [];
+    b.textContent = "● watching " + list.join(", ");
+    b.style.display = list.length ? "block" : "none";
+  }
+  async function takeCameraStill(msg) {
+    const sock = ws;
+    const reply = (o) => {
+      if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: "camera_still", id: msg.id, ...o }));
+    };
+    if (!HAS_CAMERA) { reply({ error: "no_camera", message: "this page has no camera" }); return; }
+    if (cameraBusy) { reply({ error: "busy", message: "a photo is already being taken" }); return; }
+    cameraBusy = true;
+    let stream = null;
+    showCameraBadge(true);
+    try {
+      // In the app the WebView grants the camera ONLY while this says a photo is in flight (vela 14:23), and only
+      // to this top page (CBNative obeys the main frame): a frame can neither open the gate nor use it.
+      if (NATIVE) nativeCall("cameraWanted", { id: msg.id });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
+        facingMode: { ideal: msg.facing || "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      const video = document.createElement("video");
+      video.muted = true; video.playsInline = true; video.srcObject = stream;
+      await video.play();
+      await new Promise((r) => setTimeout(r, 500));          // exposure and focus settle
+      const w0 = video.videoWidth, h0 = video.videoHeight;
+      if (!w0 || !h0) throw new Error("the camera gave no frame");
+      const scale = Math.min(1, 1920 / Math.max(w0, h0));     // the long side at most 1920
+      const w = Math.round(w0 * scale), h = Math.round(h0 * scale);
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      canvas.getContext("2d").drawImage(video, 0, 0, w, h);
+      reply({ image: canvas.toDataURL("image/jpeg", 0.85), width: w, height: h });
+    } catch (e) {
+      const denied = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
+      reply({ error: denied ? "camera_denied" : "camera_failed",
+              message: String(e && e.name ? e.name + ": " + e.message : e).slice(0, 200) });
+    } finally {
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (NATIVE) nativeCall("cameraDone", { id: msg.id });
+      cameraBusy = false;
+      showCameraBadge(false);
+    }
   }
 
   // --- the server's messages: the audio half here, everything else relayed to the UI ----------
   // The partial still being spoken, kept so a UI that reloads mid-sentence shows it again.
-  let lastPartial = null;
+  let lastPartial = null, lastPartialAt = 0;
   // Whether THIS socket has delivered its `ready` yet. A UI that attaches before it has will get it
   // relayed; only one that attaches after needs to ask for it again (`resync`) — asking in both
   // cases put a second, late `ready` over whatever the UI had painted in between.
@@ -1217,6 +1459,9 @@
     if (typeof ev.data === "string") {
       let msg; try { msg = JSON.parse(ev.data); } catch { return; }
       if (NATIVE && (msg.type === "audio_header" || msg.type === "audio_end")) return;
+      if (msg.type === "server_restarting") { noteServerRestarting(Date.now()); return; }
+      if (msg.type === "camera_still") { takeCameraStill(msg); return; }
+      if (msg.type === "vision_watch") { showWatchBadge(msg.sources); return; }
       if (msg.type === "clip_played") {
         // HEARD ON ANOTHER DEVICE (spec 032): drop this page's queued copy, and stop it if it is the
         // one on the speaker, so a tab that was backgrounded does not replay what he already heard.
@@ -1257,6 +1502,15 @@
         ui("nativeRoutes", nativeRoutes);
         if (msg.type === "native_routes") return;
       }
+      // THE SERVER'S MUTE IS THE MUTE, AND THE SHELL ADOPTS IT ITSELF (the phantom mute, JJ 2026-10-29
+      // 18:09: "I wasn't muted. So I think that bug is still biting us."). Only the UI frame used to adopt
+      // a broadcast, so an unmute that arrived while it was reloading, or crashed (his phone at
+      // 18:10), never reached the tab's saved mute, and the next load re-asserted the stale "muted".
+      // The ready frame carries the session's mute too, for a page that was away when it changed.
+      if ((msg.type === "ready" && typeof msg.muted === "boolean") || msg.type === "muted") {
+        muted = Boolean(msg.type === "ready" ? msg.muted : msg.value);
+        sessionStorage.setItem("command-bridge.muted", muted ? "1" : "0");
+      }
       if (msg.type === "ready") {
         readySeen = true;
         if (msg.echo_guard !== undefined) echoGuard = !!msg.echo_guard;
@@ -1268,12 +1522,21 @@
         // `src.stop()` fires onended, so the queue drains and the orb returns to its real state
         // through the existing path rather than needing its own unwind. Marked first, so its
         // receipt says it was CUT rather than heard (see playClip).
-        if (playingSource) playingSource.__cut = "barge_in";
-        try { if (playingSource) playingSource.stop(); } catch {}
+        // Spec 059: the same stop when he switches SESSIONS (`reason: "session_switch"`) — the
+        // server has put those clips back on their holds, and the receipt's `cut` tells it not to
+        // retire them.
+        const why = msg.reason === "session_switch" ? "session_switch" : "barge_in";
+        if (why === "session_switch") {
+          if (playingSource) playingSource.__cut = "session_switch";
+          try { if (playingSource) playingSource.stop(); } catch {}
+        } else {
+          if (playingSource) playingSource.__cut = "barge_in";
+          try { if (playingSource) playingSource.stop(); } catch {}
+          diag.barges = (diag.barges || 0) + 1;
+        }
         playingSource = null;
         clipQueue.length = 0;          // anything still waiting was part of the same interruption
-        cutStream("barge_in");         // and so is the rest of a reply still streaming in
-        diag.barges = (diag.barges || 0) + 1;
+        cutStream(why);                // and so is the rest of a reply still streaming in
       } else if (msg.type === "channel") {
         // Another device (or a reconnect echo) changed it. Adopt without echoing back: a client
         // that replies to a broadcast makes a loop. A close silences what is already playing here,
@@ -1283,6 +1546,7 @@
         if (!channelOpen) silencePlayback();
       } else if (msg.type === "partial") {
         lastPartial = ev.data;
+        lastPartialAt = performance.now();
       } else if (msg.type === "turn") {
         lastPartial = null;
       }
@@ -1378,6 +1642,8 @@
           playingLane = clipOwner(header, defaultLane);
           applyLaneOrbs();
           applyOrb();
+          // The app plays the audio itself, so there is no start to hold back: show the frame now.
+          if (header.show && !header.cue) ui("clipShow", header);
           if (!header.cue) ui("clipStarted", header);
         } else {
           playing = false;
@@ -1400,7 +1666,10 @@
       if (readySeen && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resync" }));
       if (lastPartial) ui("message", lastPartial);
       if (nativeRoutes) ui("nativeRoutes", nativeRoutes);
+      checkFresh();   // spec 048: the UI is painted; confirm it is the current one, then say so
     },
+    // Spec 048: the app asks this when it comes back to the front.
+    checkFresh: () => checkFresh(),
     // The mic caret's choice in the app (spec 033 FR3): the app owns the route, so the pick goes to it.
     setNativeRoute(type) {
       if (!NATIVE) return;
@@ -1417,13 +1686,88 @@
   };
 
   // --- reloading: the UI reloads itself; the shell only for its OWN change (FR5, FR6) ----------
-  // ⚠ NEVER reload the shell out from under a LIVE channel. A full reload destroys the AudioContext
-  // and the microphone, and a browser will not restart either without a fresh tap — so a shell
-  // change is HELD while running && channelOpen and applied the instant he next goes off. Only a
-  // change to this file can need that now; a UI change reloads the UI frame live.
+  // ⚠ NEVER reload the shell out from under him MID-CONVERSATION. A full reload destroys the
+  // AudioContext and the microphone, so a shell change is HELD while running && channelOpen. It is
+  // applied the instant he goes off, OR BY ITSELF IN A QUIET MOMENT (JJ, 2026-10-28 16:00: "Whenever
+  // I'm not doing anything and we're not saying anything, can you just push that refresh, without
+  // making me click unnecessarily?"). The old premise, that "a browser will not restart either without a
+  // fresh tap", is false for this case. Probed in Chromium under its default autoplay policy: after a
+  // tap, a same-origin location.replace gets a RUNNING AudioContext and a live mic with no new tap.
+  // So the page leaves itself a resume note, reloads, and the new page starts itself
+  // (tests/test_shell_update_lands_in_silence.py). Only a change to this file needs this; a UI change
+  // reloads the UI frame live.
   let reloadPending = false;
   const liveNow = () => running && channelOpen;
-  function hardReload() {
+  // >>> quiet reload
+  // QUIET = for this long, he has not been speaking, no clip has been playing, queued or streaming,
+  // and no fresh partial transcript (his words still being heard) has been in flight. Pure, so a test
+  // runs this exact text. `q.busyAt` starts at the moment the update became pending.
+  const QUIET_RELOAD_MS = 4000;
+  function quietVerdict(q, s, now) {
+    if (s.speaking || s.playing || s.queued || s.streaming || s.partial) { q.busyAt = now; return false; }
+    return now - q.busyAt >= QUIET_RELOAD_MS;
+  }
+  // <<< quiet reload
+  const RESUME_KEY = "command-bridge.resumeAfterUpdate";
+  const PARTIAL_FRESH_MS = 8000;   // a partial that never became a turn (an empty transcript) stops counting
+  let quietTimer = null;
+  function waitForQuiet() {
+    if (quietTimer || NATIVE) return;
+    const q = { busyAt: performance.now() };
+    quietTimer = setInterval(() => {
+      if (!reloadPending) { clearInterval(quietTimer); quietTimer = null; return; }
+      if (!liveNow()) { clearInterval(quietTimer); quietTimer = null; applyHeldReload(); return; }
+      const s = { speaking: speakingSignal, playing, queued: clipQueue.length, streaming: Boolean(streamingClip),
+                  partial: Boolean(lastPartial) && performance.now() - lastPartialAt < PARTIAL_FRESH_MS };
+      if (!quietVerdict(q, s, performance.now())) return;
+      clearInterval(quietTimer); quietTimer = null;
+      try { sessionStorage.setItem(RESUME_KEY, JSON.stringify({ at: Date.now() })); } catch (_) {}
+      hardReload("quiet");
+    }, 250);
+  }
+  function holdShellUpdate() { reloadPending = true; ui("updateWaiting", true); waitForQuiet(); }
+  diag.pendShellUpdate = () => { if (canReloadNow()) hardReload("pushed"); else holdShellUpdate(); };
+  // THE NEW PAGE'S HALF: a resume note from a quiet reload starts him again with no tap. The server
+  // kept his mute and lanes, so `start()` reopening the mic and the channel is the whole of it. If the
+  // browser refuses the audio after all, the orb goes off honestly rather than claiming to listen.
+  function takeResumeNote() {
+    try {
+      const v = JSON.parse(sessionStorage.getItem(RESUME_KEY) || "null");
+      sessionStorage.removeItem(RESUME_KEY);
+      return Boolean(v && Date.now() - v.at < 60000);
+    } catch (_) { return false; }
+  }
+  async function resumeAfterUpdate() {
+    diag.resumed = "starting";
+    try { await start(); } catch (e) { diag.errors.push("resume: " + e.message); }
+    if (ctx && ctx.state !== "running") { try { await ctx.resume(); } catch (_) {} }
+    diag.resumed = running && ctx && ctx.state === "running" ? "live" : "blocked";
+    if (diag.resumed === "blocked" && running) await closeChannel();
+  }
+  // THE NEW PAGE SAYS IT CAME FROM A SHELL RELOAD, AND WHY (2026-11-13: a quiet reload 4 s after a
+  // `say --show` clip took the canvas away, "you didn't focus that frame", and nothing in the timing log
+  // could say a reload happened; it had to be inferred from a socket connect). The old page cannot be
+  // trusted to get a message out before it unloads, so it leaves a note and the new page sends it.
+  // READ AND CLEARED AS THE PAGE STARTS, sent on the first socket that opens (mizar on a656fd0): left in
+  // storage until a connect worked, a first connect refused mid-restart kept it there for his next F5, which
+  // then reported a reload minutes old; and a duplicated tab copies sessionStorage and would report it again.
+  const RELOAD_KEY = "cb.shellReload";
+  let shellReloadNote = takeShellReloadNote();
+  function takeShellReloadNote() {
+    try {
+      const note = JSON.parse(sessionStorage.getItem(RELOAD_KEY) || "null");
+      sessionStorage.removeItem(RELOAD_KEY);
+      return note && note.why ? note : null;
+    } catch (_) { return null; }
+  }
+  function reportShellReload() {
+    if (!shellReloadNote || !ws || ws.readyState !== WebSocket.OPEN) return;
+    const note = shellReloadNote;
+    shellReloadNote = null;
+    ws.send(JSON.stringify({ type: "shell_reload", why: String(note.why), ms: Date.now() - Number(note.at || 0) }));
+  }
+  function hardReload(why) {
+    try { sessionStorage.setItem(RELOAD_KEY, JSON.stringify({ why: why || "unknown", at: Date.now() })); } catch (_) {}
     // A new ?_v= is a cache miss, so a pushed reload always lands the new bytes. The token and every
     // other param are kept; replace() keeps the churn out of back-history.
     try {
@@ -1432,7 +1776,56 @@
       location.replace(u.href);
     } catch (_) { location.reload(); }
   }
-  function applyHeldReload() { if (reloadPending && !liveNow()) hardReload(); }
+  function applyHeldReload() { if (reloadPending && !liveNow()) hardReload("orb_off"); }
+  // IN THE APP THE SHELL HOLDS NO AUDIO (spec 032: the service owns mic and playback), so a shell
+  // reload never interrupts anything there and is never held.
+  const canReloadNow = () => NATIVE || !liveNow();
+
+  // --- spec 048: am I the CURRENT page? ---------------------------------------------------------
+  // A `reload` is pushed once, when the code changes. A page that was in the background then (the
+  // app's WebView behind another app, the event stream dropped with the network) missed it or holds
+  // it until it is seen, so he got the OLD page first: *"I still see the old version for a while
+  // until this new version loads."* So the page asks on every return instead of waiting to be told:
+  // the signatures on disk (`/page/sigs`) against the ones this shell and its UI frame were served
+  // with. When both are current it tells the app (`fresh`), which only then lifts its cover.
+  let freshBusy = false, lastUiFreshReload = 0;
+  // WHY THE UI PAGE IS NEW (index.html uiLoadWhy; vela 2026-11-18 10:37). Same origin, same tab: the UI page reads
+  // it at its boot.
+  const UI_LOAD_KEY = "cb_ui_load";
+  function noteUiLoad(why) { try { sessionStorage.setItem(UI_LOAD_KEY, JSON.stringify({ why, at: Date.now() })); } catch (_) {} }
+  function reloadUiFrame() {
+    noteUiLoad("ui_stale_on_return");
+    const u = new URL("/ui" + location.search, location.href);
+    u.searchParams.set("_v", Date.now().toString(36));
+    document.getElementById("ui").src = u.pathname + u.search;
+  }
+  async function checkFresh() {
+    if (MOCK || freshBusy) return;
+    freshBusy = true;
+    try {
+      const r = await fetch("/page/sigs", { cache: "no-store", credentials: "same-origin" });
+      if (r.ok) {
+        const d = await r.json();
+        if (d.shell_sig && d.shell_sig !== SHELL_SIG) {
+          if (canReloadNow()) { hardReload("stale_on_return"); return; }
+          holdShellUpdate();
+        }
+        let uiSig = null;
+        try { uiSig = document.getElementById("ui").contentWindow.CB_UI_SIG || null; } catch (_) {}
+        // At most one UI reload per 10 s, so a signature that can never match cannot loop.
+        if (d.ui_sig && uiSig && d.ui_sig !== uiSig && Date.now() - lastUiFreshReload > 10000) {
+          lastUiFreshReload = Date.now();
+          reloadUiFrame();   // the new UI's attach() runs this again, and that one says `fresh`
+          return;
+        }
+      }
+    } catch (_) { /* an older server has no /page/sigs: the page it served is the one to show */ }
+    finally { freshBusy = false; }
+    nativeCall("fresh");
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkFresh();
+  });
   if (!MOCK) {
     try {
       const es = new EventSource("/events");
@@ -1442,9 +1835,8 @@
         if (!d.shell_sig || d.shell_sig === SHELL_SIG) return;   // the shell did not change
         clearTimeout(reloadT);
         reloadT = setTimeout(() => {
-          if (!liveNow()) { hardReload(); return; }
-          reloadPending = true;
-          ui("updateWaiting", true);
+          if (canReloadNow()) { hardReload("pushed"); return; }
+          holdShellUpdate();
         }, 250);
       });
     } catch (_) {}
@@ -1455,9 +1847,23 @@
   // already connected, and the first tap has one job instead of three.
   const frame = document.getElementById("ui");
   frame.addEventListener("load", () => { try { frame.contentWindow.focus(); } catch (_) {} });
+  // This shell is new too, so the UI page it makes is: say why (a reload of its own, a discarded tab brought back, or
+  // how the tab was opened).
+  noteUiLoad((() => {
+    if (shellReloadNote) {
+      const w = String(shellReloadNote.why);
+      return ["pushed", "quiet", "orb_off", "stale_on_return"].includes(w) ? "shell_" + w : "shell_unknown";
+    }
+    if (document.wasDiscarded) return "discarded";
+    let nav = "";
+    try { nav = (performance.getEntriesByType("navigation")[0] || {}).type || ""; } catch (_) {}
+    return { navigate: "opened", reload: "refreshed", back_forward: "back_forward" }[nav] || "opened";
+  })());
   frame.src = "/ui" + location.search;
   if (!MOCK) {
-    openSocket(48000).catch((e) => diag.errors.push("initial connect: " + e.message));
+    const resume = !SPECTATE && !NATIVE && takeResumeNote();
+    openSocket(48000).then(() => { if (resume) resumeAfterUpdate(); })
+      .catch((e) => diag.errors.push("initial connect: " + e.message));
   }
 })();
 </script>

@@ -1,7 +1,8 @@
 ---
 id: "015"
 title: A canvas he can draw on
-status: pending
+status: in_progress
+evidence: "audit 2026-11-13 (procyon; ACs checked against code, tests not run): core loop built in 971112c and bec0290 (ink frames, pen/erase/send, auto-shot). Outstanding: AC6 tap an element to send a canvas turn, AC7 LAN + token, FR5 colours, AC8 manual"
 blocked_by: []
 blocks: []
 ---
@@ -250,9 +251,8 @@ Ordered so the first testable slice is the whole loop end-to-end, then the addit
 
 ## References
 
-- the project notes — project node: the two-way-canvas idea, the bandwidth framing, and JJ's
+- The project notes: the two-way-canvas idea, the bandwidth framing, and JJ's
   verbatim words this spec came from.
 - `specs/011-speech-synced-deixis.md` — the agent's **outbound** point/deixis; FR1 is its inbound twin.
 - `specs/003-one-server-one-page.md` — the one-page UI + `/events` machinery NFR2/KD1 reuse.
-- The canvas verbs and the `shot` read path — the canvas operating guide (behaviour) and
-  `command-bridge describe`.
+- The canvas verbs and the `shot` read path — `command-bridge describe`.

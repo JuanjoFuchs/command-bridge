@@ -1,0 +1,1044 @@
+{
+ "_source": "a real say --show <board> on 2026-11-13: 68 canvas_check lines, 62 of them low_res for frames he was not looking at; ids and picture names replaced with neutral ones",
+ "clients": 1,
+ "lanes": {
+  "magnus": [
+   {
+    "id": "page-01",
+    "kind": "md",
+    "file": "page-01.md",
+    "readable": false,
+    "min_font_px": 7.4
+   },
+   {
+    "id": "page-02",
+    "kind": "md",
+    "file": "page-02.md",
+    "image_px": {
+     "src": "pic-01.jpg",
+     "natural": [
+      1800,
+      1272
+     ],
+     "needs": [
+      1844,
+      1303
+     ]
+    }
+   },
+   {
+    "id": "photo-01",
+    "kind": "image",
+    "file": "photo-01.jpg",
+    "image_px": {
+     "src": "photo-01.jpg",
+     "natural": [
+      1800,
+      1272
+     ],
+     "needs": [
+      2475,
+      1749
+     ]
+    }
+   },
+   {
+    "id": "photo-02",
+    "kind": "image",
+    "file": "photo-02.png",
+    "image_px": {
+     "src": "photo-02.png",
+     "natural": [
+      1600,
+      900
+     ],
+     "needs": [
+      2475,
+      1392
+     ]
+    }
+   },
+   {
+    "id": "photo-03",
+    "kind": "image",
+    "file": "photo-03.png",
+    "image_px": {
+     "src": "photo-03.png",
+     "natural": [
+      1070,
+      1173
+     ],
+     "needs": [
+      1687,
+      1849
+     ]
+    }
+   },
+   {
+    "id": "photo-04",
+    "kind": "image",
+    "file": "photo-04.png",
+    "image_px": {
+     "src": "photo-04.png",
+     "natural": [
+      1300,
+      1612
+     ],
+     "needs": [
+      1503,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "page-03",
+    "kind": "md",
+    "file": "page-03.md",
+    "wall_of_text": "this frame is 162 words of mostly prose"
+   },
+   {
+    "id": "page-04",
+    "kind": "md",
+    "file": "page-04.md",
+    "wall_of_text": "this frame is 63 words of mostly prose"
+   },
+   {
+    "id": "page-05",
+    "kind": "md",
+    "file": "page-05.md",
+    "wall_of_text": "this frame is 64 words of mostly prose"
+   },
+   {
+    "id": "page-06",
+    "kind": "md",
+    "file": "page-06.md",
+    "image_px": {
+     "src": "pic-05.jpg",
+     "natural": [
+      1310,
+      600
+     ],
+     "needs": [
+      2448,
+      1122
+     ]
+    }
+   },
+   {
+    "id": "photo-05",
+    "kind": "image",
+    "file": "photo-05.jpg",
+    "image_px": {
+     "src": "photo-05.jpg",
+     "natural": [
+      1310,
+      600
+     ],
+     "needs": [
+      2475,
+      1134
+     ]
+    }
+   },
+   {
+    "id": "photo-06",
+    "kind": "image",
+    "file": "photo-06.jpg",
+    "image_px": {
+     "src": "photo-06.jpg",
+     "natural": [
+      1800,
+      450
+     ],
+     "needs": [
+      2475,
+      619
+     ]
+    }
+   },
+   {
+    "id": "photo-07",
+    "kind": "image",
+    "file": "photo-07.jpg",
+    "image_px": {
+     "src": "photo-07.jpg",
+     "natural": [
+      2408,
+      420
+     ],
+     "needs": [
+      2475,
+      432
+     ]
+    }
+   },
+   {
+    "id": "page-07",
+    "kind": "md",
+    "file": "page-07.md",
+    "image_px": {
+     "src": "pic-08.jpg",
+     "natural": [
+      976,
+      420
+     ],
+     "needs": [
+      1954,
+      841
+     ]
+    }
+   },
+   {
+    "id": "photo-08",
+    "kind": "image",
+    "file": "photo-08.jpg",
+    "image_px": {
+     "src": "photo-08.jpg",
+     "natural": [
+      976,
+      420
+     ],
+     "needs": [
+      2473,
+      1065
+     ]
+    }
+   },
+   {
+    "id": "photo-09",
+    "kind": "image",
+    "file": "photo-09.png",
+    "image_px": {
+     "src": "photo-09.png",
+     "natural": [
+      1920,
+      1080
+     ],
+     "needs": [
+      2475,
+      1392
+     ]
+    }
+   },
+   {
+    "id": "photo-10",
+    "kind": "image",
+    "file": "photo-10.png",
+    "image_px": {
+     "src": "photo-10.png",
+     "natural": [
+      1000,
+      1230
+     ],
+     "needs": [
+      1506,
+      1852
+     ]
+    }
+   },
+   {
+    "id": "page-08",
+    "kind": "md",
+    "file": "page-08.md",
+    "image_px": {
+     "src": "pic-11.jpg",
+     "natural": [
+      1376,
+      430
+     ],
+     "needs": [
+      2448,
+      765
+     ]
+    }
+   },
+   {
+    "id": "photo-11",
+    "kind": "image",
+    "file": "photo-11.jpg",
+    "image_px": {
+     "src": "photo-11.jpg",
+     "natural": [
+      1680,
+      888
+     ],
+     "needs": [
+      2475,
+      1308
+     ]
+    }
+   },
+   {
+    "id": "photo-12",
+    "kind": "image",
+    "file": "photo-12.jpg",
+    "image_px": {
+     "src": "photo-12.jpg",
+     "natural": [
+      1376,
+      430
+     ],
+     "needs": [
+      2475,
+      774
+     ]
+    }
+   },
+   {
+    "id": "photo-13",
+    "kind": "image",
+    "file": "photo-13.png",
+    "image_px": {
+     "src": "photo-13.png",
+     "natural": [
+      1920,
+      1080
+     ],
+     "needs": [
+      2475,
+      1392
+     ]
+    }
+   },
+   {
+    "id": "photo-14",
+    "kind": "image",
+    "file": "photo-14.jpg",
+    "image_px": {
+     "src": "photo-14.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-15",
+    "kind": "image",
+    "file": "photo-15.jpg",
+    "image_px": {
+     "src": "photo-15.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-16",
+    "kind": "image",
+    "file": "photo-16.jpg",
+    "image_px": {
+     "src": "photo-16.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-17",
+    "kind": "image",
+    "file": "photo-17.jpg",
+    "image_px": {
+     "src": "photo-17.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-18",
+    "kind": "image",
+    "file": "photo-18.jpg",
+    "image_px": {
+     "src": "photo-18.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-19",
+    "kind": "image",
+    "file": "photo-19.png",
+    "image_px": {
+     "src": "photo-19.png",
+     "natural": [
+      1920,
+      1080
+     ],
+     "needs": [
+      2475,
+      1392
+     ]
+    }
+   },
+   {
+    "id": "photo-20",
+    "kind": "image",
+    "file": "photo-20.jpg",
+    "image_px": {
+     "src": "photo-20.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-21",
+    "kind": "image",
+    "file": "photo-21.jpg",
+    "image_px": {
+     "src": "photo-21.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-22",
+    "kind": "image",
+    "file": "photo-22.jpg",
+    "image_px": {
+     "src": "photo-22.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-23",
+    "kind": "image",
+    "file": "photo-23.jpg",
+    "image_px": {
+     "src": "photo-23.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-24",
+    "kind": "image",
+    "file": "photo-24.jpg",
+    "image_px": {
+     "src": "photo-24.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-25",
+    "kind": "image",
+    "file": "photo-25.jpg",
+    "image_px": {
+     "src": "photo-25.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-26",
+    "kind": "image",
+    "file": "photo-26.jpg",
+    "image_px": {
+     "src": "photo-26.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-27",
+    "kind": "image",
+    "file": "photo-27.jpg",
+    "image_px": {
+     "src": "photo-27.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-28",
+    "kind": "image",
+    "file": "photo-28.jpg",
+    "image_px": {
+     "src": "photo-28.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-29",
+    "kind": "image",
+    "file": "photo-29.jpg",
+    "image_px": {
+     "src": "photo-29.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-30",
+    "kind": "image",
+    "file": "photo-30.jpg",
+    "image_px": {
+     "src": "photo-30.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-31",
+    "kind": "image",
+    "file": "photo-31.jpg",
+    "image_px": {
+     "src": "photo-31.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-32",
+    "kind": "image",
+    "file": "photo-32.jpg",
+    "image_px": {
+     "src": "photo-32.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-33",
+    "kind": "image",
+    "file": "photo-33.jpg",
+    "image_px": {
+     "src": "photo-33.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "page-09",
+    "kind": "md",
+    "file": "page-09.md",
+    "wall_of_text": "this frame is 100 words of mostly prose"
+   },
+   {
+    "id": "photo-34",
+    "kind": "image",
+    "file": "photo-34.jpg",
+    "image_px": {
+     "src": "photo-34.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-35",
+    "kind": "image",
+    "file": "photo-35.jpg",
+    "image_px": {
+     "src": "photo-35.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-36",
+    "kind": "image",
+    "file": "photo-36.jpg",
+    "image_px": {
+     "src": "photo-36.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-37",
+    "kind": "image",
+    "file": "photo-37.jpg",
+    "image_px": {
+     "src": "photo-37.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-38",
+    "kind": "image",
+    "file": "photo-38.jpg",
+    "image_px": {
+     "src": "photo-38.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-39",
+    "kind": "image",
+    "file": "photo-39.jpg",
+    "image_px": {
+     "src": "photo-39.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-40",
+    "kind": "image",
+    "file": "photo-40.jpg",
+    "image_px": {
+     "src": "photo-40.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-41",
+    "kind": "image",
+    "file": "photo-41.jpg",
+    "image_px": {
+     "src": "photo-41.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-42",
+    "kind": "image",
+    "file": "photo-42.jpg",
+    "image_px": {
+     "src": "photo-42.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-43",
+    "kind": "image",
+    "file": "photo-43.jpg",
+    "image_px": {
+     "src": "photo-43.jpg",
+     "natural": [
+      1600,
+      1200
+     ],
+     "needs": [
+      2458,
+      1844
+     ]
+    }
+   },
+   {
+    "id": "photo-44",
+    "kind": "image",
+    "file": "photo-44.jpg",
+    "image_px": {
+     "src": "photo-44.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-45",
+    "kind": "image",
+    "file": "photo-45.jpg",
+    "image_px": {
+     "src": "photo-45.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-46",
+    "kind": "image",
+    "file": "photo-46.jpg",
+    "image_px": {
+     "src": "photo-46.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-47",
+    "kind": "image",
+    "file": "photo-47.jpg",
+    "image_px": {
+     "src": "photo-47.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-48",
+    "kind": "image",
+    "file": "photo-48.jpg",
+    "image_px": {
+     "src": "photo-48.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-49",
+    "kind": "image",
+    "file": "photo-49.jpg",
+    "image_px": {
+     "src": "photo-49.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "photo-50",
+    "kind": "image",
+    "file": "photo-50.jpg",
+    "image_px": {
+     "src": "photo-50.jpg",
+     "natural": [
+      1200,
+      1600
+     ],
+     "needs": [
+      1398,
+      1864
+     ]
+    }
+   },
+   {
+    "id": "page-10",
+    "kind": "md",
+    "file": "page-10.md",
+    "wall_of_text": "this frame is 104 words of mostly prose"
+   },
+   {
+    "id": "photo-51",
+    "kind": "image",
+    "file": "photo-51.jpg",
+    "image_px": {
+     "src": "photo-51.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-52",
+    "kind": "image",
+    "file": "photo-52.jpg",
+    "image_px": {
+     "src": "photo-52.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-53",
+    "kind": "image",
+    "file": "photo-53.jpg",
+    "image_px": {
+     "src": "photo-53.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-54",
+    "kind": "image",
+    "file": "photo-54.jpg",
+    "image_px": {
+     "src": "photo-54.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-55",
+    "kind": "image",
+    "file": "photo-55.jpg",
+    "image_px": {
+     "src": "photo-55.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-56",
+    "kind": "image",
+    "file": "photo-56.jpg",
+    "image_px": {
+     "src": "photo-56.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-57",
+    "kind": "image",
+    "file": "photo-57.jpg",
+    "image_px": {
+     "src": "photo-57.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "photo-58",
+    "kind": "image",
+    "file": "photo-58.jpg",
+    "image_px": {
+     "src": "photo-58.jpg",
+     "natural": [
+      1080,
+      1350
+     ],
+     "needs": [
+      1485,
+      1856
+     ]
+    }
+   },
+   {
+    "id": "board-01",
+    "kind": "html",
+    "file": "board-01.html",
+    "readable": true,
+    "min_font_px": 16.0
+   }
+  ]
+ }
+}

@@ -7,6 +7,7 @@ STDLIB ONLY — imported by everything, including the pure-logic modules under t
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -39,10 +40,18 @@ def _in_source_checkout() -> bool:
     `pyproject.toml` is the marker because it sits beside the package in a checkout and is never
     installed to the site-packages root. `.git` alone would miss an sdist or a zip download.
     """
-    return (
-        os.path.isfile(os.path.join(ROOT, "pyproject.toml"))
-        or os.path.isdir(os.path.join(ROOT, ".git"))
-    )
+    # A checkout cannot stop being one while the process runs, so a yes is remembered per ROOT: this
+    # is asked on every /status (spec 056). A no is asked again, which is cheap and stays correct.
+    if ROOT in _CHECKOUT_ROOTS:
+        return True
+    yes = (os.path.isfile(os.path.join(ROOT, "pyproject.toml"))
+           or os.path.isdir(os.path.join(ROOT, ".git")))
+    if yes:
+        _CHECKOUT_ROOTS.add(ROOT)
+    return yes
+
+
+_CHECKOUT_ROOTS: set[str] = set()
 
 
 def _user_dir(kind: str) -> str:
@@ -288,19 +297,57 @@ disagreed about whether a microphone was exposed.
 `unread_turns`, not `error` or `busy`: convention 8 says an agent branches on the code, and the
 code has to name the CONDITION so the branch can be written before the condition is ever hit."""
 
+FRAME_REFUSAL_CODE = "frame_not_landing"
+"""The slug `say` returns when it refuses because the frame it is about will not land on his screen:
+failed to render, text below `CANVAS_READABLE_PX` at the zoom `look` lands on, or a diagram the page
+never confirmed drawing. JJ, 2026-10-15: *"I think we should fix the tooling so that your say is
+refused if your frame doesn't render."* The CLI writes and branches on it; here beside its siblings."""
+
 SPEAKING_REFUSAL_CODE = "user_speaking"
 """The slug `say` returns when it refuses because he is speaking to that lane RIGHT NOW (spec 028
 FR1). The sibling of `UNREAD_REFUSAL_CODE`: that one covers a turn he finished and nobody read, this
 one the turn he has not finished yet. Together they are what lets an agent reply with ONE call —
 JJ, 2026-10-08: *"I think just the say command can reject immediately if I'm still speaking."*"""
 
-LANE_COLOR_MIN_DE = 25.0
+NEXT_WHY_RESEND_S = 6 * 3600.0
+"""How long a `next_why` rationale stays "already sent" for one session, lane and branch (spec 061
+FR3). The rationale goes out once, then `next` is the bare command. A session outlives the agent on a
+lane — `main` runs for weeks and a lane is re-staffed after every compaction — so after this long the
+rationale is due again for whoever is on the lane now. Six hours: about one working stretch."""
+
+UNSPOKEN_MAX = 20
+"""At most this many refused `say`s are kept per lane for the next watch's `unspoken` (spec 061 FR2).
+Enough to show a refusal loop; bounded so an agent that never watches cannot grow the state file."""
+
+BRIEF_FAILED_WINDOW_S = 60.0
+"""How long a FAILED `brief` holds every `say` on its sender's lane (2026-11-03). An agent relays his
+words with a brief and then says "I've told them" in the same batch, before it has read the brief's
+exit code; a minute covers that batch, and a successful brief clears it sooner."""
+
+BRIEF_FAILED_HEAD_CHARS = 60
+"""How much of a failed brief's message the `brief_failed` refusal quotes, so the agent knows WHICH
+brief it is without the whole relay echoed back."""
+
+STDIN_WAIT_S = 2.0
+"""`brief`/`say` with NO message read it from stdin, but only for this long. An agent's shell can hand
+over a stdin that is open and never written, and a voice command must never hang on it; `-` (asked
+for explicitly) waits as long as the pipe takes."""
+
+LANE_COLOR_MIN_DE = 15.0
 """How far apart (CIE76 ΔE) two lane colours must be to read as different agents (spec 029 FR6/FR7).
 
 Measured 2026-10-08 on the roster: phoenix `#e0a03a` against sirius `#c9a227` is ΔE 12.7, and side by
 side on his strip they read as one amber; the closest pairs he did tell apart sit around 25-30. An
 assigned hue is chosen to clear every roster and assigned hue by at least this; a registered pair
-closer than this is reported in `color_clashes`."""
+closer than this is reported in `color_clashes`.
+
+WHY 15, NOT 25 (magnus, 2026-11-13 15:52:42, on vela's recommendation): with 29 agents on the roster, 13
+pairs sat under 25, and clearing all of them took 8 re-colours into harsh saturated hues (pure blue, pure
+red), and still left orion/vela, two leads, at 22.5. The confusions that matter are the ones under 15
+(on the live roster, phoenix/altair at 10.2 and sirius/alcor at 10.4: near-identical ambers); between 15
+and 25 the pairs are close but tellable. So the
+floor is 15: only the 4 lanes under it are re-coloured (hubble, altair, alcor, antares), every lead and the
+palette's softness are kept, and a new hue still has to clear 15 against every roster colour."""
 
 SPEAK_HOLD_MAX_S = 120.0
 """How long a finished live-lane clip may wait for him to stop talking (spec 028 FR3).
@@ -311,6 +358,15 @@ released at exactly 15.1 s while he was still talking, and his voice cut each on
 minutes is longer than any turn he has given and still bounds a genuinely stuck segmenter. And at the
 cap the clip is DROPPED, not played: playing into him is the failure, so reaching the cap while he is
 still talking can only ever end in silence plus a notice to the agent."""
+
+BARGE_OPEN_MAX_QUIET_S = 20.0
+"""How long a barge may hold replies with NO speech from him before it is taken as stuck (magnus, 2026-11-17 18:49).
+
+A barge holds the live lane's replies, new ones included, until his turn closes, because it can fire before the speech
+detector opens and a reply would otherwise play over him. If no turn and no quiet end ever closes it, it would hold
+replies until SPEAK_HOLD_MAX_S drops them. So after this long with no speech from him (counted from the later of the
+barge and his last detected speech, so a long turn never trips it) the flag is cleared, stamped
+`barge_open_expired`, and the reply plays. Well under SPEAK_HOLD_MAX_S, so a stuck flag can never end in a drop."""
 
 
 def barge_in_enabled() -> bool:
@@ -325,6 +381,20 @@ def barge_in_threshold() -> float:
         return float(_env("COMMAND_BRIDGE_BARGE_IN_THRESHOLD") or BARGE_IN_THRESHOLD)
     except ValueError:
         return BARGE_IN_THRESHOLD
+
+
+def voice_check_enabled() -> bool:
+    raw = _env("COMMAND_BRIDGE_VOICE_CHECK")
+    if raw is not None and raw != "":
+        return raw not in ("0", "false", "no", "off")
+    return VOICE_CHECK
+
+
+def voice_close_enabled() -> bool:
+    raw = _env("COMMAND_BRIDGE_VOICE_CLOSE")
+    if raw is not None and raw != "":
+        return raw not in ("0", "false", "no", "off")
+    return VOICE_CLOSE
 
 
 def turn_detect_enabled() -> bool:
@@ -418,9 +488,90 @@ the agent stops. Sub-second identity is not available from this model, and the a
 stopping on any noise, which is the thing he explicitly ruled out."""
 
 
+EMPTY_AUDIO_KEEP = 20
+EMPTY_AUDIO_DAYS = 7
+"""An utterance ASR returned EMPTY keeps its audio in `sessions/<session>.empty/` — the newest
+EMPTY_AUDIO_KEEP clips, none older than EMPTY_AUDIO_DAYS — so a lost turn can be replayed through the
+recognizer and diagnosed (2026-10-28). The 10-27 10:52 case could not be: the session WAV is rewritten
+on every server start. Local only, under the gitignored sessions dir, like every other recording here."""
+
+TURN_AUDIO_KEEP = 300
+TURN_AUDIO_DAYS = 7
+"""With COMMAND_BRIDGE_KEEP_TURN_AUDIO on, each ADDRESSED turn keeps its audio as
+`sessions/<session>.turn-audio/<turn id>.wav`: the newest TURN_AUDIO_KEEP, none older than TURN_AUDIO_DAYS
+(~40 MB at about 4 s a turn). So his corrections of a mishearing ("I said Antares") can be replayed and scored
+(lyra, 2026-11-12); the session WAV is rewritten on every server start. Local only, like .empty/."""
+
 MIN_UTTERANCE_MS = 500
 """Discard anything shorter. Rejects coughs, clicks, and door slams that clear the energy gate
 but carry no speech."""
+
+MUTE_CMD_MAX_S = 5.0
+"""While muted, the most speech that is even LOOKED at for "hey <lane> unmute" (spec 064), from his first
+sound to his last. The phrase takes about 1-3 s with a pause after the name; anything longer is a side
+conversation, dropped without the recogniser running. The silence that ends the utterance doesn't count:
+when it did, anything over about 1.8 s of speech was dropped (JJ, 2026-11-09: "I said it multiple times").
+5 s, up from 3.5, leaves room for a slow or repeated phrase (JJ, 2026-11-14 11:39:14: "I agree.")."""
+
+SPEECH_CONFIRM_MS = 300
+"""Voiced audio an open utterance must hold before anything treats him as SPEAKING — the `say`
+refusal, the clip hold, a restart's wait. One 20 ms window over the threshold opens an utterance, and
+before this a click held every reply back for the 1.5 s end-of-utterance timer, then was discarded as
+not a turn. Measured 2026-10-28: 266 onsets, 131 utterances, and three `user_speaking` refusals
+0.1-1.0 s after a discarded onset while JJ was silent (*"I was not speaking."*).
+
+Counted in VOICED windows, not elapsed time, so taps 300 ms apart never add up. Below
+MIN_UTTERANCE_MS because speech is never fully voiced: 300 ms voiced is about half a second of him
+talking, while a click, cough or tap is 20-100 ms. Barge-in covers a clip that starts in that window.
+
+Sharp sounds in a row still add up to it (2026-11-06, soldering), so where the voice check is up
+(`voicecheck.py`) it decides instead, and this is what a failure of the check falls back to."""
+
+VOICE_CHECK = True
+"""Let a real voice check (voicecheck.py) decide whether an open utterance can refuse a `say` or hold a
+clip. COMMAND_BRIDGE_VOICE_CHECK=0 returns to the energy rule, the same place a failure of the check lands."""
+
+VOICE_CHECK_THRESHOLD = 0.5
+"""The model's probability at or above which a 32 ms window holds a voice."""
+
+VOICE_CHECK_CONFIRM_WINDOWS = 3
+"""Voiced windows an utterance must hold before it counts as him. 96 ms, so a short "Yes." is caught."""
+
+VOICE_CHECK_HOLD_MS = END_OF_UTTERANCE_MS + TURN_MAX_WAIT_MS + TURN_INCOMPLETE_DELAY_MS
+"""After his last voiced window, how long an open utterance keeps a clip from speaking, whatever the room does
+meanwhile. The longest quiet the segmenter gives him before it closes a turn (1.5 s, then the turn model's
+extensions in 600 ms steps: 3.3 s at most), so a pause over noise gets what a pause in a quiet room gets:
+a clip must never talk over him, and an interrupted thought is worse than a late reply.
+
+So it is the time noise holds a reply after his words, in any noise. 3.6 s. It replaced a count of loud windows,
+which came to 0.8-6.7 s by kind of noise and 50 s for a tap a second, and which let a `say` through inside his
+pause (2.6 s over clanks, 3.0 s over a fan)."""
+
+VOICE_CLOSE = True
+"""UNDER NOISE, HIS TURN CLOSES WHEN HIS VOICE STOPS (JJ, 2026-11-08 19:17: "yes, that's okay, let's try it").
+VOICE_CHECK_HOLD_MS after his last voiced window, while noise still holds the utterance open. A quiet room never
+gets here: its silence closes the turn first. A longer pause over noise splits the turn and loses no words; the
+rule it replaced held his words for as long as the noise lasted, 69 s under a tool tap every second.
+COMMAND_BRIDGE_VOICE_CLOSE=0 turns it off."""
+
+VOICE_CLOSE_TAIL_MS = 300
+"""Audio kept after his last voiced window, so the end of a word isn't clipped. The noise after it is dropped."""
+
+VOICE_CHECK_CATCHUP_S = 2.0
+"""The most an update reads at once. The model can finish loading mid-utterance, and the audio path
+doesn't stop to read a long one from its start."""
+
+WINDOW_STRANGER_MAX = 0.20
+"""At or below this voiceprint score, a turn the conversation WINDOW granted ends: logged with
+`not-owner:<score>`, not addressed. A spoken wake phrase always wins, and a turn too short to embed has no
+score and keeps its attention.
+
+Raised from 0.15 on 2026-11-06: turn 19880 "Oh shit." got through at 0.156 while JJ was soldering (*"picking
+up bad words from from time to time when I'm silent"*). Replayed over 2,314 turns since per-mic profiles
+(10-30), through the real WakeGate and should_address: four turns change, all window grants, and no later
+turn loses its window. "Oh shit." 0.156, "One day. Yeah." 0.189 (right after a `not-owner:0.05` turn on the
+phone: someone else in the room), "Mm-mm-mm-hmm." 0.198 and a garbled line of someone else's speech, also
+0.198. Clear words start near 0.30, and the two turns at 0.20-0.30 ("Uh", "Or") stay addressed."""
 
 INITIAL_GRACE_MS = 1000
 """Grace period after the session opens before end-of-utterance logic can fire, so the very
@@ -436,6 +587,18 @@ released and he resumed a moment later.
 
 So after the hold clears, wait this long and re-check. If they started again, hold again. Costs
 0.8 s on every reply; buys not talking over the person you are meant to be listening to."""
+
+STALE_CLOSE_TICK_S = _int_env("COMMAND_BRIDGE_STALE_CLOSE_TICK_MS", 100) / 1000.0
+STALE_CLOSE_MARGIN_S = 0.5
+"""HIS PAGE WENT QUIET MID-SENTENCE: the server closes the utterance itself (2026-11-07). After
+END_OF_UTTERANCE_MS with no frames, the segmenter's own rule (frames stopping means speech stopped),
+a loop checking every `STALE_CLOSE_TICK_S` closes the open utterance and logs it, and `frames_stale`
+stops counting the open utterance only `STALE_CLOSE_MARGIN_S` after that, so no snapshot in between
+reads him as finished while his words are neither open nor pending. The margin is five ticks: a
+loop that runs late by less than that still closes first. Before this, `watch --reply` answered
+`finished: true` with his sentence unlogged in the buffer, and a `say` spoke over it.
+COMMAND_BRIDGE_STALE_CLOSE_TICK_MS is for the tests of the backstops (the mute, switch and stop closes):
+set to hours, the loop never runs, and the handler is the one that closes and names what it flushed."""
 
 SHUTDOWN_QUIET_S = 1.5
 SHUTDOWN_SPEECH_WAIT_S = 120.0
@@ -596,22 +759,282 @@ Reusing one constant for both made the second inherit a bound argued for the fir
 IDLE_MIN_S = 5.0
 """The shortest silence `watch --idle` will wake on (spec 024 FR1). Below this the wake lands inside
 his ordinary pause between sentences or while he is still taking in the clip, which makes it a nag
-rather than a nudge (a pause is not an invitation)."""
+rather than a nudge (a pause is not an invitation to speak)."""
 
 IDLE_RECOMMENDED_S = 15.0
 """The value `describe` recommends for a liaison lane (spec 024 KD5, agreed with JJ 2026-10-08). Not a
 default: `--idle` always names its seconds, so a watch's behaviour reads off its own command line."""
 
-FLEET_WORK_RECENT_S = 20.0
-"""`watch --fleet` (spec 025): a lane whose last tool work is younger than this reads `working`, older
-reads `idle`. The SAME number as the page's `WORK_RECENT_S` (web/index.html `laneBusy`), so the
-liaison's view of who is working never disagrees with the fleet view JJ is looking at."""
+# ------------------------------------------------------------------ agent state (optional file)
+#
+# Whether an agent is working, idle, waiting or delegating can come from a JSON file another program
+# writes (`agent_state.py` documents the format); `/fleet/state`, the page's cards and the lead alerts
+# read it. Without it they say the state is unavailable, and the rest of Command Bridge works as before.
+
+AGENT_STATE_STALE_S = 10.0
+"""A document older than this is no agent state at all: the writer stamps it about once a second, so a
+file this old means it has stopped. Readers say "unavailable" rather than derive their own."""
+
+AGENT_STATE_READ_RETRIES = 5
+AGENT_STATE_RETRY_S = 0.002
+"""Windows refuses an open while the writer's rename replaces the file (delete-pending, measured 1 to
+21 refusals per 1,000 reads under load, never a torn file). A few 2 ms retries keep that from reading
+as "unavailable"."""
+
+
+def agent_state_file() -> str:
+    """The optional agent-state file: `COMMAND_BRIDGE_AGENT_STATE_FILE`, else `~/.agent-state/agents.json`."""
+    set_ = _env("COMMAND_BRIDGE_AGENT_STATE_FILE").strip()
+    return os.path.expanduser(set_) if set_ else os.path.join(os.path.expanduser("~"), ".agent-state", "agents.json")
+
+FLEET_RETAIN_TURNS = 50
+"""Repo canvas (spec 051): a repo file dot stays while it was touched within his last this-many
+ADDRESSED turns (any lane) — or within FLEET_RETAIN_MIN_S, whichever reaches further back. Counted in
+HIS turns, not hours, so a quiet evening never wipes the board (JJ, 2026-10-14: "instead of being
+fixed time, it should be amount of turns from me"). 50 measured that day: 96 of 385 dots, ~27 min
+at a busy pace. Applies to the sunflower and the tree alike (JJ: "I would expect that rule to apply
+to either")."""
+
+FLEET_RETAIN_MIN_S = 3600.0
+"""The floor under FLEET_RETAIN_TURNS (spec 051): a dot touched within the last hour always stays,
+so a burst of talking (50 turns can be under half an hour) never erases an agent's long-running
+background job. The same hour the no-repo box already keeps (`F.STALE_NOREPO_S` in the page)."""
+
+STATUS_TICK_SPEECH_S = 0.2
+"""`/status/stream` (spec 057): how often the shared snapshot is re-checked while any speech signal is
+up, the same 200 ms resolution a `watch` used to poll at while he talked. Anything the server
+broadcasts to pages also triggers an immediate re-check, so this only bounds the time-driven signals."""
+
+STATUS_TICK_IDLE_S = 1.0
+"""…and while none is: the old idle poll interval, now one shared check instead of one per watcher."""
+
+STATUS_KEEPALIVE_S = 5.0
+"""The snapshot is resent at least this often, so a watcher's read times out (and falls back to
+polling) only when the server has really gone, and the fields that move on their own stay fresh."""
+
+STATUS_STREAM_READ_TIMEOUT_S = 12.0
+"""How long `watch` waits on a silent stream before treating it as dead: past two keepalives."""
+
+WATCH_OUTAGE_POLL_S = 0.5
+"""A `watch` riding through a server outage looks for the server again this often. JJ, 2026-10-27
+15:47: *"I don't know if a graceful restart should resolve the watches from all the agents. What
+would be the reason behind that?"* — there was none: every agent woke, spent a turn and re-armed the
+same watch. So the watch waits out the restart itself. Half a second is invisible against a restart
+(stop+serve, seconds) and costs one refused loopback connect per tick while the port is closed."""
+
+WATCH_CRASH_GRACE_S = 30.0
+"""How long a `watch` rides an outage the server did NOT announce (no `stop --restart` mark: a
+crash, a kill, a plain `stop` caught mid-flight). A marked restart is ridden for the watch's whole
+remaining budget, because somebody said a new server is coming. An unannounced one gets this
+grace — long enough for a kill+serve by hand — and then returns `server_down`, because a crashed
+server nobody restarts is something the agent must hear about, not wait out for two hours."""
+
+WATCH_STARTUP_GRACE_S = 300.0
+"""How long a `watch` rides a server that is STARTING: the runtime file names a live process that
+does not answer yet. A new `serve` rewrites that file (clearing the restart mark) before it loads its
+models and binds, so magnus's watch, armed during the 2026-10-28 12:05 restart, read it as a crash
+and returned `server_down` after WATCH_CRASH_GRACE_S. A live pid is the starting server, so it gets
+this much longer. Five minutes covers a cold model load with room to spare, and a server wedged
+before binding still reaches the agent."""
+
+WATCH_RESTART_SETTLE_S = 15.0
+"""After a server restart, how long a `watch` ignores control differences while the page
+reconnects. The page's socket retries with backoff up to 8 s (`RECONNECT_MAX` in shell.html), so in
+the seconds after the new server is up `clients` reads 0 where it read 1 — a difference the restart
+caused, not him. Ends early the moment the controls match what they were before the restart; a
+difference still there afterwards (the page never came back) is real and wakes the watch."""
+
+GPU_LEASE_S = 1800.0
+"""How long `command-bridge gpu release` lends the GPU before the server takes it back on its own
+(spec 053). A forgotten restore would otherwise leave him on CPU speech and a slower voice with no
+idea why. 30 min covers a reprocess of a two-hour meeting (large-v3 ran 8-11 min per hour of audio,
+research note 2026-10-15); a longer job renews by releasing again."""
+
+GPU_LEASE_MAX_MIN = 240
+"""The longest lease `--minutes` accepts (spec 053): anything longer is a mistake, not a job."""
+
+GPU_LEASE_CHECK_S = 5.0
+"""How often the server checks for an expired GPU lease (spec 053)."""
+
+HERDR_STATUS_TIMEOUT_S = 2.0
+"""How long the lead alerts wait for `herdr pane list` / `pane read` (spec 058: the pane to name and
+read for a stall). It answers in ~30 ms; the bound only stops a hung herdr from stalling the check."""
 
 FLEET_FETCH_TIMEOUT_S = 3.0
 """How long a returning `watch --fleet` waits for `/fleet/state` before giving up with
 `fleet_unavailable`. Short on purpose: the snapshot rides along with a return and must never delay
 the turns it accompanies by more than a moment."""
 
+PANES_REFRESH_S = 30.0
+"""How often the server re-reads herdr's pane list for the post-ASR corrections' "who is up" (server._pane_refresh_loop),
+off the event loop, so a turn reads the cached list and never waits on herdr (mizar, 2026-11-15, on f4b88ef)."""
+PANES_STALE_S = 90.0
+"""A pane list older than this (three missed refreshes) is stamped `panes_stale` on a lane correction that used it."""
+PANES_DROP_S = 600.0
+"""A pane list older than this counts NO pane as up (server._live_agents): fail closed, so a herdr that stays down
+can't keep a closed pane's agent 'up' and turn his word into its name (mizar via vela, 2026-11-15 17:19). His page's
+lanes still count; a correction the drop withheld is stamped `correction_withheld`."""
+STALL_READ_QUIET_S = 20.0
+"""A worker's screen is read again once its session log has moved since the last read AND been quiet this long: once
+per settled burst. An API error is itself a log entry (`isApiErrorMessage`), so a fresh error moves the log and is read
+here (server.stall_read_due; mizar, vela 2026-11-15 18:03)."""
+STALL_READ_NET_S = 300.0
+"""...and at least this often whatever the log does: a net for a screen that changes with no log write."""
+LIAISON_ALERT_TICK_S = 15.0
+"""How often the server checks the workers under each lead for spec 058's alerts. The thresholds are
+minutes, so 15 s of lateness is invisible; each check costs one `herdr pane read` per worker."""
+
+LIAISON_ALERTS_MAX = 20
+"""Most alerts held for one lead (spec 058 FR5), oldest dropped: a lead away for an afternoon gets
+the recent picture, not a backlog of every episode."""
+
+RESUME_MAX_LINES = 40
+"""The most lines a worker's resume point (`_status.md` in its lane folder) may hold and still pass the teardown gate,
+the same cap the lane launcher's teardown (`-Remove`) enforces. JJ, 2026-11-17 13:47-13:52: *"I agree with the forty lines
+and moving the history to another file"*. The idle and teardown alerts report the gate's verdict so the lead asks
+for a rewrite before tearing a worker down (JJ, 15:18:23: *"how are you going to make sure that the feedback is
+immediate for both agents?"* · 15:19:20: *"Yes, that's okay."*)."""
+
+LIAISON_IDLE_S_DEFAULT = 600.0
+"""Spec 058: a worker idle this long is reported to its lead (`worker_idle`, or `teardown_ready` when
+its work is committed). Ten minutes: JJ's "idle for X time", long enough that a worker between two
+steps of its own never trips it."""
+
+LIAISON_BLOCKED_S_DEFAULT = 300.0
+"""Spec 058: a worker stopped at a prompt in its terminal (herdr `blocked`) this long is reported.
+Shorter than idle: a blocked worker is waiting on someone, which is the lead's to resolve."""
+
+LIAISON_STALL_S_DEFAULT = 90.0
+"""Spec 058: an API / connection error left on a worker's screen this long is reported as a stall.
+Long enough for Claude Code's own retries to finish first (JJ, 2026-10-16, of dexter: "it says API
+error connection loss mid response. So it might need some nudging")."""
+
+LIAISON_HANG_S_DEFAULT = 900.0
+"""The hang alarm (`lane_hung`, alerts.py): a lane the agent-state file calls working whose session log, and
+its sub-agents' logs, haven't grown this long. Fifteen minutes, JJ's number (2026-11-13 17:09-17:10, via
+magnus). A foreground call can't reach it: the harness caps a Bash or PowerShell call at 10 minutes."""
+
+LIAISON_HANG_JOB_S_DEFAULT = 3600.0
+"""The same, for a lane with a background job of its own running: a long test run or render is quiet by
+design, so an hour; a hung job is still a hang (vela, 2026-11-13 17:32)."""
+
+LIAISON_QUIET_S_DEFAULT = 60.0
+"""Spec 058 FR7: a lead's watch with no `--idle` wakes once when he has been quiet this long after the
+lead's last clip (spec 024's idle), so the lead brings the next item. 0 turns it off."""
+
+STALL_TAIL_LINES = 15
+"""How many of a pane's last lines are searched for an API error (spec 058). The prompt box and status
+bar take about seven, so an error the agent stopped on sits inside this; one that scrolled above it
+was followed by more output, i.e. the agent carried on."""
+
+STALL_BANNER = r"^[\s⎿│]*API Error(?::|\s*\()"
+"""What marks a worker's screen as stalled on the API (spec 058 FR3): CLAUDE CODE'S OWN BANNER, a line that starts, after
+the TUI's glyphs, with 'API Error' then ':' ('API Error: 500 ...', 'API Error: Server error mid-response') or ' ('
+(the retry line, 'API Error (Connection error.) · Retrying in 8 seconds… (attempt 4/10)'). It replaced a list of bare
+phrases ('Connection error', 'fetch failed', ...) that any agent's prose or a test run's output could contain: at
+2026-11-15 18:16 mizar, idle and fine, was reported stalled for quoting them (vela)."""
+
+
+def _env_seconds(name: str, default: float) -> float:
+    try:
+        return max(0.0, float(_env(name) or default))
+    except ValueError:
+        return default
+
+
+def live_home() -> str:
+    """COMMAND_BRIDGE_LIVE_HOME: the folder holding live-pins.json and the live-run/ copies actions run from. CB's
+    config dir by default; never a lane folder (live.py: a pin is what lets a folder's code run on his machine)."""
+    return _env("COMMAND_BRIDGE_LIVE_HOME") or _default_path("", kind="config")
+
+
+def canvas_frame_max_age_s() -> float:
+    """COMMAND_BRIDGE_CANVAS_FRAME_MAX_AGE_H in seconds. 0 keeps every frame on the page, as before."""
+    return _env_seconds("COMMAND_BRIDGE_CANVAS_FRAME_MAX_AGE_H", CANVAS_FRAME_MAX_AGE_H_DEFAULT) * 3600.0
+
+
+CONTEXT_WARN_PCT_DEFAULT = 80.0
+CONTEXT_FULL_PCT_DEFAULT = 92.0
+"""Where an agent card's context-window bar turns amber, then red (JJ, 2026-10-16: "I need to see in each
+agent's context window"). Settings, not literals, so he can move them (vela, 2026-11-13)."""
+
+
+def context_warn_pct() -> float:
+    return _env_seconds("COMMAND_BRIDGE_CONTEXT_WARN_PCT", CONTEXT_WARN_PCT_DEFAULT)
+
+
+def context_full_pct() -> float:
+    return _env_seconds("COMMAND_BRIDGE_CONTEXT_FULL_PCT", CONTEXT_FULL_PCT_DEFAULT)
+
+
+CONTEXT_WINDOWS_DEFAULT = "claude-opus-5-5=1000000"
+"""model id -> its context window, for a card whose pane shows no status bar (mizar, 2026-11-13: every real
+pane runs the verbose transcript view, so no lane ever had a footer to read). The footer still wins when it
+shows. Only what today's footers read is here; a model he has not stated stays tokens-only (claude-fable-5-2
+today) rather than a guessed window. ⚠ One id can run a 1M or a 200k window, which is why this is HIS map."""
+
+
+def context_windows() -> dict[str, int]:
+    """`{model id: window tokens}` from COMMAND_BRIDGE_CONTEXT_WINDOWS (`id=tokens,...`). An entry that is not
+    a whole positive number is skipped, never guessed."""
+    raw = _env("COMMAND_BRIDGE_CONTEXT_WINDOWS", CONTEXT_WINDOWS_DEFAULT) or CONTEXT_WINDOWS_DEFAULT
+    out: dict[str, int] = {}
+    for part in raw.split(","):
+        name, sep, val = part.strip().partition("=")
+        if sep and name.strip() and val.strip().isdigit() and int(val.strip()) > 0:
+            out[name.strip()] = int(val.strip())
+    return out
+ATTENTION_WARN_MIN_DEFAULT = 30.0
+ATTENTION_STARVED_MIN_DEFAULT = 90.0
+"""Minutes since his last word with an agent (an addressed turn, or a clip of its that played to him) before
+its card shows the attention-starvation cue, then its stronger form (JJ, 2026-09-22: "an indicator ... that
+shows when I haven't given attention to an agent in quite a while"). Starting guesses; he tunes them."""
+
+
+def attention_warn_min() -> float:
+    return _env_seconds("COMMAND_BRIDGE_ATTENTION_WARN_MIN", ATTENTION_WARN_MIN_DEFAULT)
+
+
+def attention_starved_min() -> float:
+    return _env_seconds("COMMAND_BRIDGE_ATTENTION_STARVED_MIN", ATTENTION_STARVED_MIN_DEFAULT)
+
+
+def liaison_idle_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_LIAISON_IDLE_S", LIAISON_IDLE_S_DEFAULT)
+
+
+def liaison_blocked_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_LIAISON_BLOCKED_S", LIAISON_BLOCKED_S_DEFAULT)
+
+
+def liaison_stall_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_LIAISON_STALL_S", LIAISON_STALL_S_DEFAULT)
+
+
+def liaison_hang_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_LIAISON_HANG_S", LIAISON_HANG_S_DEFAULT)
+
+
+def liaison_hang_job_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_LIAISON_HANG_JOB_S", LIAISON_HANG_JOB_S_DEFAULT)
+
+
+def liaison_quiet_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_LIAISON_QUIET_S", LIAISON_QUIET_S_DEFAULT)
+
+RECEIPT_MARGIN_S = 8.0
+"""A clip sent to his page is AWAITING its receipt until `played` / `clip_played` arrives. Past the moment it could
+have finished (its length, after whatever was on the air before it) plus this margin with no receipt, it goes back
+on its lane's hold as unheard (server._return_overdue; mizar's G2, JJ 2026-11-15 18:56:52 "I didn't hear this last
+turn"). Generous on purpose: returning a clip he DID hear makes him hear it twice."""
+RECEIPT_SWEEP_S = 2.0
+"""How often the serve looks for clips past their receipt deadline."""
+HELLO_FLUSH_BOUND_S = 3.0
+"""A new socket gets what was said while nobody listened on its `hello`, after the `hello_ack` that carries the
+channel (server._connect_flush; vela 2026-11-18 10:04): an app adopts the channel from that ack, and one still reading
+closed drops audio with no receipt. A client that never sends `hello` (an older app) gets the flush after this long
+instead, stamped `undelivered_flush_no_hello`. Both shipped clients send it the moment the socket opens, so this is
+only the bound for one that doesn't; short, because until it fires his replies wait."""
 UNDELIVERED_MAX = 8
 UNDELIVERED_MAX_AGE_S = LANE_HELD_MAX_AGE_S
 """How many replies to hold for a disconnected phone, and for how long.
@@ -794,6 +1217,21 @@ choice would be a guess between several."""
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 
+# ------------------------------------------------------------------ sessions
+
+DEFAULT_SESSION = "main"
+"""The session every call goes to when it names none (spec 059 FR5/FR8).
+
+ONE place, because the name used to be a `"dev"` literal in ~30 argparse defaults, the server, the
+canvas and the audit trail, and a rename had to find every one. JJ, 2026-10-21: *"instead of dev I
+would like to call it main."* Read it from here (or through `store.resolve_session`), never retype it."""
+
+SESSION_ALIASES = {"dev": DEFAULT_SESSION}
+"""Retired session names and the session each one now means. `dev` was the default until spec 059;
+agents, scripts and muscle memory still say `--session dev`, so it keeps working rather than quietly
+opening an empty second session. `store.resolve_session` applies it everywhere a name is accepted,
+and `store.migrate_legacy_sessions` renames the retired name's files on disk once, at `serve`."""
+
 # Spec 030: the Android companion app's debug APK, served at GET /android/command-bridge.apk so he
 # installs it from the same link he already opens. A checkout path on purpose: the APK is built from
 # `android/` in this repo (`gradlew assembleDebug`) and an installed wheel has no app to serve.
@@ -809,10 +1247,31 @@ TAILSCALE_CIDRS = ("100.64.0.0/10",)
 """The CGNAT range covering any tailnet. Only routable inside your own tailnet, which is what
 makes it a reasonable thing to allow for phone access."""
 
+PATHS_REFRESH_S = 15.0
+"""How often the server re-detects the addresses it can be reached on (spec 049): the home Wi-Fi, an
+ngrok tunnel, a `tailscale serve` handler. A free ngrok URL changes on every ngrok start, and the app
+learns the new one only from a server it is connected to, so this bounds how stale the phone's list can
+be while it is connected on any path. Detection is two loopback/local probes, so 15 s costs nothing."""
+
+PATHS_NGROK_TIMEOUT_S = 0.5
+"""ngrok's local agent API is loopback: it answers or refuses at once (the same bound `status` uses)."""
+
+PATHS_TAILSCALE_TIMEOUT_S = 3.0
+"""`tailscale serve status --json` talks to the local daemon; a stopped one fails fast, a busy one
+must not hold the detector longer than this."""
+
 # ------------------------------------------------------------------------- canvas
 
-CANVAS_READABLE_PX = 12.0
+CANVAS_READABLE_PX = 10.0
 """The readable floor for a focused frame's smallest text (spec 019).
+
+Lowered 12 → 10 on 2026-10-19: during the chief-of-staff hero recording the gate refused frames at
+10.2, 10.7 and 11.8 px that JJ read fine on his phone, costing magnus and orion several redraw rounds
+on camera. JJ, 15:59-16:00: *"I think the canvas was rejecting your edits because of the font size.
+On the phone, we might need to tweak that because I could read fine. The extra iterations were not
+necessary."* · *"It rendered like three paragraphs, and that was perfect ... But then it rewrote it
+again because I guess the tool told it it was unreadable. But that's not true. I could read it."*
+A 6.1 px chart was still refused, rightly.
 
 `status.canvas` reports, per frame, `min_font_px` — the frame's smallest text element times spec
 018's contain-fit scale, i.e. the px that text renders at WHEN `look` frames the frame on his
@@ -827,6 +1286,69 @@ Calibrated with `scripts/fontfit.py`: a dense 1600x1200 frame with 14 px labels 
 (comfortable). 12 sits in the wide gap between those clusters. It is a rendering floor like
 page.py's `READABLE` contain threshold — a plain constant, not a `COMMAND_BRIDGE_*` per-run knob,
 so it is not in `SETTINGS`."""
+
+CANVAS_REPACK_GAP_PX = 4000
+"""An empty vertical band wider than this between a lane's pinned frames re-packs the lane by itself.
+
+The board is sticky (spec 022 FR6): no frame moves while he reads. But on 2026-10-15 ~118 frames
+were archived out of the magnus lane and the 4 survivors kept their spots at y=19059, 35321, 41579
+and 41884 — tens of thousands of px of nothing, and the roster frame could not be found until a hand
+`relayout`. The page packs in reading order toward the screen's shape with a 48px gutter (shelves,
+2026-11-14; a skyline before), so an ordinary delete opens a hole one frame tall or wide, and the band is
+checked on both axes. 4000px is
+about four screen heights at 1:1 — a band no single delete opens on a lane of normal frames. The
+empty space before the first frame counts (the packer starts at 0,0). A plain constant like
+`CANVAS_READABLE_PX`, not a per-run knob."""
+
+PAGE_VIEW_STALE_S = 75.0
+"""How old a page's report of what it shows (`canvas_view`) may be before it counts as no report. The page
+beats every 30 s while it is visible (VIEW_HEARTBEAT_MS in web/index.html), so this outlasts one lost beat and
+a slow timer, and a page that died without a word (a crash, a phone gone out of signal) stops being
+believed after this. Going hidden and closing a tab are said at once. Since 2026-11-10 the end of the page's
+last `/events` stream also ends it, found at that stream's next keep-alive write, up to aio.KEEPALIVE_S
+(15 s) later: measured for a crash (FIN or RST, 14.6 s). A phone that loses signal without the connection
+being reset is NOT proven to end sooner: a write can still be acknowledged by a relay in between, and then
+it is this backstop that ends it (mizar, 2026-11-10)."""
+
+CANVAS_SAY_GATE_S = 180.0
+"""How long after a frame is SHOWN (`point`ed or `look`ed at) a `say` on that lane
+is gated on it landing. Long enough to cover the explanation that follows a draw; short enough that a
+frame he moved past an hour ago never blocks speech. Only the shown frame gates — never the rest of the
+canvas, where old too-small frames are common and are `canvas_check`'s advisory business."""
+
+CANVAS_SAY_RENDER_WAIT_S = 2.0
+"""How long a `say` right after a show waits for the page's verdict on that frame (a mermaid render
+report, a legibility measurement) before deciding. A localhost round trip plus a mermaid render is
+well under a second; after this a diagram the page never reported on is refused (the page is wedged
+or not drawing it — the 2026-10-15 `inspect` 504), and a merely unmeasured one is let through."""
+
+CANVAS_POINT_FILE_WAIT_S = 1.0
+"""How long a `point` / `look` at a frame whose FILE is in the lane folder, but which the watcher has not
+ingested yet, keeps trying to register it before answering. The point ingests the file itself, so this
+only covers a file still being written (zero bytes, or bytes that do not decode yet) or the watcher
+mid-ingest on its own thread. JJ, 2026-10-23: `canvas copy` then an immediate `point --look` beat the
+watcher's poll + settle, the page had no such frame, and he was left on one from two hours before."""
+
+CANVAS_FILE_HASHED_CACHE = "private, max-age=31536000, immutable"
+"""`Cache-Control` for a canvas file asked for by its content hash (`/canvas/file/<lane>/<name>?v=<hash>`, the URL
+an image frame carries). That URL can never name other bytes, so the browser keeps them for good and a canvas reload
+no longer pulls every picture again (dexter's PNGs are up to 25 MB each). `private`: a phone's tunnel must not
+cache it. A request without `v` stays `no-store`, because a bare name is overwritten in place."""
+
+CANVAS_REPACK_GAP_FRAMES = 2.0
+"""…or wider than this many of the lane's largest frame on that axis, whichever is larger: a lane of 5000px-tall
+documents opens a 5000px hole on one delete, and that is still a normal hole, not a scatter."""
+
+CANVAS_FRAME_MAX_AGE_H_DEFAULT = 24.0
+"""A frame whose file was last edited (or which was last shown) more than this many hours ago is not sent to the
+canvas page. JJ, 2026-11-06 10:42: "we should filter out frames that are older than twenty-four hours and not render
+them." The page held all 1,344 files of every lane, 62,000 DOM nodes and 215 MB of heap, and his long-open page sat
+at "Nothing drawn yet" until a full refresh; 1,235 of those files were over a day old. See `canvas_frame_max_age_s`."""
+
+CANVAS_FRAME_SWEEP_S = 15.0
+"""How often the canvas watcher looks for frames that have crossed that line, so one drops off an open page without
+a reload. Every frame of the session is two dict reads, about a millisecond at 1,344 frames, and nothing needs the
+drop to be prompter than this: it only ever removes what nobody has touched for a day."""
 
 # --------------------------------------------------------------- env overrides
 
@@ -859,18 +1381,21 @@ def session_dir() -> str:
     return os.path.join(home, "sessions") if home else _default_path("sessions")
 
 
-def verbose_default() -> bool:
-    """Whether the agent narrates every action. Persisted, and GLOBAL rather than per-device.
+VOICE_PROFILES_DEFAULT = "solocast=solocast,hyperx=solocast,headset=headset,headphone=headset"
 
-    The split that matters: **verbose is about the AGENT, mute is about a MICROPHONE.** A
-    preference for how much the agent explains itself is one preference the owner holds, so flipping it
-    on a laptop must reach the phone. Muting is a fact about the device in front of him, so it
-    stays local — muting a phone must not deafen a desktop in another room.
 
-    Live, 2026-08-03: "I would like the verbose toggle to be server-side persisted. If I toggle
-    it in a browser then it should be remembered on my phone."
-    """
-    return (_env("COMMAND_BRIDGE_VERBOSE", "0") or "0") not in ("0", "false", "no", "off")
+def voice_profile_for(label: str | None, native: bool = False) -> str:
+    """Which voiceprint profile a microphone feeds (spec 066): the app is `phone`; a page's device label goes
+    through COMMAND_BRIDGE_VOICE_PROFILES, `substring=profile` pairs, case-insensitive; anything else `other`."""
+    if native:
+        return "phone"
+    table = _env("COMMAND_BRIDGE_VOICE_PROFILES", VOICE_PROFILES_DEFAULT) or VOICE_PROFILES_DEFAULT
+    low = str(label or "").lower()
+    for pair in table.split(","):
+        key, _, name = pair.partition("=")
+        if key.strip() and name.strip() and key.strip().lower() in low:
+            return name.strip()
+    return "other"
 
 
 def echo_guard_enabled() -> bool:
@@ -883,6 +1408,12 @@ def transcribing_cue_enabled() -> bool:
     """The chime that plays when transcription STARTS. On by default (the old behaviour); off on his
     desk-mic setup, where it fired on any sound — including its own echo (JJ, 2026-09-30)."""
     return (_env("COMMAND_BRIDGE_TRANSCRIBING_CUE", "1") or "1") not in ("0", "false", "no", "off")
+
+
+def keep_turn_audio() -> bool:
+    """Keep each addressed turn's audio (TURN_AUDIO_KEEP / _DAYS). OFF by default: keeping his voice on disk
+    past a restart is a privacy call for magnus and JJ (vela, 2026-11-13)."""
+    return (_env("COMMAND_BRIDGE_KEEP_TURN_AUDIO", "0") or "0") not in ("0", "false", "no", "off")
 
 
 def cues_enabled() -> bool:
@@ -947,12 +1478,66 @@ def lane_roles() -> dict[str, str]:
         return {}
 
 
+def _roster_doc() -> dict:
+    """The whole roster document, or {} on no roster or a bad file (never fails)."""
+    path = roster_path()
+    if not path:
+        return {}
+    try:
+        import json as _json
+        import re as _re
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        if path.lower().endswith(".md"):
+            m = _re.search(r"```json\s*\n(.*?)\n```", text, _re.S)
+            if not m:
+                return {}
+            text = m.group(1)
+        doc = _json.loads(text) or {}
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def _roster_agents() -> dict:
+    """The roster's `agents` object in file order, or {} on no roster or a bad file (never fails)."""
+    agents = _roster_doc().get("agents") or {}
+    return agents if isinstance(agents, dict) else {}
+
+
+def roster_boot_file_agents() -> set[str]:
+    """Agents whose role runs from a boot file (`roles.<role>.boot_file`, e.g. mira's): they keep no resume point,
+    so the teardown gate (herdr-grid `-Remove`, and the alerts that report it) never asks them for one."""
+    doc = _roster_doc()
+    roles = doc.get("roles")
+    if not isinstance(roles, dict):
+        return set()
+    out: set[str] = set()
+    for n, a in _roster_agents().items():
+        role = roles.get(a.get("role")) if isinstance(a, dict) else None
+        if isinstance(role, dict) and role.get("boot_file"):
+            out.add(str(n))
+    return out
+
+
+def lane_earcon_pins() -> dict[str, int]:
+    """name -> the earcon slot the roster pins (`agents.<name>.earcon`), like its `hue` pins its colour."""
+    return {str(n): a["earcon"] for n, a in _roster_agents().items()
+            if isinstance(a, dict) and isinstance(a.get("earcon"), int)}
+
+
+def lane_earcons() -> bool:
+    """COMMAND_BRIDGE_LANE_EARCONS: each agent's "reply ready" sound is its own (default on, JJ's ask of
+    2026-09-23); 0 restores the one shared sound."""
+    return (_env("COMMAND_BRIDGE_LANE_EARCONS", "1") or "1") not in ("0", "false", "no", "off")
+
+
 def lane_colors() -> dict[str, str]:
-    """name -> CSS colour from the roster at `roster_path()`. Empty on no roster or a bad file —
+    """name -> `#rgb`/`#rrggbb` colour from the roster at `roster_path()`. Empty on no roster or a bad file —
     colours are cosmetic and must never stop the server.
 
     The roster may be a `.json` file or a MARKDOWN note holding it in a ```json block: JJ keeps it in
-    a markdown note so the roster is written down once (2026-10-01: *"so that we don't duplicate
+    one of his notes so the roster is written down once (2026-10-01: *"so that we don't duplicate
     text"*). The first ```json block in a `.md` is the roster."""
     path = roster_path()
     if not path:
@@ -968,8 +1553,11 @@ def lane_colors() -> dict[str, str]:
                 return {}
             text = m.group(1)
         agents = (_json.loads(text) or {}).get("agents") or {}
-        return {str(n): str(a["hue"]) for n, a in agents.items()
-                if isinstance(a, dict) and isinstance(a.get("hue"), str) and a["hue"]}
+        # Only hues the one rule passes (colors.is_hex): this is what the page paints and the attention history
+        # charts, so nothing leaves here that clashes and doctor didn't compare. doctor names the rest.
+        from .colors import hex_colour
+        hues = {str(n): hex_colour(a.get("hue")) for n, a in agents.items() if isinstance(a, dict)}
+        return {n: h for n, h in hues.items() if h}
     except (OSError, ValueError, TypeError, AttributeError):
         return {}
 
@@ -986,6 +1574,12 @@ def fleet_registry_dir() -> str:
     if explicit:
         return explicit
     return os.path.join(session_dir(), ".agent-fleet", "panes")
+
+
+def fleet_past_dir() -> str:
+    """Superseded registrations, beside the registry (`<registry>/../past`): a lane's ended sessions, which
+    `history` reads and the board never does. Archived, not deleted, by both registers (magnus, 2026-11-17 15:39)."""
+    return os.path.join(os.path.dirname(os.path.normpath(fleet_registry_dir())), "past")
 
 
 def parakeet_dir() -> str:
@@ -1100,6 +1694,23 @@ def asr_threads() -> int:
         return 4
 
 
+GPU_RECYCLE_CHECK_S = 60.0
+"""How often the server reads the GPU's used memory for the recognizer recycle (one nvidia-smi call, ~0.1 s)."""
+
+
+def gpu_recycle_growth_mib() -> int:
+    """``COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB``: reload the speech recognizer, with the orb off and nothing of his in
+    flight, once the GPU's used memory has grown this much over its base. 0 turns it off.
+
+    Default 1024: on 2026-11-13 the GPU sat at 4,415 MB after start and stepped to 5,439 MB (+1,024 in ONE step at
+    17:25) without coming back; the 8 GB laptop GPU then had ~2.7 GB left, and the next power-of-two step would be
+    2 GB. A line at one step recycles after the first jump and before the second. (gpu_recycle.py has the rest.)"""
+    try:
+        return max(0, int(_env("COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB", "1024") or 0))
+    except ValueError:
+        return 1024
+
+
 def tts_threads() -> int:
     """ONNX intra-op threads for kokoro TTS synthesis. 0 (default) = onnxruntime's own default (every
     core). ``COMMAND_BRIDGE_TTS_THREADS``. Cap it to bound the CPU a synthesis burst uses (JJ,
@@ -1118,6 +1729,22 @@ def tts_stream() -> bool:
     return _env("COMMAND_BRIDGE_TTS_STREAM", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def voiceprint_max_s() -> float:
+    """The longest stretch of an utterance the voiceprint embeds, in seconds; 0 (the default) embeds it whole.
+
+    ``COMMAND_BRIDGE_VOICEPRINT_MAX_S``. When set, the MIDDLE N seconds are embedded. Why it exists: the
+    embedder's CPU memory pool keeps the size of the longest audio it has seen and never gives it back
+    (2026-11-13, measured: +131 MB at 15 s, +264 MB more at 30 s, flat after), so one long turn raised the
+    server's memory until a restart. The value is a voiceprint-accuracy call (magnus), set after a replay of
+    his turns compares scores at N seconds against whole. Anything that is not a finite number reads as 0:
+    ``inf`` made every embed raise, and voice unmute swallows that, so he could never unmute by voice."""
+    try:
+        v = float(_env("COMMAND_BRIDGE_VOICEPRINT_MAX_S", "0") or 0)
+    except ValueError:
+        return 0.0
+    return v if math.isfinite(v) and v > 0 else 0.0
+
+
 def tts_provider() -> str:
     """ONNX execution provider for kokoro TTS: ``cpu`` (default) or ``cuda``.
 
@@ -1128,6 +1755,14 @@ def tts_provider() -> str:
     9.8 and fails on 9.27 with ``CUDNN_BACKEND_API_FAILED``). A failure falls back to the CPU, and
     ``doctor`` names the provider the session actually got."""
     return (_env("COMMAND_BRIDGE_TTS_PROVIDER", "cpu").strip().lower() or "cpu")
+
+
+# CUDA options for the kokoro session. onnxruntime's default pool grows to the NEXT POWER OF TWO for a longer
+# input and never gives memory back, and on Windows every MB on the GPU is charged again to the process's
+# commit, so a long day ratchets the server up until a restart (2026-11-13: one +533 MB step that stayed, the
+# server at 8.8 GB; JJ: "why are we paging so much?"). kSameAsRequested grows the pool only by what a run
+# asks. No gpu_mem_limit: a limit turns growth into a failed synthesis (vela, 2026-11-13).
+KOKORO_CUDA_OPTIONS = {"arena_extend_strategy": "kSameAsRequested"}
 
 
 def asr_provider() -> str:
@@ -1182,12 +1817,141 @@ def hotwords_file() -> str:
     """The curated hotword list — one phrase per line, `#` comments ignored.
 
     COMMAND_BRIDGE_HOTWORDS_FILE, or `hotwords.txt` at the repo root. Its own resolver AND the value
-    `parakeet_hotwords` reads, so `config get` cannot describe a file the decoder does not open.
+    `hotword_phrases` reads, so `config get` cannot describe a file the decoder does not open.
     """
     import os
 
     return _env("COMMAND_BRIDGE_HOTWORDS_FILE") or os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hotwords.txt")
+
+
+VISION_GRANT_S = 1800.0
+"""A screen-capture grant lapses this long after he said it unless he says it again (JJ, 2026-11-15 18:04:23-25, call
+(b), via magnus): consent he never revokes still ends. The orb going off ends it sooner (call (a))."""
+VISION_SWEEP_S = 60.0
+"""How often the serve revokes lapsed grants and deletes their captures on its own (server._vision_sweep_loop), so a
+lapse takes back what was seen within a minute, not when consent is next touched (mizar, 2026-11-15)."""
+VISION_BLACKLIST_DEFAULT = ("1password,bitwarden,keepass,lastpass,dashlane,proton pass,authenticator,"
+                            "online banking,chase,wells fargo,bank of america,citibank,paypal,venmo,fidelity,"
+                            "vanguard,schwab")
+"""Window titles that stop a screen capture while visible (vision.py): password managers and money. Substrings,
+case-insensitive. Refused, never redacted: a redaction that misses one field has leaked it (vela 2026-11-15)."""
+
+
+def vision_blacklist() -> list[str]:
+    return [p.strip() for p in (_env("COMMAND_BRIDGE_VISION_BLACKLIST") or VISION_BLACKLIST_DEFAULT).split(",")
+            if p.strip()]
+
+
+VISION_WATCH_WINDOW_S = 600.0
+"""Keep an eye (JJ 2026-11-14 12:57:08; vela 2026-11-18 14:35): a watch wakes its lane at most
+vision_watch_wakes() times in this window, however often the picture changes."""
+
+
+def vision_watch_distance() -> int:
+    """How far apart (bits of 64) two pictures' difference hashes must be to count as a change. vela's starting value
+    10; COMMAND_BRIDGE_VISION_WATCH_DISTANCE tunes it."""
+    try:
+        return max(1, min(63, int(_env("COMMAND_BRIDGE_VISION_WATCH_DISTANCE", "10"))))
+    except ValueError:
+        return 10
+
+
+def vision_watch_wakes() -> int:
+    """At most this many wakes per VISION_WATCH_WINDOW_S per watch (vela's start: 6); COMMAND_BRIDGE_VISION_WATCH_WAKES."""
+    try:
+        return max(1, int(_env("COMMAND_BRIDGE_VISION_WATCH_WAKES", "6")))
+    except ValueError:
+        return 6
+
+
+def vision_keep() -> int:
+    try:
+        return max(1, int(_env("COMMAND_BRIDGE_VISION_KEEP", "50")))
+    except ValueError:
+        return 50
+
+
+def vision_max_age_s() -> float:
+    """How long a screen capture may live (COMMAND_BRIDGE_VISION_MAX_AGE_H, default 6 h): pruned at serve start, on each
+    capture and on revoke. A count alone kept old captures of his screen indefinitely (mizar, 2026-11-15)."""
+    try:
+        return max(0.01, float(_env("COMMAND_BRIDGE_VISION_MAX_AGE_H", "6"))) * 3600
+    except ValueError:
+        return 6 * 3600.0
+
+
+def hotword_names_file() -> str:
+    """The MEASURED include list of agent names to bias toward: one roster name per line, `#` comments
+    ignored. COMMAND_BRIDGE_HOTWORD_NAMES_FILE, or `hotwords-names.txt` at the repo root."""
+    return _env("COMMAND_BRIDGE_HOTWORD_NAMES_FILE") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hotwords-names.txt")
+
+
+def corrections_file() -> str:
+    """The post-ASR correction map (corrections.py): COMMAND_BRIDGE_CORRECTIONS_FILE, or `corrections.json` at the
+    repo root. vela, 2026-11-15 14:30: his measured mishearings are corrected here, context-bound, because beam plus
+    hotwords inserted names he never said. An empty value in .env means the default; a path to nothing corrects
+    nothing."""
+    return _env("COMMAND_BRIDGE_CORRECTIONS_FILE") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "corrections.json")
+
+
+def _phrase_lines(path: str) -> list[str]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return [ln.strip() for ln in fh if ln.strip() and not ln.strip().startswith("#")]
+    except OSError:
+        return []
+
+
+def hotword_names() -> list[str]:
+    """Agent names to bias toward: the measured include list, kept only while the agent is on the roster, as
+    the recogniser should write them (capitalised). procyon, 2026-11-14 (vela 13:42): roster names are
+    CANDIDATES, biased only once measured misheard — boosting a name already heard right inserts it on short
+    turns ("Claude Claude Claude", hotwords.txt, 2026-08-31)."""
+    roster = {str(n).lower() for n in _roster_agents()}
+    out: list[str] = []
+    for n in _phrase_lines(hotword_names_file()):
+        # A NAME, never hotword syntax (mizar, 2026-11-14): sherpa reads ':' as a per-phrase score and '/' in a
+        # line, so a roster key carrying either is refused rather than passed to the decoder as syntax.
+        if not _HOTWORD_NAME.match(n):
+            continue
+        if n.lower() in roster and n.capitalize() not in out:
+            out.append(n.capitalize())
+    return out
+
+
+_HOTWORD_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9' -]{0,39}$")
+
+
+def hotword_candidates() -> list[str]:
+    """Roster names not in the measured include list: what a measurement could add next."""
+    have = {n.lower() for n in _phrase_lines(hotword_names_file())}
+    return sorted(str(n).lower() for n in _roster_agents() if str(n).lower() not in have)
+
+
+_PHRASES_CACHE: dict = {"key": None, "value": ""}
+
+
+def hotword_phrases() -> str:
+    """Every phrase to bias toward, newline-joined: the curated `hotwords.txt`, then the measured agent names
+    not already in it. Re-read whenever one of the three files changes (their mtimes are the key), so a roster
+    change reaches the next final decode without a restart."""
+    paths = (hotwords_file(), hotword_names_file(), roster_path() or "")
+    key = []
+    for p in paths:
+        try:
+            key.append((p, os.path.getmtime(p)) if p else (p, None))
+        except OSError:
+            key.append((p, None))
+    if _PHRASES_CACHE["key"] == key:
+        return _PHRASES_CACHE["value"]
+    curated = _phrase_lines(hotwords_file())
+    seen = {c.lower() for c in curated}
+    value = "\n".join(curated + [n for n in hotword_names() if n.lower() not in seen])
+    _PHRASES_CACHE.update(key=key, value=value)
+    return value
 
 
 def hotwords_score() -> float:
@@ -1200,14 +1964,12 @@ def hotwords_score() -> float:
         return 2.0
 
 
-def parakeet_hotwords():
-    """Contextual-biasing config for Parakeet, or None to stay on plain greedy decoding.
+def parakeet_biasing():
+    """Contextual-biasing config for Parakeet ({bpe_vocab, score}), or None to stay on plain greedy decoding.
 
-    Three files have to line up before biasing is even expressible, and any gap means None so the
+    Two things have to line up before biasing is even expressible, and any gap means None so the
     engine is byte-identical to what it was before this existed:
 
-      - a **hotwords file** the owner curated (one phrase per line), pointed at by
-        COMMAND_BRIDGE_HOTWORDS_FILE or defaulting to `hotwords.txt` at the repo root;
       - a **bpe.vocab** inside the model dir, which sherpa needs to tokenise a hotword phrase the
         way the model itself would — the checkpoint ships only `tokens.txt`, so this is the file
         extracted from NVIDIA's `.nemo` on 2026-08-31 (the July "dead end" was exactly its absence);
@@ -1222,23 +1984,18 @@ def parakeet_hotwords():
     if not d:
         return None
     bpe = os.path.join(d, "bpe.vocab")
-    hw = hotwords_file()
-    if not (os.path.isfile(hw) and os.path.isfile(bpe)):
+    if not os.path.isfile(bpe):
         return None
-    try:
-        with open(hw, encoding="utf-8") as fh:
-            phrases = [ln.strip() for ln in fh]
-    except OSError:
-        return None
-    # `#` comments and blanks are the file's own documentation, not hotwords.
-    phrases = [p for p in phrases if p and not p.startswith("#")]
-    if not phrases:
-        return None
-    score = hotwords_score()
-    # `phrases` is carried as a newline-joined STRING because it is passed per-stream to
-    # `create_stream(hotwords=...)` on FINAL decodes only — never on the live preview, where a
-    # short partial over-boosts a hotword into "Claude Claude Claude". Measured 2026-08-31.
-    return {"phrases": "\n".join(phrases), "bpe_vocab": bpe, "score": score}
+    # The phrases are NOT part of whether biasing is on (mizar, 2026-11-14): the decoder reads the current list,
+    # `hotword_phrases()`, on every final decode, so a list that empties stops biasing and one that fills starts
+    # it, with no reload. They ride per stream, FINAL decodes only — never the live preview, where a short
+    # partial over-boosts a hotword into "Claude Claude Claude" (measured 2026-08-31).
+    return {"bpe_vocab": bpe, "score": hotwords_score()}
+
+
+def parakeet_hotwords():
+    """The old name, kept for any caller outside the package: `parakeet_biasing()`."""
+    return parakeet_biasing()
 
 
 def whisper_model() -> str:
@@ -1290,6 +2047,36 @@ def tts_backend() -> str:
         (piper_inprocess() and have_module("piper")) or bool(piper_bin())
     )
     return "piper" if usable else "sapi"
+
+
+def kokoro_cannot_start() -> str | None:
+    """Why the kokoro voice can't run in this interpreter, or None. Only when kokoro is the backend.
+
+    A server on the wrong python used to come up healthy and drop every `say` (2026-11-09). Kokoro has
+    no fallback, so there is no degraded server worth starting."""
+    if tts_backend() != "kokoro":
+        return None
+    if not have_module("kokoro_onnx"):
+        return f"the kokoro-onnx package is not importable by {sys.executable}"
+    missing = [n for n, p in (("kokoro-v1.0.onnx", kokoro_model()), ("voices-v1.0.bin", kokoro_voices_bin())) if not p]
+    if missing:
+        return f"{' and '.join(missing)} not found in {models_dir()}"
+    broken = kokoro_import_error()
+    return f"kokoro-onnx is installed for {sys.executable} but won't import: {broken}" if broken else None
+
+
+def kokoro_import_error() -> str | None:
+    """Why `import kokoro_onnx` (and the onnxruntime it loads) fails in this interpreter, or None.
+
+    `have_module` only finds the package: a broken onnxruntime (a DLL that won't load, a missing dependency) passed
+    it, the server came up, and the first `say` was lost (vela, 2026-11-13). The server imports it anyway to speak,
+    so doing it before serving costs nothing it wouldn't spend."""
+    try:
+        import kokoro_onnx  # noqa: F401
+        import onnxruntime  # noqa: F401
+    except Exception as exc:   # noqa: BLE001 — any failure to load is the answer, an ImportError or a DLL's OSError
+        return f"{type(exc).__name__}: {exc}"
+    return None
 
 
 def extra_allow_cidrs() -> tuple[str, ...]:
@@ -1440,7 +2227,7 @@ def kokoro_model() -> str:
     # ONE DEFINITION OF WHICH MODEL IS LIVE. `doctor`, `status` and the loader all read this, and
     # they were briefly allowed to disagree — the backend loading the timestamped export while
     # `doctor` reported the plain one. A tool that misreports what it is running is the specific
-    # failure the `doctor` runtime check exists to catch.
+    # failure a runtime check (`doctor`, then a real `say`) exists to catch.
     for name in (KOKORO_TIMESTAMPED_MODEL, "kokoro-v1.0.onnx"):
         path = os.path.join(models_dir(), name)
         if os.path.isfile(path):
@@ -1891,12 +2678,35 @@ SETTINGS: tuple = (
              "Setting it makes `status.phone.ready` true and stops the remedy repeating advice "
              "you have already followed",
              public_url),
+    _setting("COMMAND_BRIDGE_CANVAS_FRAME_MAX_AGE_H",
+             "hours since a frame's file was last edited, or it was last shown, after which the canvas page "
+             "stops rendering it. The file stays in the lane folder; `say --show` or `point` brings it back; "
+             "`_`-prefixed files are exempt; 0 keeps everything on the page",
+             lambda: "%g" % (canvas_frame_max_age_s() / 3600.0)),
+    _setting("COMMAND_BRIDGE_LIVE_HOME",
+             "the folder holding live-pins.json (which live frames may run code) and live-run/ (the verified copies "
+             "their actions run from). CB's config dir by default; never a lane folder",
+             live_home),
+    _setting("COMMAND_BRIDGE_AGENT_STATE_FILE",
+             "an optional JSON file another program writes with what every agent is doing (format in "
+             "command_bridge/agent_state.py), read by `/fleet/state`, the cards and the lead alerts. Missing "
+             f"or over {AGENT_STATE_STALE_S:g} s old = the agent state reads unavailable. Default "
+             "~/.agent-state/agents.json",
+             agent_state_file),
     _setting("COMMAND_BRIDGE_DIR", "where turn logs live", session_dir),
     _setting("COMMAND_BRIDGE_MODELS_DIR", "where downloaded models live", models_dir),
     _setting("COMMAND_BRIDGE_ROSTER",
              "path to the agent roster JSON (agents: {name: {hue}}); a lane in it keeps its own "
              "colour whatever its position. Unset = colours by position",
              roster_path),
+    _setting("COMMAND_BRIDGE_LANE_EARCONS",
+             "1 | 0 — each agent's \"reply ready\" sound (the `synthesized` cue, the audible hand-raise) is "
+             "its own rising motif, so he can tell who has a reply waiting without looking (JJ, "
+             "2026-09-23). 16 shapes; a roster `earcon` (0-15) pins one, and 0-7 are for pins only (5-7 "
+             "kept free for future ones). Any other lane hashes its name onto 8-15, so unpinned lanes "
+             "share sounds; accepted, because he hears only the lanes he talks to (the pinned ones), "
+             "never a worker under a lead. Default 1; 0 restores the one shared sound",
+             lambda: "1" if lane_earcons() else "0"),
     _setting("COMMAND_BRIDGE_FLEET_REGISTRY",
              "directory of per-lane fleet registry files (the session<->lane bridge `fleet` reads "
              "to derive objective activity); default <session dir>/.agent-fleet/panes. Point it at "
@@ -1967,6 +2777,39 @@ SETTINGS: tuple = (
              "<repo>/hotwords.txt. Only takes effect when the parakeet model dir also holds a "
              "bpe.vocab — without it, decoding stays plain greedy and byte-identical",
              hotwords_file),
+    _setting("COMMAND_BRIDGE_VISION_BLACKLIST",
+             "comma-separated window-title substrings (case-insensitive) that REFUSE a screen capture while any "
+             "such window is visible: password managers, banks. Default: a built-in list (config."
+             "VISION_BLACKLIST_DEFAULT). Refused, never redacted",
+             lambda: ",".join(vision_blacklist())),
+    _setting("COMMAND_BRIDGE_VISION_KEEP",
+             "how many screen captures to keep per lane under sessions/<session>.vision/<lane>/ (default 50); "
+             "older ones are deleted on each capture",
+             lambda: str(vision_keep())),          # `config show` prints strings (test_config_file)
+    _setting("COMMAND_BRIDGE_VISION_MAX_AGE_H",
+             "how many hours a screen capture may live (default 6): pruned at serve start, on each capture and on a "
+             "revoke, which also deletes that lane's captures",
+             lambda: f"{vision_max_age_s() / 3600:g}"),
+    _setting("COMMAND_BRIDGE_VISION_WATCH_DISTANCE",
+             "how far apart (bits of 64, 1-63) two pictures' difference hashes must be for `vision watch` to count "
+             "a change and wake its lane (default 10); lower wakes on smaller changes",
+             lambda: str(vision_watch_distance())),
+    _setting("COMMAND_BRIDGE_VISION_WATCH_WAKES",
+             f"at most this many wakes per `vision watch` in each {VISION_WATCH_WINDOW_S / 60:g} minutes, however "
+             "often the picture changes (default 6)",
+             lambda: str(vision_watch_wakes())),
+    _setting("COMMAND_BRIDGE_CORRECTIONS_FILE",
+             "the post-ASR correction map for his MEASURED mishearings (JSON; default <repo>/corrections.json). "
+             "Applied to each final transcript before the wake gate and routing, context-bound (start, address, "
+             "before/after a word, a lane that is up), the raw text kept on the turn. Re-read when the file "
+             "changes. `corrections check` measures an entry against his logged turns before it goes in",
+             corrections_file),
+    _setting("COMMAND_BRIDGE_HOTWORD_NAMES_FILE",
+             "the MEASURED include list of agent names to bias toward, one roster name per line; default "
+             "<repo>/hotwords-names.txt. A name is biased only while it is on the roster, joined to the "
+             "curated hotword list and re-read when either list or the roster changes. Other roster names "
+             "are candidates: add one only once it is measured as misheard",
+             hotword_names_file),
     _setting("COMMAND_BRIDGE_HOTWORDS_SCORE",
              "how hard to bias toward a hotword on FINAL decodes (default 2.0, measured on his "
              "voice). A too-short common token like his wake word should be left OUT of the file "
@@ -1975,11 +2818,20 @@ SETTINGS: tuple = (
              lambda: str(hotwords_score())),
     _setting("COMMAND_BRIDGE_WHISPER_MODEL", "whisper fallback model (parakeet is preferred)", whisper_model),
     _setting("COMMAND_BRIDGE_ASR_THREADS", "ASR worker threads", lambda: str(asr_threads())),
+    _setting("COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB",
+             "reload the speech recognizer (orb off, nothing of his in flight) once the GPU's used memory has "
+             "grown this many MB over its base after start; 0 = off. Default 1024: its GPU pool only ever grows",
+             lambda: str(gpu_recycle_growth_mib())),
     _setting("COMMAND_BRIDGE_TTS_THREADS",
              "ONNX intra-op threads for kokoro TTS synthesis; 0 = onnxruntime default (every core). "
              "Cap it to bound the CPU a synthesis burst uses — the synth queue already serializes to "
              "one at a time; this limits how much of the machine that one grabs",
              lambda: str(tts_threads())),
+    _setting("COMMAND_BRIDGE_VOICEPRINT_MAX_S",
+             "the longest stretch of an utterance the voiceprint embeds, in seconds (the middle N s); "
+             "0 = the whole utterance (default). Bounds the embedder's memory, which keeps the size of "
+             "the longest audio it has embedded",
+             lambda: str(voiceprint_max_s())),
     _setting("COMMAND_BRIDGE_TTS_PROVIDER",
              "cpu (default) | cuda — ONNX execution provider for kokoro synthesis. cuda needs "
              "onnxruntime-gpu for CUDA 12 with a matching cuDNN (1.22 runs on cuDNN 9.8); a failure "
@@ -2020,6 +2872,22 @@ SETTINGS: tuple = (
     # `config set COMMAND_BRIDGE_TURN_THRESHOLD 0.7` answered "unknown setting" for a key that was
     # live and honoured — the same defect class as 0.2.1's unreachable `[turn]` extra. A knob you
     # cannot reach through the documented interface is not tunable, whatever the code does.
+    _setting("COMMAND_BRIDGE_VOICE_CHECK",
+             "1 | 0 — a real voice check (Silero, CPU) decides whether an open utterance can refuse a "
+             "`say` or hold a clip, so noise can't. 0 falls back to energy alone. Nothing that keeps "
+             "his words reads it: a turn is transcribed and logged either way, and a restart, "
+             "session switch or mute still waits on energy",
+             lambda: "1" if voice_check_enabled() else "0"),
+    _setting("COMMAND_BRIDGE_STALE_CLOSE_TICK_MS",
+             "ms between checks for a sentence his page stopped sending mid-way, which the server then "
+             "closes and logs. For tests of the mute, switch and stop backstops, which set it to hours",
+             lambda: str(int(STALE_CLOSE_TICK_S * 1000))),
+    _setting("COMMAND_BRIDGE_VOICE_CLOSE",
+             "1 | 0 — under noise, close his turn VOICE_CHECK_HOLD_MS after his voice stops rather than "
+             "waiting for the noise to end. A longer pause over noise splits the turn, losing no words. "
+             "Needs the voice check; 0 waits for the noise. 0 doesn't change `noise_only`: a listening "
+             "watch still doesn't wait on an utterance that has held no voice",
+             lambda: "1" if voice_close_enabled() else "0"),
     _setting("COMMAND_BRIDGE_TURN_DETECT",
              "1 | 0 — let the learned turn model decide when a turn ends. 0 falls back to the "
              "fixed END_OF_UTTERANCE_MS timer, which was raised from 1000 BECAUSE it cut him off",
@@ -2069,25 +2937,81 @@ SETTINGS: tuple = (
     _setting("COMMAND_BRIDGE_WATCH_DISCONNECTED_MAX_S",
              "seconds — the FLAT wait used when no turn can arrive at all: no page open, or the "
              "orb switched off and the microphone released. No ladder, because there is no "
-             "evidence to accumulate. Default 28800, i.e. 8h, measured against a six-hour absence "
-             "that otherwise cost ~35 guaranteed-empty wakes. Lower it to 540 to match "
+             "evidence to accumulate. Default 3300, i.e. 55 min, which is also the cap: a watch wakes "
+             "inside the one-hour prompt cache of a main Claude Code session, and after six quiet wakes "
+             "in a row holds 110 minutes. Lower it to 540 to match "
              "COMMAND_BRIDGE_WATCH_MAX_S when your harness pokes an idle agent on a timer — a "
              "detached watch then costs more turns than a blocking one",
              lambda: str(watch_disconnected_max_s())),
+    # Spec 058: liaison-mode alerts to a lead's watch about the workers under it.
+    _setting("COMMAND_BRIDGE_CONTEXT_WARN_PCT",
+             f"percent — an agent card's context-window bar turns amber at this fill (the lane's last "
+             f"turn's tokens over the limit its status bar shows). Default {CONTEXT_WARN_PCT_DEFAULT:g}",
+             lambda: f"{context_warn_pct():g}"),
+    _setting("COMMAND_BRIDGE_CONTEXT_FULL_PCT",
+             f"percent — the card's context-window bar turns red at this fill. "
+             f"Default {CONTEXT_FULL_PCT_DEFAULT:g}",
+             lambda: f"{context_full_pct():g}"),
+    _setting("COMMAND_BRIDGE_CONTEXT_WINDOWS",
+             "model=tokens, comma-separated — a card's context window by its log's model id, for a pane with no "
+             "status bar (the verbose transcript view shows none). The status bar wins when it shows; a model "
+             f"not listed is tokens only, never a guess. Default {CONTEXT_WINDOWS_DEFAULT}",
+             lambda: ",".join(f"{k}={v}" for k, v in context_windows().items())),
+    _setting("COMMAND_BRIDGE_ATTENTION_WARN_MIN",
+             f"minutes — an agent card shows the attention-starvation cue (a warm top hairline) once this "
+             f"long has passed since his last word with it: an addressed turn to it, or a clip of its that "
+             f"played to him. Liaisons only in liaison mode. Default {ATTENTION_WARN_MIN_DEFAULT:g}",
+             lambda: f"{attention_warn_min():g}"),
+    _setting("COMMAND_BRIDGE_ATTENTION_STARVED_MIN",
+             f"minutes — the cue turns to its stronger form (pulsing). "
+             f"Default {ATTENTION_STARVED_MIN_DEFAULT:g}",
+             lambda: f"{attention_starved_min():g}"),
+    _setting("COMMAND_BRIDGE_LIAISON_IDLE_S",
+             f"seconds — in liaison mode, a worker idle this long is reported to its lead's watch "
+             f"once (`worker_idle`, or `teardown_ready` when nothing it edited is uncommitted). "
+             f"Default {LIAISON_IDLE_S_DEFAULT:g}; 0 reports at once",
+             lambda: f"{liaison_idle_s():g}"),
+    _setting("COMMAND_BRIDGE_LIAISON_BLOCKED_S",
+             f"seconds — a worker herdr reports `blocked` (stopped at a prompt) this long is "
+             f"reported to its lead once (`worker_blocked`). Default {LIAISON_BLOCKED_S_DEFAULT:g}",
+             lambda: f"{liaison_blocked_s():g}"),
+    _setting("COMMAND_BRIDGE_LIAISON_STALL_S",
+             f"seconds — a worker whose screen has shown an API / connection error this long is "
+             f"reported to its lead once (`worker_stalled`). Default {LIAISON_STALL_S_DEFAULT:g}",
+             lambda: f"{liaison_stall_s():g}"),
+    _setting("COMMAND_BRIDGE_LIAISON_HANG_S",
+             "seconds — a lane the agent-state file calls working whose session log and its sub-agents' "
+             "logs haven't grown this long is reported once (`lane_hung`): a worker to its team lead, a lead "
+             f"up its team tree to the liaison. Default {LIAISON_HANG_S_DEFAULT:g}",
+             lambda: f"{liaison_hang_s():g}"),
+    _setting("COMMAND_BRIDGE_LIAISON_HANG_JOB_S",
+             "seconds — the same, while the lane has a background job of its own running (a long test "
+             f"run is quiet by design). Default {LIAISON_HANG_JOB_S_DEFAULT:g}",
+             lambda: f"{liaison_hang_job_s():g}"),
+    _setting("COMMAND_BRIDGE_LIAISON_QUIET_S",
+             f"seconds — a LEAD's watch with no `--idle` notes, once, that he has been quiet this "
+             f"long after the lead's last clip; it does not wake the watch but rides the next exit "
+             f"as `idle_since` (2026-11-11). Default {LIAISON_QUIET_S_DEFAULT:g}; 0 turns it off",
+             lambda: f"{liaison_quiet_s():g}"),
     _setting("COMMAND_BRIDGE_CUES", "1 | 0 — short non-speech cues so a pause is audible",
              lambda: "1" if cues_enabled() else "0"),
+    _setting("COMMAND_BRIDGE_KEEP_TURN_AUDIO",
+             "0 | 1 — keep each addressed turn's audio as sessions/<session>.turn-audio/<turn id>.wav "
+             "(newest 300, 7 days, local only), so a mishearing he corrects can be replayed and scored. "
+             "Default 0: keeping his voice past a restart is his call",
+             lambda: "1" if keep_turn_audio() else "0"),
     _setting("COMMAND_BRIDGE_TRANSCRIBING_CUE",
              "1 | 0 — the chime when transcription starts. It fires on any sound before the voice "
              "check, so a desk mic can pick it back up and loop; set 0 there",
              lambda: "1" if transcribing_cue_enabled() else "0"),
+    _setting("COMMAND_BRIDGE_VOICE_PROFILES",
+             "label=profile pairs, comma-separated: which voiceprint profile each microphone feeds, by a "
+             "case-insensitive substring of its device label. The app is always 'phone', unmatched is 'other'",
+             lambda: _env("COMMAND_BRIDGE_VOICE_PROFILES", VOICE_PROFILES_DEFAULT) or VOICE_PROFILES_DEFAULT),
     _setting("COMMAND_BRIDGE_ECHO_GUARD",
              "1 | 0 — drop a transcript that matches a clip an agent just played (its own voice "
              "coming back through a desk mic). Off by default; logged as reason 'echo'",
              lambda: "1" if echo_guard_enabled() else "0"),
-    _setting("COMMAND_BRIDGE_VERBOSE",
-             "1 | 0 — narrate every action before doing it. Global across devices; "
-             "set live with `command-bridge verbose on`",
-             lambda: "1" if verbose_default() else "0"),
     _setting("COMMAND_BRIDGE_OWNER", "name the voiceprint gallery learns under", owner_name),
     _setting("COMMAND_BRIDGE_WAKE_NAME",
              "what you call the agent; 'hey <name>' summons it, and a greeting is always "

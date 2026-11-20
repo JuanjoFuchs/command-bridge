@@ -23,7 +23,7 @@ def test_a_chain_counts_each_invocation_and_drops_trivial_utilities():
 def test_a_script_is_charted_as_the_script():
     assert nc("python D:/v/scripts/fleet.py register") == [("fleet.py", "register")]
     assert nc("pwsh -NoProfile -File scripts/herdr-grid.ps1 -Relaunch") == [("herdr-grid.ps1", None)]
-    assert nc("python scripts/sb.py commit-unit apply --repo x") == [("sb", "commit-unit")]
+    assert nc("python scripts/herdr.py pane list --repo x") == [("herdr", "pane")]   # a script named for a listed tool
 
 
 def test_inline_code_is_one_python_call_not_its_statements():

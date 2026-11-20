@@ -6,10 +6,9 @@
    kept it whenever `/history` came back empty — and the old rows' turn ids (the new session restarts
    at 0) made `addRow`'s dedup swallow the new session's turns.
 
-2. A camera move holds the canvas until his ruling. JJ: *"When you show me something in the canvas and
-   I have to make a ruling on that, maybe we shouldn't hide the canvas as soon as your turn ends, but
-   until I give you that ruling."* A frame brought on screen with `point --look` stays open past the
-   clip end and closes on his next turn on that lane; a plain edit still hides after the clip.
+2. What opens the canvas: an explicit show, never an edit. (This file also held the rule that a camera move
+   stayed up until his next turn closed it, JJ's 2026-10-13 "until I give you that ruling". He retired it on
+   2026-11-06, so those tests went with it: see tests/test_canvas_stays.py.)
 
 The page's own functions are pulled out of `index.html` and run under node (skipped without node).
 """
@@ -63,26 +62,22 @@ def test_ready_adopts_the_session_before_history_rebuilds():
 def test_an_empty_history_still_clears_the_saved_rows():
     load = _function_source("loadHistory")
     assert "!rows.length" not in load   # empty used to return early and keep another session's rows
-    assert load.index("if (!Array.isArray(rows)) return;") < load.index('querySelectorAll(".row")')
+    # The non-array guard returns (after stamping the diag, 2026-11-12) before the log is cleared.
+    assert load.index("if (!Array.isArray(rows))") < load.index('querySelectorAll(".row")')
 
 
-# --- 2. a camera move holds the canvas until his turn --------------------------------------------
+# --- 2. what counts as a camera move, and what opens the canvas -----------------------------------
+# The rules that closed it on a clip's end and on his next turn are gone (JJ, 2026-11-06): that the canvas
+# stays through both is tests/test_canvas_stays.py and scripts/canvasstays.py on the real page.
 
 _SIM = r"""
-let autoCanvas = null, canvasHeld = null, canvasHeldAfterClip = false, agentOpened = null;
-let autoCanvasT = 0, liveLane = "atlas", defaultLane = "atlas";
-let playingLane = null, clipQueue = [], open = false;
-const canvasNews = {}, canvasLook = {};
+let liveLane = "atlas", defaultLane = "atlas", open = false;
+const canvasLook = {};
 const document = { body: { classList: { contains: () => open } } };
-function openCanvas() { autoCanvas = null; open = true; }
-function closeCanvas() { autoCanvas = null; canvasHeld = null; agentOpened = null; open = false; }
-const AUTO_CANVAS_LINGER_MS = 0;
-const timers = [];
-function setTimeout(fn) { timers.push(fn); return timers.length; }
-function clearTimeout() {}
-function endClip(lane) { autoCanvasAfterClip({lane}); timers.splice(0).forEach(f => f()); }
+function openCanvas() { open = true; }
+function closeCanvas() { open = false; }
 """ + "\n".join(_function_source(n) for n in (
-    "canvasEventIsLook", "autoCanvasOnClip", "autoCanvasOnTurn", "canvasShow", "autoCanvasAfterClip"))
+    "canvasEventIsLook", "autoCanvasOnClip", "canvasShow"))
 
 
 def _run(steps: str):
@@ -103,57 +98,14 @@ process.stdout.write(JSON.stringify([
 
 
 @needs_node
-def test_a_point_look_keeps_the_canvas_open_past_the_clip_until_his_turn():
-    trace = _run("""
-const trace = [];
-canvasNews.atlas = 1; canvasLook.atlas = true;          // agent ran `point f1 --look`, then `say`
-autoCanvasOnClip({lane: "atlas"}); trace.push(open);    // clip starts: canvas opens
-autoCanvasOnTurn("atlas"); trace.push(open);            // a turn landing mid-clip is not a ruling on it
-endClip("atlas"); trace.push(open);                     // clip ends: still open
-autoCanvasOnTurn("vega"); trace.push(open);             // a turn on another lane is not his ruling
-autoCanvasOnTurn("atlas"); trace.push(open);            // his ruling on this lane: it closes
-""")
-    assert trace == [True, True, True, True, False]
-
-
-@needs_node
-def test_the_ruling_closes_it_even_after_he_clicked_into_the_canvas():
-    # The 2026-10-13 live miss: a click into the frame clears `autoCanvas` (the blur rule), and the
-    # first fix only closed when `autoCanvas` still named the lane — so three turns later it was up.
-    trace = _run("""
-const trace = [];
-canvasNews.atlas = 1; canvasLook.atlas = true;
-autoCanvasOnClip({lane: "atlas"});
-autoCanvas = null;                                      // he clicked into the canvas to look
-endClip("atlas"); trace.push(open);
-autoCanvasOnTurn("atlas"); trace.push(open);
-""")
-    assert trace == [True, False]
-
-
-@needs_node
-def test_a_look_holds_a_canvas_that_was_already_open():
-    trace = _run("""
-const trace = [];
-open = true;                                            // already showing (he opened it)
-canvasNews.atlas = 1; canvasLook.atlas = true;
-autoCanvasOnClip({lane: "atlas"}); endClip("atlas"); trace.push(open);
-autoCanvasOnTurn("atlas"); trace.push(open);
-""")
-    assert trace == [True, False]
-
-
-@needs_node
 def test_a_plain_edit_never_opens_the_canvas_for_a_clip():
     # JJ, 2026-10-13: "whenever Phoenix speaks, its canvas opens, and there's nothing recent it
-    # should show me". Only an explicit look (or `canvas open`) opens it now.
+    # should show me". Only an explicit look (or `canvas open`) opens it now. An edit sets no flag.
     trace = _run("""
 const trace = [];
-canvasNews.atlas = 1;                                   // a frame edit, no camera move
 autoCanvasOnClip({lane: "atlas"}); trace.push(open);
-endClip("atlas"); trace.push(open);
 """)
-    assert trace == [False, False]
+    assert trace == [False]
 
 
 @needs_node
@@ -162,12 +114,75 @@ def test_canvas_open_stays_until_canvas_close_and_only_on_the_live_lane():
 const trace = [];
 canvasShow({lane: "vega", action: "open"}); trace.push(open);    // not his lane: ignored, no switch
 canvasShow({lane: "atlas", action: "open"}); trace.push(open);
-canvasNews.atlas = 1; canvasLook.atlas = true;                   // a look + clip on top of it
-autoCanvasOnClip({lane: "atlas"}); endClip("atlas"); trace.push(open);
-autoCanvasOnTurn("atlas"); trace.push(open);                     // his turn does not close an explicit open
+canvasLook.atlas = true;                                         // a look + clip on top of it
+autoCanvasOnClip({lane: "atlas"}); trace.push(open);
 canvasShow({lane: "atlas", action: "close"}); trace.push(open);
 """)
-    assert trace == [False, True, True, True, False]
+    assert trace == [False, True, True, False]
+
+
+# --- 3. an explicit show opens the canvas by itself (JJ, 2026-10-15) ------------------------------
+# "whenever you say something, you want to show something, you need to open the canvas and focus
+# whatever you wanted to see. And I would like to make sure that that is part of the tooling so you
+# don't have to remember to do it." Live miss: `canvas close`, `point week-kanban --look`, `say --now`
+# — and the canvas never opened.
+
+_SHOW_SIM = _SIM + "\n" + _function_source("canvasShowsFrame") + "\n" + \
+    _function_source("canvasEventOpensNow") + "\n" + _function_source("autoCanvasOnLook") + r"""
+function event(d) {   // the shipped listener's order, minus the replay guard
+  if (canvasShowsFrame(d)) canvasLook[d.lane] = true;
+  if (canvasEventOpensNow(d)) autoCanvasOnLook(d.lane);
+}
+"""
+
+
+def _show(steps: str):
+    return _node(_SHOW_SIM + "\nconst trace = [];\n" + steps + "\nprocess.stdout.write(JSON.stringify(trace));")
+
+
+@needs_node
+def test_point_look_opens_the_canvas_with_no_say_at_all():
+    assert _show("""
+event({kind: "point", lane: "atlas", selector: "week-kanban", look: true}); trace.push(open);
+""") == [True]
+
+
+@needs_node
+def test_a_look_from_say_show_opens_it_and_a_now_clip_keeps_it():
+    assert _show("""
+event({kind: "look", lane: "atlas", id: "week-kanban"}); trace.push(open);
+autoCanvasOnClip({lane: "atlas"}); trace.push(open);   // the --now clip
+""") == [True, True]
+
+
+@needs_node
+def test_a_say_with_point_marks_opens_it_live_and_its_held_clip_opens_it_later():
+    assert _show("""
+event({kind: "cue", lane: "atlas", marks: 2, arm: false}); trace.push(open);
+open = false;
+event({kind: "cue", lane: "atlas", marks: 1, arm: true}); trace.push(open);    // armed: not yet
+autoCanvasOnClip({lane: "atlas"}); trace.push(open);                         // its clip plays: now
+""") == [True, False, True]
+
+
+@needs_node
+def test_another_lanes_show_a_plain_point_and_an_edit_never_open_it():
+    assert _show("""
+event({kind: "point", lane: "vega", selector: "f1", look: true}); trace.push(open);   // never switches
+event({kind: "point", lane: "atlas", selector: "f1", look: false}); trace.push(open);
+event({kind: "frame", lane: "atlas", id: "f1"}); trace.push(open);
+event({kind: "cue", lane: "atlas", marks: 0, arm: false}); trace.push(open);
+""") == [False, False, False, False]
+
+
+def test_the_shipped_listener_opens_on_an_explicit_show_and_cue_carries_its_marks():
+    listener = HTML[HTML.index('window.addEventListener("cb-canvas-event"'):]
+    listener = listener[:listener.index("});")]
+    # Each open names its cause since the canvas-open stamps (test_canvas_open_cause.py), so the calls are matched up to
+    # their cause: what this pins is that the agent (`true`) opened it, on the event's own lane.
+    assert "canvasShowsFrame(d)" in listener and "autoCanvasOnLook(d.lane, " in listener
+    assert 'openCanvas(lane, true, why || "look")' in _function_source("autoCanvasOnLook")
+    assert 'tell("cue", { lane: d.lane, marks: (d.marks || []).length, arm: Boolean(d.arm) })' in HTML
 
 
 def _canvas_fn(name: str) -> str:
@@ -204,14 +219,13 @@ process.stdout.write(JSON.stringify(calls));""" % (
     assert _node(prog) == lands_on
 
 
-def test_explicit_moves_are_remembered_and_only_a_focusing_edit_clears_them():
+def test_explicit_moves_are_remembered_and_an_edit_never_clears_them():
     from command_bridge.canvas import page
     src = page.PAGE
     calls = src.count("rememberExplicit(el, ") - src.count("function rememberExplicit(")
-    assert calls == 3   # point --look, look, cue --look
+    assert calls == 3   # lookAt (point --look and look), cue --look, a click on a link to another frame
     frame = src[src.index('es.addEventListener("frame"'):src.index('es.addEventListener("relayout"')]
-    focus_branch = frame[frame.index("if (msg.focus && lane === live"):]
-    assert "explicitTarget = null" in focus_branch
+    assert "explicitTarget" not in frame   # edits never move the camera (JJ, 2026-10-22)
 
 
 def test_pointing_at_a_frame_outlines_it_and_never_recolours_its_insides():
@@ -234,9 +248,10 @@ def test_the_show_route_relays_open_and_close_and_rejects_anything_else(monkeypa
     assert canvas.Handler.OPS["show"] == "/show"
     sent = []
     monkeypatch.setattr(canvas, "publish", lambda ev, p: sent.append((ev, p)) or 1)
+    monkeypatch.setattr(canvas.state(), "live", "magnus")   # off his lane is refused: test_canvas_stays.py
     code, body = canvas.Handler.apply(None, "/show", {"lane": "magnus", "action": "open"})  # type: ignore[arg-type]
     assert code == 200 and body["delivered_to"] == 1
-    assert sent == [("show", {"lane": "magnus", "action": "open"})]
+    assert sent[0][0] == "show" and sent[0][1]["lane"] == "magnus" and sent[0][1]["action"] == "open"
     code, body = canvas.Handler.apply(None, "/show", {"lane": "magnus", "action": "toggle"})  # type: ignore[arg-type]
     assert code == 400 and body["code"] == "invalid_input"
 
@@ -248,15 +263,11 @@ def test_the_canvas_verb_is_in_describe():
 
 
 def test_agent_opens_tell_the_canvas_they_are_the_agents():
-    assert "openCanvas(lane, true)" in _function_source("autoCanvasOnClip")
-    assert "openCanvas(lane, true)" in _function_source("canvasShow")
+    # Matched with the cause each open now names (test_canvas_open_cause.py): `true` is the agent's open.
+    assert 'openCanvas(lane, true, "clip_marks")' in _function_source("autoCanvasOnClip")
+    assert 'openCanvas(lane, true, "agent")' in _function_source("canvasShow")
     assert "explicit: Boolean(byAgent)" in _function_source("openCanvas")
 
 
 def test_the_point_event_carries_its_look_flag_to_the_page():
-    assert 'tell("point", { lane: d.lane, selector: d.selector, look: Boolean(d.look || d.zoom) })' in HTML
-
-
-def test_his_final_turn_releases_the_hold():
-    turn = HTML[HTML.index('if (msg.type === "turn") {'):HTML.index('} else if (msg.type === "ready") {')]
-    assert "autoCanvasOnTurn(" in turn
+    assert 'tell("point", { lane: d.lane, selector: d.selector, look: Boolean(d.look || d.zoom),' in HTML

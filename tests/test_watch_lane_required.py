@@ -41,7 +41,7 @@ def test_laneless_watch_is_refused_on_a_multilane_session(monkeypatch):
     assert result["finished"] is False
     # No turns were resolved — the atlas turns are NOT handed to this caller.
     assert result["turns"] == []
-    assert result["count"] == 0
+    assert "count" not in result, "it is len(turns) — left out (spec 061 FR7)"
     # The remedy names the flag that fixes it, and the payload names the lanes to choose from.
     assert "--lane" in result["remedy"]
     assert set(result["lanes"]) == {"magnus", "atlas"}

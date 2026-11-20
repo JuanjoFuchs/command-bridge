@@ -225,7 +225,7 @@ def main() -> int:
         page.goto(url, wait_until="load")
         shot(page, "loaded")
 
-        page.click("#orb")
+        page.click("#power")   # the start control (the single orb is retired)
         page.wait_for_function("() => window.__voiceTunnel && window.__voiceTunnel.connected === true", timeout=25000)
         ok("connected")
 

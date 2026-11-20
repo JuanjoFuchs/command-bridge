@@ -1,6 +1,6 @@
 """The echo guard: drop a transcript that is an agent's own clip coming back through his microphone.
 
-JJ, 2026-09-30, on a desk mic with a loud external speaker: *"sometimes when you
+JJ, 2026-09-30, on a desk mic (HyperX SoloCast) with a loud speaker (Jabra): *"sometimes when you
 speak it bleeds through my microphone"* · *"when I increase it, it definitely picks you up."* The
 logs showed it: at 12:33 two of dexter's own sentences were logged as his turns. Chrome's software
 echo canceller loses to the speaker at high volume, and current Chrome offers no OS canceller to
@@ -33,6 +33,12 @@ of a muffled echo, so demanding every word would miss the case this exists for."
 WINDOW_S = 10.0
 """How long after a clip finished playing its echo can still be arriving: the utterance may run on
 past the clip, then transcription takes a few seconds more."""
+
+TAIL_S = 0.3
+"""How long after a clip's played receipt its sound can still be reaching the mic: Bluetooth output
+latency plus room reverb. An utterance that BEGAN later than this cannot be that clip's echo. Turn
+12720 (2026-10-14) began ~0.5 s after the question's receipt, counting the 0.2 s ASR preroll, and
+was dropped because it repeated the question's words."""
 
 _WORD = re.compile(r"[a-z0-9]+")
 
@@ -74,14 +80,18 @@ def match(heard: str, spoken: list[str]) -> str | None:
 
 
 def candidates(recent: list[dict], now: float, window_s: float = WINDOW_S,
-               max_age_s: float = 180.0) -> list[str]:
+               max_age_s: float = 180.0, began: float | None = None) -> list[str]:
     """The clip texts an utterance ending `now` could be echoing: sent recently, and either still
-    playing (no receipt yet) or finished within `window_s`."""
+    playing (no receipt yet) or finished within `window_s`. With `began` (when the utterance
+    started, same clock), a clip that finished more than `TAIL_S` before it is not a candidate: an
+    answer that repeats the question's words is not its echo (turn 12720, 2026-10-14)."""
     out = []
     for r in recent:
         if now - float(r.get("sent_at") or 0) > max_age_s:
             continue
         played = r.get("played_at")
+        if played is not None and began is not None and float(played) + TAIL_S < began:
+            continue
         if played is None or now - float(played) <= window_s:
             out.append(str(r.get("text") or ""))
     return out

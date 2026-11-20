@@ -35,6 +35,9 @@ from command_bridge import config, security, store, tts  # noqa: E402
 SPOKEN = f"Hey {config.wake_name().capitalize()}, what is the status of the deploy?"
 EXPECT_WORDS = ("status", "deploy")
 REPLY = "The deploy finished twelve minutes ago and all checks passed."
+# The page's session-state label (`orbView`), read off the model: no element shows it since the single
+# orb was retired (2026-11-17), and the power button and mute switch are the controls.
+ORB_LABEL = "() => (window.__voiceTunnel.orb || {}).label"
 
 PY = sys.executable
 PASSES: list[str] = []
@@ -241,7 +244,7 @@ def run(headed: bool, keep: bool) -> int:
         page = ui_frame(top)
         ok("client page loaded")
 
-        page.click("#orb")   # the user gesture: mic permission + AudioContext unlock
+        page.click("#power")   # the user gesture: mic permission + AudioContext unlock (the orb is retired)
         page.wait_for_function("() => window.__voiceTunnel && window.__voiceTunnel.connected === true", timeout=20000)
         ok("websocket connected after the start tap")
 
@@ -350,7 +353,7 @@ def run(headed: bool, keep: bool) -> int:
         # --- the orb is the microphone control -----------------------------------
         # One control, not two. Live: "it doesn't make sense that it's a separate button from
         # the middle orb... Maybe I can tap it again to mute and unmute."
-        print("\n== orb mutes, verbose switch ==")
+        print("\n== orb mutes ==")
         check(page.locator("#mute").count() == 0,
               "the separate mute button is gone, the orb owns it")
         # A connected client is NOT a listening one. A page that loaded but was never tapped
@@ -359,7 +362,6 @@ def run(headed: bool, keep: bool) -> int:
         check(started.get("capturing") is True,
               "the server knows the microphone is actually running",
               json.dumps(started.get("capturing")))
-        check(page.locator("#verbose").is_visible(), "the verbose switch renders")
 
         def wait_for_status(predicate, seconds=15):
             """Poll /status until it agrees, or give up.
@@ -379,13 +381,13 @@ def run(headed: bool, keep: bool) -> int:
             return latest
 
         frames_before = page.evaluate("() => window.__voiceTunnel.framesSent")
-        page.click("#orb")
+        page.click("#mute")
         muted_state = wait_for_status(lambda s: s.get("muted") is True)
-        check(muted_state.get("muted") is True, "tapping the orb muted, and the server knows",
+        check(muted_state.get("muted") is True, "tapping mute muted, and the server knows",
               json.dumps(muted_state.get("muted")))
-        check(page.locator("#orb").text_content().strip() == "Muted",
-              "the orb itself shows the muted state",
-              page.locator("#orb").text_content())
+        check(page.evaluate(ORB_LABEL) == "Muted",
+              "the page's state model reads Muted",
+              page.evaluate(ORB_LABEL))
         frames_during = page.evaluate("() => window.__voiceTunnel.framesSent")
         page.wait_for_timeout(900)
         frames_after = page.evaluate("() => window.__voiceTunnel.framesSent")
@@ -408,11 +410,11 @@ def run(headed: bool, keep: bool) -> int:
                   {"text": "Speaking while you are muted."}, timeout=120)
         page.wait_for_function(f"() => window.__voiceTunnel.played.length > {spoke}", timeout=60000)
         page.wait_for_timeout(400)
-        check(page.locator("#orb").text_content().strip() == "Muted",
-              "the orb still reads Muted after claude speaks",
-              page.locator("#orb").text_content())
+        check(page.evaluate(ORB_LABEL) == "Muted",
+              "the state model still reads Muted after claude speaks",
+              page.evaluate(ORB_LABEL))
 
-        page.click("#orb")
+        page.click("#mute")
         unmuted = wait_for_status(lambda s: s.get("muted") is False)
         check(unmuted.get("muted") is False, "tapping again unmuted")
         resumed = page.evaluate("() => window.__voiceTunnel.framesSent")
@@ -420,43 +422,28 @@ def run(headed: bool, keep: bool) -> int:
         check(page.evaluate("() => window.__voiceTunnel.framesSent") > resumed,
               "audio flows again after unmuting")
 
-        # Assert the FLIP, not an absolute. Verbose is persisted in .env now, so the server may
-        # legitimately start in either state — a test that demanded `true` was really asserting
-        # the developer's own saved preference and failed the moment he turned it on.
-        before_v = http_json(f"http://127.0.0.1:{port}/status?token={token}",
-                             timeout=10).get("verbose")
-        page.click("#verbose")
-        flipped = wait_for_status(lambda s: s.get("verbose") is (not before_v))
-        check(flipped.get("verbose") is (not before_v),
-              "the verbose switch reached the server and flipped it",
-              f"{before_v} -> {flipped.get('verbose')}")
-        check(page.locator("#verbose").get_attribute("aria-checked") == str(not before_v).lower(),
-              "the switch reports its state as a switch, not a button")
-        # The client must ADOPT the server's value rather than push its own, or a second device
-        # silently reverts what was set on the first.
+        # VERBOSE IS GONE (the only mode, JJ 2026-09-02; flag, route and control removed 2026-11-13).
+        # This step used to click #verbose, which had not existed since 09-02. What is left to check:
+        # no control, and the server carries no flag.
+        check(page.locator("#verbose").count() == 0, "there is no verbose control")
+        check("verbose" not in http_json(f"http://127.0.0.1:{port}/status?token={token}", timeout=10),
+              "the server carries no verbose flag")
         top.reload()
         page = ui_frame(top)
         page.wait_for_timeout(2500)
-        check(page.locator("#verbose").get_attribute("aria-checked") == str(not before_v).lower(),
-              "a reloaded page adopts verbose from the server, not from its own storage",
-              str(page.locator("#verbose").get_attribute("aria-checked")))
         # A reloaded page has no AudioContext until it is tapped, and the socket is already
         # connected — so restart capture before anything downstream expects playback. This also
         # exercises the path where a reply arrived while the page sat un-tapped.
-        page.click("#orb")
+        page.click("#power")
         page.wait_for_function("() => window.__voiceTunnel.framesSent > 0", timeout=30000)
         restarted = wait_for_status(lambda s: s.get("capturing") is True)
         check(restarted.get("capturing") is True,
               "capture resumes after a reload and the server is told",
               json.dumps(restarted.get("capturing")))
-        # The agent learns about it WITHOUT polling: it rides back on the /consumed call that
-        # every `watch` already makes. A preference the agent must remember to ask about is a
-        # preference that silently stops being honoured.
         ack = http_json(f"http://127.0.0.1:{port}/consumed?token={token}",
                         {"cursor": 0, "state": "thinking"}, timeout=10)
-        check(ack.get("verbose") is (not before_v),
-              "verbose rides back on the watch acknowledgement",
-              json.dumps(ack))
+        check("verbose" not in ack and ack.get("consumed") == 0,
+              "the watch acknowledgement carries no verbose flag", json.dumps(ack))
 
         errors = page.evaluate("() => window.__voiceTunnel.errors")
         check(not errors, "client reported no errors", json.dumps(errors))
@@ -492,12 +479,12 @@ def run(headed: bool, keep: bool) -> int:
               json.dumps(st)[:200])
 
         w, rc = cli("watch", "--session", session, "--since", "-1", "--timeout", "5")
-        check(rc == 0 and w.get("count", 0) >= 1, "command-bridge watch --since -1 returns the turn")
+        check(rc == 0 and len(w.get("turns") or []) >= 1, "command-bridge watch --since -1 returns the turn")
         check(w.get("cursor") == w["turns"][-1]["id"], "command-bridge watch returns a usable cursor")
 
         before2 = page.evaluate("() => window.__voiceTunnel.played.length")
         s2, rc = cli("say", "--session", session, "Acknowledged, standing by.")
-        check(rc == 0 and s2.get("queued") is True, "command-bridge say queued a clip", json.dumps(s2)[:200])
+        check(rc == 0 and s2.get("spoke") in (True, "queued", "held"), "command-bridge say queued a clip", json.dumps(s2)[:200])
         page.wait_for_function(f"() => window.__voiceTunnel.played.length > {before2}", timeout=60000)
         ok("command-bridge say reached the browser and played")
 
@@ -505,7 +492,7 @@ def run(headed: bool, keep: bool) -> int:
         # producing real turns and a "nothing new" assertion against it is inherently racy —
         # it would fail for the right reason and read as a bug.
         empty, rc = cli("watch", "--session", "e2eidle", "--since", "-1", "--timeout", "2")
-        check(rc == 0 and empty.get("count") == 0 and empty.get("cursor") == -1,
+        check(rc == 0 and empty.get("turns") == [] and empty.get("cursor") == -1,
               "command-bridge watch times out to an empty heartbeat, not an error",
               json.dumps(empty)[:200])
 
@@ -513,7 +500,7 @@ def run(headed: bool, keep: bool) -> int:
         # agent is about to block again, and "a page is open but was never tapped" is invisible
         # from every other signal — clients:1 looks identical to a live microphone.
         live_watch, rc = cli("watch", "--session", session, "--since", "999999", "--timeout", "2")
-        check(live_watch.get("listening") is True,
+        check("listening" not in live_watch,      # absent = true (spec 061 FR7)
               "an empty watch on a live session reports listening=true",
               json.dumps(live_watch)[:200])
         # And on a session with no page at all, it must say so rather than leaving the agent to

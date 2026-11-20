@@ -87,6 +87,29 @@ def test_each_optional_import_is_covered_by_an_extra(module, extra):
     assert dist in line, f"`{module}` is imported optionally but [{extra}] does not install {dist}"
 
 
+def hard_dependency_modules() -> set[str]:
+    """The import names of pyproject's [project].dependencies: `faster-whisper>=1.2.1` -> `faster_whisper`."""
+    import re
+
+    # 3.11+ stdlib; the package supports 3.10, where the tests that read pyproject are skipped
+    tomllib = pytest.importorskip("tomllib", reason="tomllib is stdlib from Python 3.11")
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    names = set()
+    for req in data["project"]["dependencies"]:
+        dist = re.match(r"[A-Za-z0-9_.-]+", req.strip())
+        if dist:
+            names.add(dist.group(0).lower().replace("-", "_").replace(".", "_"))
+    return names
+
+
+def test_the_hard_dependencies_are_read_from_pyproject():
+    """A reader that silently came back empty would exempt nothing and read as the table being incomplete; one that
+    read the wrong table would exempt an extra. Both shown against what pyproject says today."""
+    got = hard_dependency_modules()
+    assert {"aiohttp", "numpy", "faster_whisper", "watchdog", "psutil", "mss"} <= got, got
+    assert "piper_tts" not in got and "kokoro_onnx" not in got, "an extra is not a hard dependency"
+
+
 def test_every_optional_import_in_the_package_is_in_the_table_above():
     """THE HOLE THE TABLE ABOVE CANNOT SEE, and the one that let kokoro through.
 
@@ -112,10 +135,7 @@ def test_every_optional_import_in_the_package_is_in_the_table_above():
         "platform", "queue", "random", "re", "secrets", "shlex", "shutil", "signal", "socket",
         "ssl", "statistics", "string", "struct", "subprocess", "sys", "tarfile", "tempfile",
         "textwrap", "threading", "time", "traceback", "types", "typing", "unicodedata",
-        "urllib", "uuid", "wave", "webbrowser", "zipfile",
-        # Hard dependencies in [project.dependencies], deferred only to keep CLI startup cheap —
-        # they need no extra because a floor install already has them.
-        "numpy", "aiohttp", "faster_whisper",
+        "urllib", "uuid", "wave", "webbrowser", "zipfile", "zlib",
         "command_bridge",                            # first-party, lazy for cycle reasons
         # playwright — the `shot` harness's headless-browser driver. An optional DEV tool supplied
         # by the multi-line `dev` extra (which the single-line parametrized check above cannot
@@ -124,6 +144,10 @@ def test_every_optional_import_in_the_package_is_in_the_table_above():
         # cannot happen for it.
         "playwright",
     }
+    # Hard dependencies, read from pyproject's [project].dependencies rather than a row kept by hand: deferred only to
+    # keep CLI startup cheap, they need no extra because a floor install has them. A hand row went stale when psutil
+    # and mss became core (mizar's triage, vela 2026-11-18 10:26, item 7).
+    exempt |= hard_dependency_modules()
     offenders = []
     for path in sources():
         tree = ast.parse(path.read_text(encoding="utf-8"))

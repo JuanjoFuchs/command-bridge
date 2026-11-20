@@ -68,6 +68,12 @@ def test_adding_a_lane_never_repaints_another():
     assert set(assigned2) == {"astra", "nebula"}
 
 
+def test_the_floor_is_the_value_magnus_decided():
+    """The literal, not the constant read back (a test that reads the constant it checks can't fail when the
+    constant is wrong): magnus 2026-11-13 15:52:42, 'lower spec 029's floor to 15 with the reason written in'."""
+    assert config.LANE_COLOR_MIN_DE == 15.0
+
+
 def test_clashes_reports_only_close_pairs():
     near = colors.clashes({"phoenix": "#e0a03a", "sirius": "#c9a227", "magnus": "#3b6fe0"},
                           config.LANE_COLOR_MIN_DE)

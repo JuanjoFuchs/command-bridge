@@ -28,7 +28,7 @@ def test_describe_documents_every_field_say_actually_returns():
     talking while you wrote it). An agent obeying the tie-break checked neither."""
     documented = cli.DESCRIBE["commands"]["say"]["returns"]
 
-    for field in ("queued", "id", "held_for", "delivered", "reason", "next"):
+    for field in ("spoke", "id", "held_for", "delivered", "reason", "next", "next_why"):
         assert field in documented, f"`say` returns {field} and describe does not mention it"
 
 
@@ -65,9 +65,9 @@ def test_a_held_reply_is_told_to_watch_before_it_is_trusted(monkeypatch):
     """THE BRANCH THAT DID NOT EXIST. The server measured the overlap and said nothing about it."""
     out = _say(monkeypatch, held_for=3.4, held_for_speech=True)
 
-    assert "watch" in out["next"], "the hold is evidence he kept talking; go and read what he said"
-    assert "3.4" in out["next"], "state the measurement, not a vague warning"
-    assert "moved past" in out["next"]
+    assert out["next"].startswith("command-bridge watch"), "the hold is evidence he kept talking"
+    assert "3.4" in out["next_why"], "state the measurement, not a vague warning"
+    assert "moved past" in out["next_why"]
 
 
 def test_an_unheld_reply_just_goes_back_to_listening(monkeypatch):
@@ -75,9 +75,8 @@ def test_an_unheld_reply_just_goes_back_to_listening(monkeypatch):
     is that nothing URGENT is implied when the server did not have to hold the clip."""
     out = _say(monkeypatch)
 
-    assert "command-bridge watch" in out["next"]
-    assert "NOW" not in out["next"], "nothing suggests he kept talking; do not raise the alarm"
-    assert "moved past" not in out["next"]
+    assert out["next"] == "command-bridge watch --since 7"
+    assert "next_why" not in out, "nothing suggests he kept talking; do not raise the alarm"
 
 
 def test_nobody_listening_outranks_the_hold(monkeypatch):
@@ -85,57 +84,11 @@ def test_nobody_listening_outranks_the_hold(monkeypatch):
     out = _say(monkeypatch, held_for=9.0, held_for_speech=True, delivered=False,
                reason="no_client")
 
-    assert "unreachable" in out["next"]
+    assert "unreachable" in out["next_why"]
+    assert out["spoke"] == "held" and out["delivered"] is False
 
 
-# ----------------------------------------------------------------------------- verbose OFF
-
-
-def test_verbose_off_means_silence_is_the_default():
-    """The two documents said opposite things. `describe` said "confirm the order out loud…
-    never go quiet on your own initiative"; the guide said "stay quiet until he asks, silence is
-    the default". The guide had his actual stated preference, so the CLI moved to it."""
-    notes = cli.DESCRIBE["commands"]["verbose"]["notes"]
-
-    assert "SILENCE IS THE DEFAULT" in notes
-    assert "never go quiet on your own initiative" not in notes, (
-        "that is the instruction that contradicted the owner's stated preference"
-    )
-
-
-def test_verbose_off_keeps_the_part_describe_had_right():
-    """One coherent instruction, not two. The handshake at the START of an order is what makes
-    the silence that follows readable — a silence he was warned about is not one he has to
-    interrupt to check."""
-    notes = cli.DESCRIBE["commands"]["verbose"]["notes"]
-
-    assert "CONFIRM" in notes.upper(), "an accepted order is still acknowledged"
-    assert "a while" in notes, "and a long job is still flagged before going heads-down"
-
-
-def test_every_verbose_off_instruction_in_the_payload_agrees():
-    """Three places describe this mode. They have to say the same thing, because an agent reads
-    whichever one reaches it first."""
-    for text in (cli.DESCRIBE["commands"]["verbose"]["notes"],
-                 cli.DESCRIBE["commands"]["watch"]["notes"],
-                 cli.DESCRIBE["commands"]["watch"]["returns"]["verbose"]):
-        lowered = text.lower()
-        assert ("stay quiet" in lowered or "speak only when he elicits" in lowered), (
-            f"this copy does not say silence is the default: {text[:120]}"
-        )
-
-
-def test_the_next_action_for_a_quiet_session_tells_you_to_stay_quiet():
-    """`next` is the copy that arrives at the moment it applies, so it is the one that matters
-    most — and it used to prescribe the opposite of the guide."""
-    nxt = cli._next_action(
-        [{"id": 1, "text": "do the thing"}],
-        {"clients": 1, "channel_open": True, "capturing": True, "muted": False, "verbose": False},
-        "dev", 4,
-    )
-
-    assert "stay quiet" in nxt
-    assert "confirm" in nxt
+# verbose OFF: retired with the second mode (JJ, 2026-09-02); see test_verbose_is_the_only_mode.py
 
 
 # --------------------------------------------------------------------- detaching the watch
@@ -144,14 +97,16 @@ def test_the_next_action_for_a_quiet_session_tells_you_to_stay_quiet():
 def test_the_background_flag_resolves_its_own_argument_about_detaching():
     """The detaching rule lives in ONE place — since 2026-10-01 the `--background` arg, which
     replaced `--timeout` — and must name both halves: a LISTEN run in the background holds long and
-    is fine, and the PRE-SAY wait, which gates your own mouth, must never be backgrounded —
-    foreground and last. One home, so there is nothing left to drift against."""
+    is fine, and the `--reply` watch a refused `say` hands back as its `remedy` runs in the
+    foreground. The pre-say wait it used to name is retired (spec 028; JJ, 2026-10-22: *"I thought
+    that was no longer needed, and we had retired that."*), so it must not be taught here."""
     bg = cli.DESCRIBE["commands"]["watch"]["args"]["--background"]
 
     assert "BACKGROUND" in bg.upper(), "say it is the flag for a watch you run in the background"
-    assert "PRE-SAY" in bg and "FOREGROUND" in bg and "LAST" in bg, (
-        "and say the wait that gates your own mouth must never be backgrounded — foreground and last"
+    assert "remedy" in bg and "FOREGROUND" in bg, (
+        "and say the refusal's remedy watch is never backgrounded"
     )
+    assert "PRE-SAY" not in bg.upper(), "the retired pre-say wait is not taught"
 
 
 # ------------------------------------------------------------------------ the backoff ladder
@@ -228,7 +183,7 @@ def test_status_still_returns_what_describe_now_claims(capsys, tmp_sessions, mon
         "pending_turns": 0, "last_turn_id": 3, "consumed_cursor": 3, "watch_open": False,
     })
 
-    _, payload, _ = run(["status", "--session", "dev"], capsys)
+    _, payload, _ = run(["status", "--session", "dev", "--debug"], capsys)
 
     for field in ("user_speaking", "speech_active", "pending_turns", "last_turn_id"):
-        assert field in payload
+        assert field in payload, "`--debug` is the full state (spec 061 FR4)"

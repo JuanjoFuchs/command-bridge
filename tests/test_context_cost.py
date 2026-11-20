@@ -361,23 +361,16 @@ def test_the_harness_cannot_start_a_server_because_it_cannot_spawn_one():
 
 
 def test_the_marker_the_short_form_pays_for_is_counted(rows):
-    """**Where a materially larger figure comes from, pinned so it cannot be reported by accident.**
+    """The accounting still adds up now that there is no marker to pay for.
 
-    FR3's short form costs a `next_repeated` key on every payload it shortens, and on an exchange
-    as small as a three-clip answer that marker is a real share of the saving. Leaving it out
-    reports a cut the agent does not get — so it is counted in `after`, and `after_without_marker`
-    is printed beside it so the two can never be mistaken for one another.
-
-    `cli.NEXT_REPEAT_MARKER_COST` is read from the CLI rather than restated, so renaming the field
-    moves this number instead of silently invalidating it."""
+    Spec 011's short form cost a `next_repeated` key on every payload it shortened. Spec 061 retired
+    it — `next` is always the bare command and the rationale a once-per-session `next_why` — so the
+    marker costs nothing, and no payload carries the key."""
     answer = row_for(rows, "clip answer")
-    repeats = contextcost.ANSWER_CLIPS - 1
 
-    assert answer.detail["marker_cost"] == contextcost.cli.NEXT_REPEAT_MARKER_COST * repeats
+    assert answer.detail["marker_cost"] == 0
     assert answer.detail["after_without_marker"] + answer.detail["marker_cost"] == answer.after
-    assert answer.detail["marker_cost"] > 0, (
-        "a marker that costs nothing would mean the field is not in the payload at all"
-    )
+    assert not hasattr(contextcost.cli, "NEXT_REPEAT_MARKER_COST"), "the marker is retired"
 
 
 def test_both_columns_come_from_the_live_code_and_not_from_a_recorded_number(rows):

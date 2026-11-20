@@ -42,6 +42,40 @@ def ip_in_cidrs(ip_str: str, cidrs: Iterable[str]) -> bool:
     return False
 
 
+_PROXY_HEADERS = ("forwarded", "x-real-ip", "via", "true-client-ip", "x-original-forwarded-for")
+_PROXY_PREFIXES = ("x-forwarded-", "cf-", "ngrok-", "tailscale-")
+_LOCAL_NAMES = ("127.0.0.1", "localhost", "[::1]", "::1")
+
+
+def direct_local(peer_ip: str, host: str | None, headers: Iterable[str]) -> bool:
+    """Is this request from a program ON THIS MACHINE, straight to the socket, not through a tunnel or proxy?
+
+    The direct peer alone can't say: every tunnel (ngrok, Cloudflare, Tailscale Serve, his https front) forwards from
+    127.0.0.1, so its requests arrive from loopback by construction (§"Exposure" in security.md). So all three must
+    hold, failing closed: the peer is loopback; the Host is a local name (a tunnel's carries its public name); and no
+    header a proxy adds is present (any `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `Via`, `True-Client-IP`, or a
+    `CF-` / `ngrok-` / `Tailscale-` header). A header CAN be omitted by a hostile proxy, never added by an honest one, so
+    this only ever errs toward "external". `headers` is the header NAMES. Used to keep what identifies this server
+    (`/health`'s `service` and `server_id`) for local callers, which need no token (procyon, 2026-11-14, mizar's catch).
+    """
+    if not ip_in_cidrs(peer_ip, config.LOOPBACK_CIDRS):
+        return False
+    h = (host or "").strip().lower()
+    if h.startswith("["):                                 # [::1] or [::1]:8765
+        name = h[: h.find("]") + 1] if "]" in h else h
+    elif h.count(":") == 1:                               # name:port
+        name = h.split(":", 1)[0]
+    else:                                                 # a bare name, or a bare IPv6 address
+        name = h
+    if name not in _LOCAL_NAMES:
+        return False
+    for raw in headers:
+        k = str(raw).strip().lower()
+        if k in _PROXY_HEADERS or k.startswith(_PROXY_PREFIXES):
+            return False
+    return True
+
+
 def allowed_cidrs() -> tuple[str, ...]:
     """Loopback always; Tailscale and anything else strictly opt-in via COMMAND_BRIDGE_ALLOW_CIDRS."""
     return tuple(config.LOOPBACK_CIDRS) + tuple(config.extra_allow_cidrs())

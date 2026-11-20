@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import time
 from collections.abc import Iterable
 from datetime import datetime, timezone
@@ -50,17 +51,140 @@ def validate_session(session: str) -> str:
     return session
 
 
+def resolve_session(session: str | None) -> str:
+    """The session a caller MEANS: no name is the default (`main`), a retired name is the session it
+    became (`dev` -> `main`, spec 059 FR8), anything else is itself — validated either way.
+
+    Every place a session name enters (the CLI's `--session`, a route's `session` parameter, `serve`)
+    goes through this, so the alias is applied once and a `dev` never reaches the disk as `dev`."""
+    return validate_session(canonical_session(session))
+
+
+def canonical_session(session: str | None) -> str:
+    """`resolve_session` WITHOUT the validation — the argparse `type=` for `--session`. A bad name must
+    still reach the handler, which refuses it as `invalid_input` JSON with a remedy; argparse's own
+    rejection is a usage line on stderr that an agent cannot branch on."""
+    if not session:
+        return config.DEFAULT_SESSION
+    return config.SESSION_ALIASES.get(session, session)
+
+
+def legacy_names(session: str) -> list[str]:
+    """The retired names that resolve to `session` (`main` -> ["dev"]), for a lookup that must also
+    find a file written under the old name before it was migrated."""
+    return [old for old, new in config.SESSION_ALIASES.items() if new == session]
+
+
+SESSION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+"""A session a caller may CREATE (spec 059 contract). Narrower than `_SESSION_RE`, which still
+accepts every name already on disk."""
+
+
+def sessions_file(base: str | None = None) -> str:
+    """`sessions/sessions.json` — each session's one-line purpose (spec 059 FR3)."""
+    base = base or config.session_dir()
+    return os.path.join(base, "sessions.json")
+
+
+def read_session_purposes(base: str | None = None) -> dict[str, str]:
+    """`{name: purpose}` from the purpose store; {} when there is none or it is unreadable."""
+    try:
+        with open(sessions_file(base), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    purposes = data.get("purposes") if isinstance(data, dict) else None
+    if not isinstance(purposes, dict):
+        return {}
+    return {str(k): str(v) for k, v in purposes.items() if isinstance(v, str)}
+
+
+def write_session_purpose(name: str, purpose: str, base: str | None = None) -> None:
+    """Set one session's purpose, keeping the others (spec 059 FR3: it persists across restarts)."""
+    purposes = read_session_purposes(base)
+    purposes[validate_session(name)] = str(purpose)
+    path = sessions_file(base)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"default": config.DEFAULT_SESSION, "purposes": purposes}, fh, indent=2)
+    os.replace(tmp, path)
+
+
+def drop_session_purpose(name: str, base: str | None = None) -> None:
+    """Forget one session's purpose, so the next `serve` no longer hosts it (`session --end`)."""
+    purposes = read_session_purposes(base)
+    if purposes.pop(name, None) is None:
+        return
+    path = sessions_file(base)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"default": config.DEFAULT_SESSION, "purposes": purposes}, fh, indent=2)
+    os.replace(tmp, path)
+
+
+def archive_session(name: str, base: str | None = None) -> tuple[str, list[str]]:
+    """Move every `<name>.*` entry (log, said and timing logs, cursors, runtime file, `<name>.canvas/`,
+    the WAV) into a fresh `archive/<name>-<date>[-n]/`. Moved, never deleted: an ended session's
+    turns and frames are history. Only the exact `<name>.` prefix matches, as in
+    `migrate_legacy_sessions`, so `<name>-old.jsonl` is another session and stays put.
+    Returns (the archive folder, the names moved)."""
+    base = base or config.session_dir()
+    validate_session(name)
+    day = time.strftime("%Y-%m-%d")
+    root = os.path.join(base, "archive")
+    dest = os.path.join(root, f"{name}-{day}")
+    n = 2
+    while os.path.exists(dest):
+        dest = os.path.join(root, f"{name}-{day}-{n}")
+        n += 1
+    os.makedirs(dest)
+    moved = []
+    for entry in sorted(os.listdir(base)):
+        if entry.startswith(name + "."):
+            os.replace(os.path.join(base, entry), os.path.join(dest, entry))
+            moved.append(entry)
+    return dest, moved
+
+
 def log_path(session: str, base: str | None = None) -> str:
     """Absolute path to a session's log, creating the base directory if needed."""
     validate_session(session)
     base = base or config.session_dir()
-    os.makedirs(base, exist_ok=True)
+    # ONCE PER DIRECTORY PER PROCESS (spec 056): every /status resolves this three times, and
+    # makedirs(exist_ok=True) is ~20 file operations even when the directory exists.
+    if base not in _MADE_DIRS:
+        os.makedirs(base, exist_ok=True)
+        _MADE_DIRS.add(base)
     return os.path.join(base, f"{session}.jsonl")
+
+
+_MADE_DIRS: set[str] = set()
 
 
 # path -> {"ino", "head", "offset", "turns"}: what has been parsed so far, up to the last newline.
 _READ_CACHE: dict[str, dict[str, Any]] = {}
 _HEAD_BYTES = 256
+
+
+def _parse_turn(line: bytes) -> dict[str, Any] | None:
+    """One log line as a turn, or None when it is not one.
+
+    Not-a-turn includes VALID JSON that is not an object (`null`, `5`, `[]`) and an object whose
+    `id` is not a number: every reader does `int(t.get("id", -1))`, so either one used to raise
+    inside `turns_since` and take down every `watch` on the session until the line was removed by
+    hand (found by property test, 2026-10-23). Skipping it is the rule a torn line already had."""
+    try:
+        turn = json.loads(line.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    if not isinstance(turn, dict):
+        return None
+    try:
+        int(turn.get("id", -1))
+    except (TypeError, ValueError):
+        return None
+    return turn
 
 
 def read_turns(session: str, base: str | None = None) -> list[dict[str, Any]]:
@@ -99,20 +223,18 @@ def read_turns(session: str, base: str | None = None) -> list[dict[str, Any]]:
             line = raw.strip()
             if not line:
                 continue
-            try:
-                c["turns"].append(json.loads(line.decode("utf-8")))
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue
+            turn = _parse_turn(line)
+            if turn is not None:
+                c["turns"].append(turn)
         c["offset"] += end + 1
     out = list(c["turns"])
     # A final line with no newline yet: returned if it already parses (a writer that omits the
     # trailing newline), never cached, so a half-written line is re-read once it completes.
     tail = chunk[end + 1:].strip()
     if tail:
-        try:
-            out.append(json.loads(tail.decode("utf-8")))
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            pass
+        turn = _parse_turn(tail)
+        if turn is not None:
+            out.append(turn)
     return out
 
 
@@ -160,6 +282,11 @@ def append_turn(
     stamp_lane: bool = False,
     source: str = "",
     speaker: str = "",
+    near: Iterable[str] = (),
+    vision: dict[str, Any] | None = None,
+    heard_via: dict[str, Any] | None = None,
+    raw: str = "",
+    corrected: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Append one turn and return it (with its assigned `id`).
 
@@ -196,6 +323,25 @@ def append_turn(
     # Spec 042: WHO spoke when it was not him — "guest" on a guest lane. Only when set, like `source`.
     if speaker:
         turn["speaker"] = speaker
+    # 2026-10-28: the lanes a sentence's leading name NEARLY matched. It was kept for the live lane
+    # rather than refused; this tells that agent he may have meant someone else. Only when set.
+    near = list(near or ())
+    if near:
+        turn["near"] = near
+    # 2026-11-15 (mizar): a screen-consent phrase whose voice wasn't confirmed as his: the screen stays off and the
+    # turn says so, so its lane tells him. Only when it happened.
+    if vision:
+        turn["vision"] = vision
+    # 2026-11-15 (JJ 11:32, vela 11:35): where he spoke it from — device, mic and output route, network path, canvas —
+    # kept in the log so a turn read after a restart still says it. No words; local only. Only when known.
+    if heard_via:
+        turn["heard_via"] = heard_via
+    # 2026-11-15 (vela 14:30): a post-ASR correction changed `text` (corrections.py). The ASR's own words stay beside
+    # it, with the entries that fired, so a wrong correction is visible and countable. Only when one fired.
+    corrected = list(corrected or ())
+    if corrected:
+        turn["raw"] = raw
+        turn["corrected"] = corrected
     path = log_path(session, base)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(turn, ensure_ascii=False) + "\n")
@@ -300,6 +446,151 @@ def list_sessions(base: str | None = None) -> list[str]:
     )
 
 
+class SessionMigrationConflict(Exception):
+    """A retired session's entry would land on a name that already exists. Nothing was renamed."""
+
+    def __init__(self, conflicts: list[tuple[str, str]], base: str):
+        self.conflicts = conflicts
+        self.base = base
+        pairs = ", ".join(f"{old} -> {new}" for old, new in conflicts)
+        super().__init__(f"cannot rename the retired session's files in {base}: the target already "
+                         f"exists for {pairs}")
+
+
+class SessionMigrationFailed(Exception):
+    """A step of the rename failed (a file the old server still holds open, say). Every step already
+    taken was undone, so the directory is exactly as it was before the attempt."""
+
+
+# Logs every CLI invocation appends to, server or no server. The `stop` that precedes the restart onto
+# this code already writes `main.commands.jsonl` (the audit trail, spec audit), so refusing on it would
+# make the migration refuse on every real upgrade. Append-only and time-ordered, so joining the retired
+# log in front of the new one loses nothing and overwrites nothing. The timing and said logs are the
+# same shape (append-only, one event per line), so a stray line written under the new name joins too.
+_MERGE_BY_APPEND = (".commands.jsonl", ".timing.jsonl", ".said.jsonl")
+
+# 059-B review: files an AGENT's CLI call writes under the new name before `serve` runs (`watch` and
+# `say` keep their backoff streak in `<session>.watch.json`). Bookkeeping, not history: the new one is
+# the current one, and the retired one is dropped rather than letting the rename refuse.
+_KEEP_NEW = (".watch.json",)
+
+
+def migrate_legacy_sessions(base: str | None = None) -> list[dict[str, str]]:
+    """Rename every `<retired>.*` entry in the sessions dir to `<new>.*` (spec 059 FR8: `dev` -> `main`).
+
+    Files AND folders (`dev.canvas/`, `dev.canvas-archive/`), renamed whole, so turn ids, cursors,
+    held clips, the said and timing logs, the runtime file and every canvas frame come across byte for
+    byte. Only the `<retired>.` prefix matches: `dev-old.jsonl` is another session and stays put. The
+    turns inside the log keep `"session": "dev"` — that is history, and nothing reads it back.
+
+    **Idempotent:** with no `<retired>.*` left it returns [] and touches nothing. **Never overwrites:**
+    every target is checked BEFORE anything moves, and a clash on real session data raises
+    `SessionMigrationConflict` with the full list and nothing renamed. What an agent's CLI call can
+    create under the new name before `serve` never refuses (059-B review): an append-only log
+    (`_MERGE_BY_APPEND`) is joined old-then-new, backoff bookkeeping (`_KEEP_NEW`) keeps the new file,
+    and a folder present under both names (`main.canvas/` holding a frame) is merged entry by entry.
+
+    **All or nothing:** every step is a rename that can be reversed, and the retired copies are parked
+    in a scratch folder until the last step has succeeded. A step that fails (a file the old server
+    still holds open) undoes every earlier one and raises `SessionMigrationFailed`.
+    Returns `[{"from", "to", "how"}]`, one per entry moved."""
+    base = base or config.session_dir()
+    if not os.path.isdir(base):
+        return []
+    plan: list[tuple[str, str, str]] = []          # (src rel, dst rel, how)
+    conflicts: list[tuple[str, str]] = []
+
+    def _plan(src: str, dst: str) -> None:
+        s, d = os.path.join(base, src), os.path.join(base, dst)
+        if not os.path.lexists(d):
+            plan.append((src, dst, "rename"))
+        elif src.endswith(_MERGE_BY_APPEND) and os.path.isfile(s) and os.path.isfile(d):
+            plan.append((src, dst, "append"))
+        elif src.endswith(_KEEP_NEW) and os.path.isfile(s):
+            plan.append((src, dst, "keep_new"))
+        elif os.path.isdir(s) and os.path.isdir(d):
+            for child in sorted(os.listdir(s)):
+                _plan(os.path.join(src, child), os.path.join(dst, child))
+            plan.append((src, dst, "emptied"))
+        elif os.path.isfile(s) and os.path.isfile(d) and _same_bytes(s, d):
+            plan.append((src, dst, "keep_new"))
+        else:
+            conflicts.append((src, dst))
+
+    for old, new in config.SESSION_ALIASES.items():
+        for name in sorted(os.listdir(base)):
+            if name.startswith(old + "."):
+                _plan(name, new + name[len(old):])
+    if conflicts:
+        raise SessionMigrationConflict(conflicts, base)
+    if not plan:
+        return []
+
+    trash = os.path.join(base, f".session-migration-{os.getpid()}")
+    undo: list[tuple[str, str]] = []               # renames to reverse, newest last
+
+    def _mv(a: str, b: str) -> None:
+        os.makedirs(os.path.dirname(b), exist_ok=True)
+        os.rename(a, b)
+        undo.append((b, a))
+
+    def _park(path: str, rel: str) -> None:
+        _mv(path, os.path.join(trash, rel))
+
+    done: list[dict[str, str]] = []
+    try:
+        for src_rel, dst_rel, how in plan:
+            src, dst = os.path.join(base, src_rel), os.path.join(base, dst_rel)
+            if how == "rename":
+                _mv(src, dst)
+            elif how == "append":
+                # Old first, then new, written beside the target; the original target is parked
+                # rather than overwritten, so an undo restores it byte for byte.
+                tmp = dst + ".migrating"
+                with open(tmp, "wb") as out:
+                    for part in (src, dst):
+                        with open(part, "rb") as fh:
+                            data = fh.read()
+                        out.write(data)
+                        if data and not data.endswith(b"\n"):
+                            out.write(b"\n")
+                _park(dst, dst_rel + ".new")
+                _mv(tmp, dst)
+                _park(src, src_rel)
+            elif how == "keep_new":
+                _park(src, src_rel)
+            elif how == "emptied":
+                _park(src, src_rel)               # its children have all moved by now
+            done.append({"from": src_rel, "to": dst_rel, "how": how})
+    except OSError as exc:
+        for a, b in reversed(undo):
+            try:
+                os.makedirs(os.path.dirname(b), exist_ok=True)
+                os.rename(a, b)
+            except OSError:
+                pass
+        for leftover in [p for _, d, h in plan if h == "append"
+                         for p in [os.path.join(base, d) + ".migrating"]]:
+            try:
+                os.remove(leftover)
+            except OSError:
+                pass
+        shutil.rmtree(trash, ignore_errors=True)
+        raise SessionMigrationFailed(
+            f"renaming the retired session's files in {base} failed at {exc.filename or exc}: "
+            f"{exc.strerror or exc}. Nothing was changed.") from exc
+    shutil.rmtree(trash, ignore_errors=True)
+    return done
+
+
+def _same_bytes(a: str, b: str) -> bool:
+    try:
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            return fa.read() == fb.read()
+    except OSError:
+        return False
+
+
 def _consumed_path(session: str, base: str | None = None) -> str:
     validate_session(session)
     base = base or config.session_dir()
@@ -391,6 +682,36 @@ def write_live_lane(session: str, lane: str, base: str | None = None) -> None:
     try:
         with open(_live_lane_path(session, base), "w", encoding="utf-8") as fh:
             json.dump({"lane": str(lane)}, fh)
+    except OSError:
+        pass
+
+
+def _muted_path(session: str, base: str | None = None) -> str:
+    validate_session(session)
+    base = base or config.session_dir()
+    os.makedirs(base, exist_ok=True)
+    return os.path.join(base, f"{session}.muted.json")
+
+
+def read_muted(session: str, base: str | None = None) -> bool:
+    """Was he muted when the server last stopped (2026-10-29)? A restart used to come back unmuted, and
+    on 10-28 22:17 that put someone else's words in the log. A missing file is "never muted"; a file that
+    exists and can't be read is MUTED: when in doubt, he is not heard."""
+    path = _muted_path(session, base)
+    if not os.path.exists(path):
+        return False
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh).get("muted") is not False
+    except (json.JSONDecodeError, OSError, TypeError, ValueError, AttributeError):
+        return True
+
+
+def write_muted(session: str, muted: bool, base: str | None = None) -> None:
+    """Persist the mute on every change. Best-effort: a disk error must never block the mute itself."""
+    try:
+        with open(_muted_path(session, base), "w", encoding="utf-8") as fh:
+            json.dump({"muted": bool(muted)}, fh)
     except OSError:
         pass
 

@@ -23,7 +23,7 @@ N = speech.normalize_for_speech
 @pytest.mark.parametrize("text,want", [
     ("The AWS bill.", "The A-W-S bill."),
     ("Run the CLI now.", "Run the C-L-I now."),
-    ("QA and UX are blocked.", "Q-A and U-X are blocked."),
+    ("CG and ZT are blocked.", "C-G and Z-T are blocked."),
     ("The ASR model.", "The A-S-R model."),
     ("Check CI first.", "Check C-I first."),
     ("Build the APK.", "Build the A-P-K."),

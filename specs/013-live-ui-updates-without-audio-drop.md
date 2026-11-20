@@ -1,7 +1,8 @@
 ---
 id: "013"
 title: Live UI updates without dropping the audio
-status: pending
+status: in_progress
+evidence: "audit 2026-11-13 (procyon; ACs checked against code, tests not run): built in 1bf1866, reshaped by spec 023 (audio moved to shell.html; a shell change is the full reload). Outstanding: no test that the parent never navigates (AC1) or that the socket survives (AC3); AC2 manual"
 blocked_by: []
 blocks: []
 ---
