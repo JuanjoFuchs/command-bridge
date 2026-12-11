@@ -9,6 +9,7 @@ clock, no server, no browser.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from command_bridge import live
@@ -60,6 +61,16 @@ def _scan_until(w, now):
         w.scan(t)
 
 
+def _write_later(path: Path, text: str) -> None:
+    """Write a live frame's file and date it a second after the newest one in its folder, as a later refresh or edit
+    is. The watcher compares the folder's newest mtime and total size, so a same-size write in one tick of the clock
+    (a Windows runner's is coarse) would read as no change."""
+    newest = max(p.stat().st_mtime_ns for p in path.parent.iterdir() if p.is_file())
+    path.write_text(text, encoding="utf-8")
+    t = max(path.stat().st_mtime_ns, newest + 1_000_000_000)
+    os.utime(path, ns=(t, t))
+
+
 def test_new_data_re_sends_the_frame_and_a_page_edit_does_too(tmp_path):
     folder = _folder(tmp_path / "rigel")
     store = fs.FolderStore(tmp_path)
@@ -67,10 +78,10 @@ def test_new_data_re_sends_the_frame_and_a_page_edit_does_too(tmp_path):
     w = wmod.Watcher(store, lambda lane, f: got.append(f), lambda *a: None)
     store.load()
     w.scan(0.0)                                         # seeds
-    (folder / live.DATA).write_text(json.dumps({"version": 4, "data": {"price": 11}}), encoding="utf-8")
+    _write_later(folder / live.DATA, json.dumps({"version": 4, "data": {"price": 11}}))   # the same size as version 3's
     _scan_until(w, 1.0)
     assert [json.loads(f["content"])["version"] for f in got] == [4]
-    (folder / "index.html").write_text("<p>chart v2</p>", encoding="utf-8")
+    _write_later(folder / "index.html", "<p>chart v2</p>")
     _scan_until(w, 2.0)
     assert len(got) == 2 and json.loads(got[1]["content"])["src"] != json.loads(got[0]["content"])["src"]
 

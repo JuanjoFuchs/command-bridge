@@ -35,9 +35,12 @@ def files(tmp_path, monkeypatch):
 
 
 def _touch_later(p, lines):
+    """Write `p` and date it strictly after its last write, as an edit made later is. The cache is keyed on mtimes,
+    so two writes in one tick of the clock (a Windows runner's is coarse) would read as no change at all."""
+    before = p.stat().st_mtime_ns if p.exists() else 0
     p.write_text(NL.join(lines + [""]), encoding="utf-8")
-    t = time.time() + 5
-    os.utime(p, (t, t))
+    t = max(time.time_ns() + 5_000_000_000, before + 1_000_000_000)
+    os.utime(p, ns=(t, t))
 
 
 def test_a_measured_name_on_the_roster_is_biased_as_its_name(files):
