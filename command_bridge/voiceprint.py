@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import time
 import wave
@@ -92,6 +93,25 @@ older `all` centroid carries him, so one noisy turn can't become a print."""
 
 def gallery_path() -> str:
     return os.path.join(config.session_dir(), "voiceprints.json")
+
+
+def cannot_start() -> str | None:
+    """Why his voiceprint can't run here while he is enrolled, or None (magnus: "voiceprint set
+    up but broken = refuse to start (security gate)").
+
+    With no embedder, `should_address` never scores a turn: the stranger veto never fires, so anyone speaking in the
+    conversation window counts as him. Not enrolled, nothing is protected yet, so it serves. The model file must be
+    there and sherpa-onnx must load (the Embedder imports it at his first turn)."""
+    me = (_load().get("speakers") or {}).get(config.owner_name())
+    if not me:
+        return None
+    emb = Embedder()
+    if not emb.available:
+        return f"he is enrolled but the voiceprint model is missing: {emb.model_path}"
+    if not config.have_module("sherpa_onnx"):
+        return f"he is enrolled but sherpa-onnx is not importable by {sys.executable}"
+    broken = config.module_import_error("sherpa_onnx")
+    return f"he is enrolled but sherpa-onnx won't import for {sys.executable}: {broken}" if broken else None
 
 
 def _load(path: str | None = None) -> dict:
@@ -166,10 +186,14 @@ class Embedder:
         if self._extractor is None:
             import sherpa_onnx  # lazy heavy import
 
+            from . import memstat
+
             cfg = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
                 model=self.model_path, num_threads=config.asr_threads()
             )
-            self._extractor = sherpa_onnx.SpeakerEmbeddingExtractor(cfg)
+            with memstat.loading("voiceprint") as facts:  # (which engine owns the first-speech step)
+                facts["model"] = os.path.basename(self.model_path)
+                self._extractor = sherpa_onnx.SpeakerEmbeddingExtractor(cfg)
         return self._extractor
 
     def embed(self, samples: np.ndarray, sample_rate: int = config.TARGET_SR):
@@ -178,15 +202,8 @@ class Embedder:
             return None
         if samples.size < int(sample_rate * ENROLL_MIN_SECONDS):
             return None
-        # AT MOST THE MIDDLE N SECONDS when COMMAND_BRIDGE_VOICEPRINT_MAX_S is set (0 = whole): the
-        # extractor's memory pool keeps the size of the longest audio it embeds, so one long turn held
-        # the server's memory up until a restart (measured 2026-11-13). Never under ENROLL_MIN_SECONDS: live
-        # turns ENROLL into his gallery, and a shorter cut would teach it from fragments (mizar).
-        max_s = config.voiceprint_max_s()
-        cap = int(sample_rate * max(max_s, ENROLL_MIN_SECONDS)) if max_s > 0 else 0
-        if 0 < cap < samples.size:
-            start = (samples.size - cap) // 2
-            samples = samples[start:start + cap]
+        samples = scored_slice(samples, sample_rate)
+        from . import memstat
         with self._lock:
             ex = self._ensure()
             stream = ex.create_stream()
@@ -194,7 +211,8 @@ class Embedder:
             stream.input_finished()
             if not ex.is_ready(stream):
                 return None
-            return np.asarray(ex.compute(stream), dtype=np.float32)
+            with memstat.first_use(self, "voiceprint"):   # the first embedding (memstat.first_use)
+                return np.asarray(ex.compute(stream), dtype=np.float32)
 
 
 def _merge(rec: dict | None, vec: np.ndarray) -> dict:
@@ -352,6 +370,51 @@ def enroll_from_wav(
             enroll(name, emb, path=gallery, profile=profile)
             enrolled += 1
     return {"windows": len(windows), "enrolled": enrolled}
+
+
+CLIP_LEVEL = 0.99
+"""A sample at or past this magnitude counts as clipped (float PCM in [-1, 1])."""
+VOICED_WINDOW_S = 0.03
+"""The window `voiced_frac` counts in: 30 ms, about one speech frame."""
+
+
+def scored_slice(samples: np.ndarray, sample_rate: int = config.TARGET_SR) -> np.ndarray:
+    """The part of a turn the voiceprint scores: AT MOST THE MIDDLE N SECONDS when COMMAND_BRIDGE_VOICEPRINT_MAX_S is set
+    (0 = whole). The extractor's memory pool keeps the size of the longest audio it embeds, so one long turn held the
+    server's memory up until a restart (measured). Never under ENROLL_MIN_SECONDS: live turns ENROLL into
+    his gallery, and a shorter cut would teach it from fragments (mizar). One definition, so `capture_facts` describes
+    the audio `embed` actually scored."""
+    max_s = config.voiceprint_max_s()
+    cap = int(sample_rate * max(max_s, ENROLL_MIN_SECONDS)) if max_s > 0 else 0
+    if 0 < cap < samples.size:
+        start = (samples.size - cap) // 2
+        return samples[start:start + cap]
+    return samples
+
+
+def capture_facts(samples, rate: int = 16000) -> dict | None:
+    """Numbers about the audio the voiceprint scored, never the audio itself (after a turn of his own, on the phone
+    app's speakerphone, scored 0.008, and nothing logged could say whether the capture was
+    degraded). `rms_dbfs` (None for digital silence), `peak`, `clipped_frac` (at or past CLIP_LEVEL), `zero_frac`
+    (samples exactly 0.0, what a capture that stalls or pads sends), `voiced_frac` (30 ms windows at or over the
+    silence floor). None for no samples."""
+    a = np.asarray(samples, dtype=np.float32).ravel()
+    if a.size == 0:
+        return None
+    mag = np.abs(a)
+    rms = float(np.sqrt(np.mean(a * a)))
+    win = max(1, int(rate * VOICED_WINDOW_S))
+    n = a.size // win
+    if n:
+        w = a[: n * win].reshape(n, win)
+        voiced = float(np.mean(np.sqrt(np.mean(w * w, axis=1)) >= config.SILENCE_RMS_FLOOR))
+    else:
+        voiced = float(rms >= config.SILENCE_RMS_FLOOR)
+    return {"rms_dbfs": round(20 * float(np.log10(rms)), 1) if rms > 0 else None,
+            "peak": round(float(mag.max()), 3),
+            "clipped_frac": round(float(np.mean(mag >= CLIP_LEVEL)), 4),
+            "zero_frac": round(float(np.mean(a == 0.0)), 4),
+            "voiced_frac": round(voiced, 3)}
 
 
 def should_address(

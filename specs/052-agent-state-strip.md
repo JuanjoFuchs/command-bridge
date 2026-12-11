@@ -16,7 +16,7 @@ agent's voice as waveforms and T/R/S event letters. In liaison mode the live lan
 lead, so the colour stopped varying and the waveforms have no normal range for anything to deviate
 from (research note `Command Bridge UI Reimagine - Research`, vault).
 
-JJ, voice, 2026-10-15: *"The current timeline no longer works ... I would like a way to visually see
+JJ, voice: *"The current timeline no longer works ... I would like a way to visually see
 for how long the agents have been idle, or blocked on me"* and *"What I don't like about that bottom
 part is that it has too much height ... it will steal from the canvases."* Iterating on mocks the same
 day: *"we should draw a line, the agent color"* (12:30), *"remove me from the chart, so that thing can
@@ -24,7 +24,7 @@ use the full height ... the time spent waiting on me should be the dotted line. 
 a new colour"* (12:34), *"remove the gaps between lines and ... follow the same ordering as in your
 lanes"* (12:38), *"let's test with having all the lines be of the same thickness"* (12:40). Idle drawn as
 a gap hid the agent's colour (*"I have no way to see their colour"*). His pick, 13:47, option B of
-`sessions/dev.canvas/magnus/strip-opt-1.html`: *"I actually like B."* 13:50: *"Yeah, let's replace the
+`sessions/dev.canvas/magnus/strip-opt-1.html`: *"I actually like B."* · *"Yeah, let's replace the
 timeline with it."*
 
 ## What the three states mean, and where they come from
@@ -41,12 +41,12 @@ the strip and the cards cannot disagree:
 Waiting outranks the other two because a held clip is the one state he can act on (the rule the
 lane strip already follows, spec 013 AC-12).
 
-**Why herdr, not the session log (found live, 2026-10-15).** The first build read the cards' existing
-state. JJ, 14:06: *"I see that everybody's busy except Phoenix. Is that accurate?"* and 14:07: *"I see
+**Why herdr, not the session log (found live).** The first build read the cards' existing
+state. JJ: *"I see that everybody's busy except Phoenix. Is that accurate?"* and later: *"I see
 in your lane, like on the cards on top, that the agents do say working."* It was not accurate, and the
 cards shared the fault. herdr showed four agents idle that the page called working: three never open a
 `watch`, which the old rule reads as "thinking"; one had launched a background monitor
-(`work_watch.py watch`) that the session-log reader counts as work for up to two hours. Phoenix, working
+(`mail_watch.py watch`) that the session-log reader counts as work for up to two hours. Phoenix, working
 with its watch backgrounded, read idle between tool calls. herdr tracks each agent session's own state,
 so the server now asks it (`herdr pane list`, ~30 ms, every activity broadcast) and the page takes its
 word. With no herdr status for a lane (herdr absent, an older server) the old rule stands.

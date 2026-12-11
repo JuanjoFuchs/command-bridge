@@ -1,6 +1,6 @@
 """The page says the server is restarting, and says it once more if he missed it.
 
-JJ, 2026-11-13 11:43:58 (turn 22213, via magnus): *"I did see that you killed Command Bridge. You didn't use
+JJ (turn 22213): *"I did see that you killed Command Bridge. You didn't use
 the grace for restart, because there was no restart in the server thing. Or maybe it was because I turned
 off the orb."* It WAS a graceful `stop --restart` (11:40:15). The server broadcast `server_restarting` to
 the open page, but no code under web/ handled that message, so the shell only saw its socket drop and
@@ -38,7 +38,7 @@ def _block(src: str, start_marker: str) -> str:
 
 
 def _node(js: str):
-    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     return json.loads(out.strip().splitlines()[-1])
 
 

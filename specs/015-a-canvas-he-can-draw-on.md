@@ -17,7 +17,7 @@ watches. Intent flows agent → canvas → JJ's eyes, and never back. So when JJ
 of speech is a low-bandwidth way to hand over something a shaky rectangle would carry instantly.
 
 This spec makes the canvas **two-way**: JJ can point at it and draw on it, and the agent can read
-what he drew. JJ, 2026-09-09: *"make the canvas bidirectional so that I can also point and I can
+what he drew. JJ: *"make the canvas bidirectional so that I can also point and I can
 also draw and maybe write — but mainly point and draw. I would like to convey ideas for a UX by
 drawing a mockup in the UI, or a diagram, in a way that you can understand and then you can polish.
 That improves the bandwidth for my intent sharing."* And on how he'd reach it: *"a different URL for
@@ -71,16 +71,16 @@ strictly easier than getting voice there.
 - **FR2a (annotate over the agent's frames).** Because the strokes land on the *shared* canvas, JJ
   can draw **on top of a frame the agent drew** — circle a box, cross out an arrow, scribble a note
   beside it — which is feedback delivered *directly on the diagram*. This is the richest form of
-  FR1's pointing: a mark on the thing beats a tap on it. JJ, 2026-09-09: *"I could even draw on top
+  FR1's pointing: a mark on the thing beats a tap on it. JJ: *"I could even draw on top
   of your frames … that can help me point or give feedback directly on the diagrams. That would be
   amazing."*
 - **FR3 (the agent reads it).** The agent obtains what JJ drew as an **image it can interpret** —
   it reads a `shot` of the frame and interprets the picture — so it can understand the sketch and
-  respond: polish it into a clean frame (mermaid/SVG), ask about it, or act on it. JJ, 2026-09-09:
+  respond: polish it into a clean frame (mermaid/SVG), ask about it, or act on it. JJ:
   *"you would see this by screenshotting the frame."*
 - **FR3a (the screenshot comes WITH the submit).** On `send`, the server itself fires the `shot` in
   the background and names its path in the canvas turn, so the agent receives the *picture* rather
-  than a reminder to go run `shot`. JJ, 2026-09-09: *"wouldn't it be better that whenever I hit send,
+  than a reminder to go run `shot`. JJ: *"wouldn't it be better that whenever I hit send,
   whatever you receive is the screenshot? … you indirectly received the screenshot. Wouldn't that be
   better?"* Fire-and-forget — the shot drives a private headless browser and lands a few seconds
   behind the instant frame, so it never delays the draw; the turn carries the path the moment it is
@@ -113,7 +113,7 @@ strictly easier than getting voice there.
 
 ## Key Decisions
 
-All settled with JJ in review on 2026-09-09; the four open questions this draft carried are now
+All settled with JJ in review; the four open questions this draft carried are now
 folded in as decisions.
 
 - **KD1 — separate drawing VIEW, one shared canvas.** JJ asked for "a different URL … I can render
@@ -255,4 +255,5 @@ Ordered so the first testable slice is the whole loop end-to-end, then the addit
   verbatim words this spec came from.
 - `specs/011-speech-synced-deixis.md` — the agent's **outbound** point/deixis; FR1 is its inbound twin.
 - `specs/003-one-server-one-page.md` — the one-page UI + `/events` machinery NFR2/KD1 reuse.
-- The canvas verbs and the `shot` read path — `command-bridge describe`.
+- The canvas verbs and the `shot` read path — the agent's guide to the canvas (behaviour) and
+  `command-bridge describe`.

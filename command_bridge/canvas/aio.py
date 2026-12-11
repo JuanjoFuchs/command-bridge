@@ -77,14 +77,26 @@ def _sig(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
+_SIG_BY_STAT: dict[str, tuple[tuple, str]] = {}
+
+
 def page_signature(name: str) -> str | None:
     """A short SHA-256 of one page document on disk, or None if it
-    cannot be read."""
+    cannot be read. Hashed again only when the file changed (its size or modification time): every /status asked for
+    it, and hashing the whole page each time was a fifth of the status snapshot's samples (py-spy, idle server)."""
+    path = _web_path(name)
     try:
-        with open(_web_path(name), "rb") as f:
-            return _sig(f.read())
+        st = os.stat(path)
+        key = (st.st_ino, st.st_size, st.st_mtime_ns)
+        hit = _SIG_BY_STAT.get(path)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        with open(path, "rb") as f:
+            sig = _sig(f.read())
     except OSError:
         return None
+    _SIG_BY_STAT[path] = (key, sig)
+    return sig
 
 
 def stamp_page(name: str) -> tuple[str, str | None] | None:
@@ -116,6 +128,33 @@ def _reload_target(prev: dict[str, str | None], cur: dict[str, str | None]) -> s
     return "canvas"
 
 
+_END = object()
+"""What `_LoopQueue.end` puts: the stream returns when it reads it."""
+
+
+class _StreamEnded(Exception):
+    """Raised inside `handle_events` when it reads `_END`, from the replay or the live loop alike."""
+
+
+def end_streams() -> int:
+    """END EVERY OPEN CANVAS STREAM, on every session (a graceful shutdown; mizar, vela). His page holds
+    `/events` open, and aiohttp's graceful shutdown waits out its whole `shutdown_timeout` (60 s under `run_app`)
+    on a handler still running, so with his page open a POSIX stop hung a minute even with the voice sockets
+    closed. Each stream reads the end and returns. Returns how many were told."""
+    with canvas._states_lock:
+        states = list(canvas._states.values())
+    n = 0
+    for st in states:
+        with canvas._lock:
+            # the live ones: a queue marked dead belongs to a stream already in its `finally` (and `put` drops on it)
+            subs = list(canvas._live_subscribers(st))
+        for q in subs:
+            if isinstance(q, _LoopQueue):
+                q.end()
+                n += 1
+    return n
+
+
 class _LoopQueue:
     """An SSE stream's subscriber: the canvas `put`s to it from any thread, the stream `await`s it on
     the loop. It replaced a `queue.Queue` read with `run_in_executor(q.get)`, which parked one worker
@@ -138,6 +177,10 @@ class _LoopQueue:
             self._loop.call_soon_threadsafe(self._q.put_nowait, item)
         except RuntimeError:          # the loop is closing: this stream is going away anyway
             pass
+
+    def end(self) -> None:
+        """Tell the stream to finish (a shutdown): it returns at its next read, never at a keep-alive."""
+        self.put(_END)
 
     async def get(self, timeout: float):
         return await asyncio.wait_for(self._q.get(), timeout)
@@ -209,7 +252,15 @@ voice server sets it, so the view report that page made stops counting as what h
 Called only when the LAST open stream for that view and load ends: EventSource reconnects with the same
 view and load, and the new stream can be up before the old one is found closed at its next keep-alive
 write, so the old end must not end a page that is still there (mizar, 2026-11-10)."""
+PAGES_SHOWING = "canvas_pages_showing"
+"""The app key for `fn(request, lane) -> [view id]`: the pages that show `lane` on an open canvas now, from the
+voice server's page view reports. `/canvas/status` judges each frame by those pages' own readings, the strictest
+(canvas/server.py strictest_reading), so the say gate does not turn on which screen reported last. Unset (the
+standalone canvas server, a test), it judges by the last open canvas's reading as before."""
 _view_streams: dict[tuple[str, str, str], int] = {}   # (resolved session, view, load) -> open streams; loop thread only
+STREAM_RECONNECT_WHY = {"dropped", "stalled"}
+"""Why a canvas page reopened its stream (page.py `stream()`): it ended or was refused, or went silent past the stall
+bound. The only names `canvas_stream_open` stamps; the route is open."""
 
 
 async def handle_events(request: web.Request) -> web.StreamResponse:
@@ -233,6 +284,18 @@ async def handle_events(request: web.Request) -> web.StreamResponse:
         armed = list(st.armed.values())
         point = dict(st.point.get(live) or {})
 
+    # A PAGE RECONNECTING ITS STREAM SAYS SO, AND WHY (G3, vela): nothing in the log showed
+    # that his phone's canvas stream had died in the background and was catching up when a look arrived. The page
+    # names `reconnect` (dropped | stalled) and how long it was down; a first connect names nothing and stamps nothing.
+    why = request.query.get("reconnect")
+    opened = time.monotonic()
+    if why in STREAM_RECONNECT_WHY:
+        try:
+            down = _bounded(int(request.query.get("down_ms", "")), 8.64e7)
+        except ValueError:
+            down = None
+        timing.stamp(st.name, "canvas_stream_open", reconnect=why, down_ms=down, frames=len(backlog),
+                     live=live, peer=request.remote)
     view, load = request.query.get("view"), request.query.get("load")
     # The RESOLVED session, never the raw query: one page asks with no session and then with
     # `session=<default>`, and counted apart the first one ending marked a live view gone (mizar, 2026-11-10).
@@ -247,6 +310,11 @@ async def handle_events(request: web.Request) -> web.StreamResponse:
         # `now`: the server's clock, which a replayed look's `at` is on (see `canvas.last_look`).
         await resp.write(_sse("sync", {"live": live, "lanes": lane_ids, "hands": hands, "now": time.time(),
                                        **({"hidden": hidden} if hidden else {})}))
+        # The first stream since the serve started to get its `sync`, on the loop-lag clock (looplag.py): the shot
+        # first-sync card, measured over 11 s after a start. Through the server's sink, so it lands in the
+        # same log as the loop's lag whichever session this page asked for.
+        from .. import looplag
+        looplag.first_sync()
         for a in armed:
             await resp.write(_sse("cue", a))
         gate = _ReplayGate(backlog)
@@ -257,6 +325,8 @@ async def handle_events(request: web.Request) -> web.StreamResponse:
                 item = q.get_nowait()
                 if item is None:
                     break
+                if item is _END:
+                    raise _StreamEnded
                 gate.held.append(item)
             while gate.held and gate.ready(*gate.held[0]):
                 event, payload = gate.held.pop(0)
@@ -280,22 +350,29 @@ async def handle_events(request: web.Request) -> web.StreamResponse:
         # otherwise lost, which is half of why "the pointing didn't work".
         if point.get("selector"):
             await resp.write(_sse("point", point))
-        # ...and its last camera move, last of all (JJ, 2026-11-07, twice: a look sent while his phone slept went to a
+        # ...and its last camera move, last of all (JJ, twice: a look sent while his phone slept went to a
         # stream that had died). Marked `replay`: the page runs it only if it is newer than what it last landed or
         # his own hand since, so a reconnect never undoes his pan.
         look = canvas.last_look(st, live)
         if look:
             await resp.write(_sse(*look))
         await pump()                            # the replay is done: nothing waits on a frame any more
+        if why in STREAM_RECONNECT_WHY:
+            # How long the catch-up took on this socket, which is how long a look sent meanwhile could wait (G3).
+            timing.stamp(st.name, "canvas_stream_caught_up", reconnect=why, frames=len(backlog),
+                         ms=round((time.monotonic() - opened) * 1000), peer=request.remote)
         while True:
             try:
-                event, payload = await q.get(KEEPALIVE_S)
+                item = await q.get(KEEPALIVE_S)
             except asyncio.TimeoutError:
                 # A comment line keeps proxies and the browser from deciding the connection died.
                 await resp.write(b": keep-alive\n\n")
                 continue
+            if item is _END:
+                break
+            event, payload = item
             await resp.write(_sse(event, payload))
-    except (ConnectionResetError, ConnectionError, asyncio.CancelledError):
+    except (ConnectionResetError, ConnectionError, asyncio.CancelledError, _StreamEnded):
         pass
     finally:
         # THE END NEVER TAKES `canvas._lock` (procyon, 2026-11-20; vela 18:31). This `finally` also runs when the
@@ -385,8 +462,23 @@ and an agent sends a few a minute; 30 in 10 s is far past any real burst."""
 _look_reports: list[float] = []
 
 LOOK_KINDS = {"point", "look", "clip", "link", "shown"}
-LOOK_OUTCOMES = {"framed", "parked_hidden", "superseded", "expired", "other_lane"}
+# `waiting`: its frame isn't drawn yet, so `framed` or `expired` follows; `replay_skipped`: a reconnect's catch-up
+# the page had already landed, or his hand has moved since. Both say the page got it (`canvas.not_landed`).
+# `hand`: his own gesture ended a waiting look (`gesture`: one of LOOK_GESTURES), told apart from `superseded` by a
+# newer camera move (vela, the phone miss).
+# `following`: its card was on the page with no size yet, so nothing was framed; `framed` follows when it gets one
+# (mizar's N1, vela), or how the hold ended.
+# `landed`: after `framed`, where the camera stopped: `in_view` (the view's centre on the target, or all of it on screen)
+# and `seen` (its share on screen). A `framed` look that lands out of view is the miss `framed` alone read as a success
+# (page.py `checkLanded`; vela).
+LOOK_OUTCOMES = {"framed", "parked_hidden", "superseded", "expired", "other_lane", "waiting", "replay_skipped", "hand",
+                 "following", "landed"}
+LOOK_GESTURES = {"wheel", "pinch", "touch", "edit"}   # (edit: opening his editor on a frame)
+LOOK_SUPERSEDED_BY = {"look", "replay", "point", "cue", "clip", "link", "zoom", "step", "move"}
+"""What newer gesture replaced a look still waiting or following (page.py `dropLook`; vela): a say
+--show on his phone came back `superseded` and the log could not say by what. Only these names are stamped."""
 _LANE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
+_VIEW_ID = re.compile(r"^[A-Za-z0-9]{1,64}$")
 
 
 def _bounded(v, hi):
@@ -409,9 +501,9 @@ async def handle_look_outcome(request: web.Request) -> web.Response:
     st = _st(request)
     now = time.monotonic()
     _look_reports[:] = [t for t in _look_reports if now - t < LOOK_REPORT_WINDOW_S]
-    if len(_look_reports) >= LOOK_REPORTS_PER_WINDOW:
-        return web.json_response({"error": "too many look reports", "code": "rate_limited"}, status=429)
-    _look_reports.append(now)
+    capped = len(_look_reports) >= LOOK_REPORTS_PER_WINDOW
+    if not capped:
+        _look_reports.append(now)
     try:
         body = await request.json()
     except Exception:  # noqa: BLE001 — a bad body is a 400, not a crash
@@ -419,13 +511,44 @@ async def handle_look_outcome(request: web.Request) -> web.Response:
     if not isinstance(body, dict) or body.get("kind") not in LOOK_KINDS \
             or body.get("outcome") not in LOOK_OUTCOMES:
         return web.json_response({"error": "unknown kind or outcome", "code": "bad_request"}, status=400)
+    # The page got the look (`canvas.not_landed`), which counts even past the cap: the cap is on the log.
+    view = body.get("view")
+    at = _bounded(body.get("at"), 1e10)
+    if at:
+        canvas.look_answered(st, at, view if isinstance(view, str) and _VIEW_ID.match(view) else None,
+                             outcome=body["outcome"],
+                             visible=body["visible"] if isinstance(body.get("visible"), bool) else None,
+                             in_view=body["in_view"] if isinstance(body.get("in_view"), bool) else None,
+                             peer=request.remote)
+    if capped:
+        return web.json_response({"error": "too many look reports", "code": "rate_limited"}, status=429)
     lane = body.get("lane")
-    flags = {k: body[k] for k in ("visible", "shown", "found", "settled", "whole") if isinstance(body.get(k), bool)}
+    flags = {k: body[k] for k in ("visible", "shown", "found", "settled", "whole", "in_view")
+             if isinstance(body.get(k), bool)}
+    if "seen" in body:
+        flags["seen"] = _bounded(body.get("seen"), 1)
+    if body.get("gesture") in LOOK_GESTURES:                  # an open route: only names it knows
+        flags["gesture"] = body["gesture"]
+    if body.get("by") in LOOK_SUPERSEDED_BY:
+        flags["by"] = body["by"]
     timing.stamp(st.name, "canvas_look_outcome", at=_bounded(body.get("at"), 1e10), kind=body["kind"],
                  outcome=body["outcome"], lane=lane if isinstance(lane, str) and _LANE_NAME.match(lane) else None,
                  waited_ms=_bounded(body.get("waited_ms"), 3.6e6),
                  page_age_s=_bounded(body.get("page_age_s"), 3.2e7), peer=request.remote, **flags)
     return web.json_response({"ok": True})
+
+
+async def handle_last_look(request: web.Request) -> web.Response:
+    """`GET /canvas/last-look`: the live lane's last camera move, marked `replay`, exactly as a connecting stream
+    gets it. A page coming back to the front asks for it (JJ, the app minimized: "the frame
+    didn't move"), because its stream may have died while it was away and would bring the look only once it
+    reconnected. The page runs it under the replay rules, so it never undoes his own pan."""
+    st = _st(request)
+    with canvas._lock:
+        live = st.live
+    got = canvas.last_look(st, live)
+    return web.json_response({"event": got[0], "payload": got[1]} if got else {"event": None},
+                             headers={"Cache-Control": "no-store"})
 
 
 async def handle_rendered(request: web.Request) -> web.Response:
@@ -544,6 +667,24 @@ async def handle_canvas_status(request: web.Request) -> web.Response:
             out["wall_of_text"] = nudge
         return out
 
+    shows = request.app.get(PAGES_SHOWING)
+    showing: dict[str, list[str]] = {}
+    if shows is not None:
+        for lane in list(st.lanes):
+            if not which or lane == which:
+                try:
+                    showing[lane] = list(shows(request, lane) or [])
+                except Exception:  # noqa: BLE001 — judge by the last reading rather than fail the status
+                    showing[lane] = []
+
+    def reading(lane: str, fid: str) -> dict | None:
+        # The pages showing the lane, strictest of them; else the last open canvas's reading, as before. Only a
+        # reading taken after the frame's last write counts (canvas.current_reading).
+        f = (st.lanes.get(lane) or {}).get(fid) or {}
+        return canvas.current_reading(st.readings.get(lane) or {}, st.geometry.get(lane) or {},
+                                      st.geometry_at.get(lane), fid, showing.get(lane) or [], f.get("updated"),
+                                      canvas.frame_ver(f) if f else None)
+
     with canvas._lock:
         live = st.live
         clients = len(canvas._live_subscribers(st))
@@ -553,8 +694,7 @@ async def handle_canvas_status(request: web.Request) -> web.Response:
                     # spec 019 FR2: each frame carries its legibility — the page-measured effective
                     # min font, the contain-fit scale, and `readable` against READABLE_PX. Null when
                     # no page is connected (nothing to measure), the same contract as the viewport.
-                    **canvas.frame_legibility(
-                        (st.geometry.get(lane) or {}).get(f.get("id")) if clients else None)}
+                    **canvas.frame_legibility(reading(lane, str(f.get("id"))) if clients else None)}
                    for f in canvas._rendered(frames).values()]
             for lane, frames in st.lanes.items()
             if not which or lane == which
@@ -603,7 +743,7 @@ def init_canvas(session: str | None = None, fresh: bool = False, follow: bool = 
 
 
 async def handle_reload(request: web.Request) -> web.Response:
-    """Hot-reload the UI WITHOUT dropping the session (JJ, 2026-09-03: "can't we auto-reload the
+    """Hot-reload the UI WITHOUT dropping the session (JJ: "can't we auto-reload the
     server part... for the UI at least?" / "I want these UI updates to not mess with the audio").
 
     The page's HTML/CSS/JS are baked into `PAGE` at import, so a code edit used to need a full
@@ -656,6 +796,7 @@ def setup(app: web.Application) -> None:
     app.router.add_get("/canvas", handle_canvas_page)
     app.router.add_get("/settle", handle_settle)  # shot's load-event hold — see handle_settle
     app.router.add_get("/canvas/status", handle_canvas_status)
+    app.router.add_get("/canvas/last-look", handle_last_look)
     app.router.add_get("/canvas/file/{lane}/{name}", handle_canvas_file)  # spec 022: image frames
     app.router.add_get("/canvas/live/{lane}/{frame}/{path:.+}", handle_live_file)  # a live frame's own files
     app.router.add_post("/canvas/page-trouble", handle_page_trouble)    # before {op}, which would swallow it
@@ -664,7 +805,7 @@ def setup(app: web.Application) -> None:
     app.router.add_post("/switch", handle_switch)
     app.router.add_post("/placed", handle_placed)
     app.router.add_post("/inspected", handle_inspected)
-    # The page's mermaid render-outcome report (JJ, 2026-09-24). It was only ever mounted on the
+    # The page's mermaid render-outcome report (JJ). It was only ever mounted on the
     # standalone canvas server, so on this one every report 404'd and `render_error` never reached
     # `status` — found 2026-09-25 in the page console while verifying spec 022.
     app.router.add_post("/rendered", handle_rendered)

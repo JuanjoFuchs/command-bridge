@@ -1,6 +1,6 @@
 """A pending audio-shell update lands by itself in a quiet moment, and his session comes back as it was.
 
-JJ, 2026-10-28 16:00: "I see that there is this yellow dot on top of the power button on the UI. I guess
+JJ: "I see that there is this yellow dot on top of the power button on the UI. I guess
 you trigger that to push a UI change that cuts the audio. But if we are able to do full graceful
 restarts on the server, and I'm fine with that, can you push that as well on a moment of silence?
 Whenever I'm not doing anything and we're not saying anything, can you just push that refresh, without
@@ -33,6 +33,9 @@ import wave
 
 import pytest
 
+from command_bridge import browser_low
+from tests.no_chromium import no_chromium
+
 REPO = pathlib.Path(__file__).resolve().parents[1]
 SHELL = REPO / "command_bridge" / "web" / "shell.html"
 
@@ -50,9 +53,9 @@ def verdict():
     pw = pytest.importorskip("playwright.sync_api")
     with pw.sync_playwright() as p:
         try:
-            b = p.chromium.launch()
+            b = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001 — playwright without its browser (a CI runner): skip, as elsewhere
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         pg = b.new_page()
         pg.set_content("<html></html>")
         pg.add_script_tag(content=_between("quiet reload") + "\nwindow.__q = { quietVerdict, QUIET_RELOAD_MS };")
@@ -136,11 +139,11 @@ def test_a_held_update_lands_in_silence_and_he_stays_live(real, tmp_path, muted)
     _quiet_wav(wav)
     with pw.sync_playwright() as p:
         try:
-            b = p.chromium.launch(args=["--autoplay-policy=document-user-activation-required",
+            b = browser_low.launch(p, args=["--autoplay-policy=document-user-activation-required",
                                         "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
                                         f"--use-file-for-fake-audio-capture={wav}"])
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         ctx = b.new_context(permissions=["microphone"])
         pg = ctx.new_page()
         pg.goto(f"http://127.0.0.1:{real}/?token=probe")

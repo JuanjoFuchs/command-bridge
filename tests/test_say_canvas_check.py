@@ -1,4 +1,4 @@
-"""Every `say` reports the frames on the caller's lane that will not land (JJ, 2026-10-06).
+"""Every `say` reports the frames on the caller's lane that will not land (JJ).
 
     "I thought we already included some tooling within the canvas commands … that logic helped check
     the font size and the readability … How will the agents get that feedback now?"

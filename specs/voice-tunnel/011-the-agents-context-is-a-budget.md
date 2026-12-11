@@ -40,7 +40,7 @@ He raised it directly after watching a refusal land:
 > method named on it. Build-only verification is insufficient. The agent must iterate until
 > verification passes.
 
-> **🔴 No criterion in this spec is verified by a human looking.** JJ's ruling, 2026-08-19: *"don't
+> **🔴 No criterion in this spec is verified by a human looking.** JJ's ruling: *"don't
 > add any manual acceptance criterion. The whole goal of this is that all my intent and my judgment
 > gets encoded into the spec so that the agent can run it end to end with full verification without a
 > human in the loop."* Where a property genuinely cannot be machine-checked in this repo, it is named
@@ -519,7 +519,8 @@ a fixture the test owns — a temp session directory, a real subprocess). **No c
 - **Removing `next`, `remedy`, or the invariants from `describe`.** `describe` is the contract and is
   read deliberately, once. This spec governs what rides along on *every* call.
 - **The human-facing ergonomics of multi-clip answers.** Being tested live over the coming days and
-  governed by the agent-facing operating rules, not by code — one of them now caps an answer at three clips because JJ forgets the first one otherwise.
+  governed by the agent-facing operating rules, not by code — one of them
+  now caps an answer at three clips because JJ forgets the first one otherwise.
 - **Trimming the per-turn metadata inside `unread`** — `session`, `t_start`, `t_end`, `reason`,
   `final`, `wall`, measured at **~170 characters per turn against a median 74-character utterance**,
   and up to 20 turns per refusal. It is a real saving and it is deliberately not taken here: it

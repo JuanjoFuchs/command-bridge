@@ -14,12 +14,13 @@ screen (spec 021, KD5). Folded in from an earlier standalone `fleet.py` proving 
 dependency is dropped because Command Bridge already knows its own lanes and their live state.
 
 What this module reports is what each lane TOUCHED, never whether it is working or idle: that rule
-comes from the optional agent-state file, read through `agent_state.py`.
+is the agent-state gatherer's, read through `agent_state.py` (TNI spec 002 FR11).
 
 STDLIB ONLY, like `config` — this is imported by the server and must add no dependency.
 """
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import glob
 import json
@@ -27,14 +28,14 @@ import math
 import ntpath
 import os
 import re
-import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import config
+from . import config, gitruns, loopcost
 
 # File-touching tools -> the action they represent. Everything else (Bash, Glob, Grep, Task, ...)
 # is counted separately, not as a file touch.
@@ -160,7 +161,7 @@ def _sanitize(pane: str) -> str:
 # it lives on this long-lived module rather than in a request (server) or a fresh process (CLI).
 _TAIL_BYTES = 6_000_000
 _LOG_STATE: dict[str, dict] = {}
-# ONE READER AT A TIME (JJ, 2026-10-05: "I don't see their interactions for Rigel and Sirius"). The
+# ONE READER AT A TIME (JJ: "I don't see their interactions for Rigel and Sirius"). The
 # server builds the board from executor THREADS — the periodic broadcast and every page connect — and
 # two of them tailing the same log at once both read from the same saved offset and both ADVANCE it,
 # pushing it past the end of the file. Nothing from that log was read again until it grew past the
@@ -217,7 +218,7 @@ def _result_len(content) -> int:
     return 0
 
 
-# ---- shell commands as fleet activity (JJ, 2026-09-28) -----------------------------------------
+# ---- shell commands as fleet activity (JJ) -----------------------------------------
 # "I was thinking about diagramming the other commands like we do the files … git would be the box,
 # and inside of git we would have status, commit." Every Bash/PowerShell tool call is split into
 # (command, subcommand) so the fleet can draw a box per command and a dot per subcommand, the same
@@ -293,13 +294,56 @@ def normalize_command(line: str) -> list[tuple[str, str | None]]:
     return out
 
 
+def resolve_called(line: str) -> str:
+    """The call operator on a variable (`$v='C:\\x\\command-bridge.cmd'; & $v brief`): `& $v` becomes `& <the literal>`
+    when this same command assigns `$v` one word or path (single-quoted, or double-quoted with nothing expanded), as the
+    gatherer does (TNI 8b996b7, `resolveCalled`). Comparison only (`spec005=True`). Anything else assigned (an
+    expansion, a quoted sentence) leaves `& $v` naming no program."""
+    found = {}
+    for m in re.finditer(r"\$(\w+)\s*=\s*(?:'([^']*)'|\"([^\"$`]*)\")", line):
+        found[m.group(1).lower()] = m.group(2) if m.group(2) is not None else m.group(3)
+    if not found:
+        return line
+
+    def one(m: re.Match) -> str:
+        v = found.get(m.group(2).lower())
+        if v is None or not v.strip() or re.search(r"[;|&\n'\"`$]", v) or (
+                re.search(r"\s", v.strip()) and not re.search(r"[\\/]", v)):
+            return m.group(0)
+        return "&" + (m.group(1) or " ") + re.sub(r"\s", "_", v.strip())
+    return re.sub(r"&(\s*)\$(\w+)\b", one, line)
+
+
 SESSION_ENDED = "[Tool call interrupted: the session ended before"
-"""The text the harness writes, on its return, as the result of a call its session ended under. It is no output."""
+"""The text the harness writes, on its return, as the result of a call its session ended under. It is no output: the
+gatherer ends that call `abandoned` at the exit and counts nothing of it (TNI 1ff708b)."""
 
 
-def _ingest_line(line: str, st: dict, since_utc: dt.datetime) -> None:
-    """One log line into `st`."""
+def strip_quoted(line: str) -> str:
+    """A command line with its quoted text removed, as the gatherer reads it (TNI spec 005, the second intended
+    difference, FR7): quoted text goes before the split, a quoted path with no separator in it stays (spaces closed
+    up, since it can be the program itself), a quote left open cuts the rest, an escaped separator is text.
+    Used only by the stage-2 comparison (`spec005=True`); the board's own parser still splits inside quotes."""
+    def one(m: re.Match) -> str:
+        inner, at = m.group(0)[1:-1], m.start()
+        # only a word of its own: a path glued to an assignment (`$v='C:\...\folder'`) is a value, not a program
+        alone = at == 0 or re.match(r"[\s&;|(]", m.string[at - 1]) is not None
+        return re.sub(r"\s", "_", inner) if alone and re.search(r"[\\/]", inner) and not re.search(r"[;|&\n]", inner) \
+            else " "
+    closed = re.sub(r"\"[^\"]*\"|'[^']*'", one, re.sub(r"[\\`][;&|]", " ", line))
+    m = re.search(r"[\"']", closed)
+    return closed[: m.start()] if m else closed
+
+
+def _ingest_line(line: str, st: dict, since_utc: dt.datetime, spec005: bool = False) -> None:
+    """One log line into `st`. `spec005` applies exactly TNI spec 005's two intended differences, and counts what
+    each one changed in `st["spec005"]` (numbers only: a quoted word may be private): a call's `api-request-blob`
+    copy is skipped rather than counted again, and a quoted word is never a program or subcommand."""
     if '"tool_use"' not in line and '"tool_result"' not in line:
+        return
+    if spec005 and '"api-request-blob"' in line[:300]:
+        st.setdefault("spec005", {"copies": 0, "quoted": 0})["copies"] += line.count('"type":"tool_use"') + \
+            line.count('"type": "tool_use"')
         return
     try:
         o = json.loads(line)
@@ -324,9 +368,11 @@ def _ingest_line(line: str, st: dict, since_utc: dt.datetime) -> None:
         if not isinstance(b, dict):
             continue
         btype = b.get("type")
+        if spec005 and btype == "tool_result" and _result_text(b.get("content")).lstrip().startswith(SESSION_ENDED):
+            continue                                        # the harness's "session ended" note: no output (TNI 1ff708b)
         if btype == "tool_result":                          # chars READ land here, one message after the Read
             tid = b.get("tool_use_id")
-            # A command's OUTPUT — the tokens it poured back into the agent (JJ, 2026-09-28: "tokens in
+            # A command's OUTPUT — the tokens it poured back into the agent (JJ: "tokens in
             # the invocation and tokens out in the tool result"). Credited to the command it answers.
             keys = st.get("pending_cmd", {}).pop(tid, None) if tid else None
             if keys:
@@ -390,16 +436,21 @@ def _ingest_line(line: str, st: dict, since_utc: dt.datetime) -> None:
                 if ts is not None:
                     st["last_commit"] = max(st.get("last_commit") or 0.0, ts.timestamp())
                 st["counts"]["commits"] = st["counts"].get("commits", 0) + 1
-                # WHERE it landed, so the repo box it changed can show it (JJ 09-22; vela 2026-11-13).
+                # WHERE it landed, so the repo box it changed can show it (JJ; vela).
                 # Resolved to a repo at read time.
                 if cdir:
                     rec = st.setdefault("commit_dirs", {}).setdefault(str(cdir), {"n": 0, "t": 0.0})
                     rec["n"] += 1
                     if ts is not None:
                         rec["t"] = max(rec["t"], ts.timestamp())
-            # Each command/subcommand it ran, for the fleet's command boxes (JJ, 2026-09-28), with the
+            # Each command/subcommand it ran, for the fleet's command boxes (JJ), with the
             # tokens IN (the invocation's text) now and the tokens OUT (its result) when that lands.
             pairs = normalize_command(cmd)
+            if spec005:
+                kept = normalize_command(strip_quoted(resolve_called(cmd)))
+                if kept != pairs:
+                    st.setdefault("spec005", {"copies": 0, "quoted": 0})["quoted"] += 1
+                pairs = kept
             searched = shell_searches(cmd)
             if searched:
                 st["counts"]["search"] += len(searched)
@@ -422,7 +473,7 @@ def _ingest_line(line: str, st: dict, since_utc: dt.datetime) -> None:
             _record_cmds(st, [("agent", kind or None)], len(json.dumps(inp)), ts, b.get("id"))
 
 
-# ---- searches and commits in a shell line (JJ 09-22; mizar's cases 2026-11-13) ------------------------
+# ---- searches and commits in a shell line (JJ; the cases) ------------------------
 # Read off the WORDS of each command, never by substring, so a command that merely mentions "git commit" or "rg"
 # in quoted text is not one. The line is parsed once, quotes first: a `;` `&&` `||` `|` or newline separates
 # commands only OUTSIDE quotes, and a commit message (quoted, `$(cat <<'EOF' ...)`, a bare heredoc body or a
@@ -696,8 +747,9 @@ def commits_by_repo(commit_dirs: dict | None) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for d, rec in (commit_dirs or {}).items():
         d = str(d)
-        # GIT BASH'S DRIVE SPELLING (`/d/dev/x`) is the same place as D:/dev/x. A commit's directory can arrive
-        # raw as the line wrote it, and that spelling found no repo, so those commits drew no tick. An unresolved `$var` stays unresolved: it names no place.
+        # GIT BASH'S DRIVE SPELLING (`/d/dev/x`) is the same place as D:/dev/x. The gatherer passes a
+        # commit's directory raw as the line wrote it (regulus), and that spelling found no repo,
+        # so those commits drew no tick. An unresolved `$var` stays unresolved: it names no place.
         m = re.match(r"^/([a-zA-Z])(/.*)?$", d)
         if m and os.name == "nt":
             d = m.group(1).upper() + ":" + (m.group(2) or "/")
@@ -712,14 +764,15 @@ def commits_by_repo(commit_dirs: dict | None) -> dict[str, dict]:
 
 
 def _read_claude_log(log_path: str, since_utc: dt.datetime, store: dict | None = None,
-                     from_window: bool = False) -> dict:
+                     spec005: bool = False, from_window: bool = False) -> dict:
     """Incrementally tail a Claude Code JSONL transcript into cumulative file activity.
 
     First call seeds from the last _TAIL_BYTES (recent window, cheap); later calls read only bytes
     appended since the saved offset. Accumulates across calls, so a live dashboard shows activity
-    growing as agents work. `store` (a fresh dict) reads apart from the board's own state; `from_window`
-    seeds from the first record inside the window rather than the 6 MB tail, and says in `tail_cap_bytes`
-    how much of the window the tail would have missed."""
+    growing as agents work. `store` (a fresh dict) reads apart from the board's own state, as the stage-2
+    comparison does; `spec005` see `_ingest_line`; `from_window` (the comparison only) seeds from the first
+    record inside the window rather than the 6 MB tail, and says in `tail_cap_bytes` how much of the window
+    the tail would have missed."""
     try:
         size = os.path.getsize(log_path) if log_path else None   # one stat, not exists + getsize
     except OSError:
@@ -727,7 +780,7 @@ def _read_claude_log(log_path: str, since_utc: dt.datetime, store: dict | None =
     if size is None:
         return {"error": "log not found", "log_path": log_path}
     if store is not None:                                  # private: no other thread holds this state
-        return _read_claude_log_locked(log_path, since_utc, size, store, from_window)
+        return _read_claude_log_locked(log_path, since_utc, size, store, spec005, from_window)
     with _LOG_LOCK:
         return _read_claude_log_locked(log_path, since_utc, size)
 
@@ -739,7 +792,7 @@ window is dropped by `_ingest_line` anyway."""
 
 def _window_offset(log_path: str, since_utc: dt.datetime, size: int) -> int:
     """A line start at or before the log's first record inside the window, by bisecting on the times of line starts
-    (about 20 probes, however big the log). Only for `from_window`: the board still reads its 6 MB tail."""
+    (about 20 probes, however big the log). Comparison only: the board still reads its 6 MB tail."""
     def first_ts_from(fh, pos: int):
         fh.seek(pos)
         if pos:
@@ -776,7 +829,7 @@ def _window_offset(log_path: str, since_utc: dt.datetime, size: int) -> int:
 
 
 def _read_claude_log_locked(log_path: str, since_utc: dt.datetime, size: int, store: dict | None = None,
-                            from_window: bool = False) -> dict:
+                            spec005: bool = False, from_window: bool = False) -> dict:
     store = _LOG_STATE if store is None else store
     st = store.get(log_path)
     # first read, truncated/rotated, or an offset past the end (the old race left these) -> reseed
@@ -803,15 +856,16 @@ def _read_claude_log_locked(log_path: str, since_utc: dt.datetime, size: int, st
             lines = lines[1:]  # first line after a mid-file seek is partial
         for line in lines:
             if line:
-                _ingest_line(line, st, since_utc)
+                _ingest_line(line, st, since_utc, spec005)
     st["size"] = size
-    # THE TAIL CAP: a log longer than _TAIL_BYTES was read from mid-file, and
+    # THE TAIL CAP (spec 005's third named difference): a log longer than _TAIL_BYTES was read from mid-file, and
     # when the oldest record that read reached is inside the window, the window's start was never read.
     first = st.get("first_ts")
     capped = bool(st.get("start")) and (first is None or first > since_utc)
     return {
         "capped": capped,
         "tail_cap_bytes": st.get("tail_cap_bytes", 0),
+        "spec005": dict(st.get("spec005") or {}),
         "counts": st["counts"],
         "files_touched": len(st["files"]),
         "files": st["files"],
@@ -866,15 +920,15 @@ def _merge_activity(into: dict, sub: dict) -> dict:
 
 
 def _read_claude_session(log_path: str, since_utc: dt.datetime, store: dict | None = None,
-                         from_window: bool = False) -> dict:
-    """The lane's activity = its session log PLUS its subagents' transcripts (JJ, 2026-09-29: "But what
+                         spec005: bool = False, from_window: bool = False) -> dict:
+    """The lane's activity = its session log PLUS its subagents' transcripts (JJ: "But what
     about the activities of those agents? like the files they touch, the commands they execute …
     without asking the sub agents to register with the fleet, of course").
 
     Claude Code writes each subagent's transcript to `<session>/subagents/agent-*.jsonl`, beside the
     parent's log, so no registration is needed: whatever a lane's subagents read, edit and run is
     credited to that lane. Only transcripts touched inside the window are read."""
-    act = _read_claude_log(log_path, since_utc, store, from_window)
+    act = _read_claude_log(log_path, since_utc, store, spec005, from_window)
     if act.get("error") or not log_path or not log_path.endswith(".jsonl"):
         return act
     sub_dir = Path(log_path[: -len(".jsonl")]) / "subagents"
@@ -898,15 +952,17 @@ def _read_claude_session(log_path: str, since_utc: dt.datetime, store: dict | No
         return act
     own: dict = {}
     for sub in sorted(subs):
-        sub_act = _read_claude_log(str(sub), since_utc, store, from_window)
+        sub_act = _read_claude_log(str(sub), since_utc, store, spec005, from_window)
         if not sub_act.get("error"):
             own[os.path.basename(sub)[len("agent-"):-len(".jsonl")]] = sub_act
             merged = _merge_activity(act, sub_act)
             merged["capped"] = bool(act.get("capped") or sub_act.get("capped"))
+            merged["spec005"] = {k: (act.get("spec005") or {}).get(k, 0) + (sub_act.get("spec005") or {}).get(k, 0)
+                                 for k in ("copies", "quoted")}
             merged["tail_cap_bytes"] = (act.get("tail_cap_bytes") or 0) + (sub_act.get("tail_cap_bytes") or 0)
             act = merged
     if store is not None:
-        act["subs"] = own   # a private read's: each sub-agent's own transcript, by its id (`agent-<id>.jsonl`)
+        act["subs"] = own   # the comparison's: each sub-agent's own transcript, by its id (`agent-<id>.jsonl`)
     return act
 
 
@@ -928,7 +984,9 @@ def _git_root(path: str) -> str | None:
     cur, root = d, None
     while cur and cur != os.path.dirname(cur):
         if os.path.exists(os.path.join(cur, ".git")):
-            root = cur
+            # ONE SPELLING PER ROOT: the same network share came as //host/share and \\host\share, two cache entries and
+            # twice the git runs for one repo. normpath, not normcase: the folder's own case is the repo's name.
+            root = os.path.normpath(cur)
             break
         cur = os.path.dirname(cur)
     _GITROOT_CACHE[d] = root
@@ -939,10 +997,11 @@ _REPONAME_CACHE: dict[str, str] = {}
 
 
 def _repo_name(root: str) -> str:
-    """The repository a checkout belongs to, by name: a WORKTREE is its main repository (JJ, 2026-11-05 14:41: *"I
+    """The repository a checkout belongs to, by name: a WORKTREE is its main repository (JJ: *"I
     think work trees should be shown in the same repo floor"*). Its `.git` is a file, `gitdir: <repo>/.git/worktrees/
-    <name>`, whatever its own folder is called. This used to take the checkout folder's basename, so worktrees
-    showed as more repos (JJ, 2026-11-17 17:32). A submodule's `gitdir` points into `.git/modules`, and it stays its own."""
+    <name>`, whatever its own folder is called; the gatherer folds it this way (TNI `reader.ts` `repoName`), and this
+    used to take the checkout folder's basename, so the shop's worktrees showed as two more repos on Sunflower
+    Squared (JJ). A submodule's `gitdir` points into `.git/modules`, and it stays its own."""
     hit = _REPONAME_CACHE.get(root)
     if hit:
         return hit
@@ -963,23 +1022,224 @@ def _repo_name(root: str) -> str:
     return name
 
 
-def _repo_dirty(root: str, ttl: float = 8.0) -> set:
-    now = time.time()
-    hit = _DIRTY_CACHE.get(root)
-    if hit and now - hit[0] < ttl:
-        return hit[1]
-    dirty = set()
+# 🔴 GIT ONLY WHEN SOMETHING THAT DECIDES THE ANSWER CHANGED. A `git status` per root every 8 s, for every root holding
+# a file any agent touched in the window, came to about 9 git starts a second over ~100 worktrees, on a throttled CPU.
+# A file's dirty verdict can change only when the file changes (its mtime and size, or it appears or
+# goes), or the index or HEAD changes (an add, a commit, a reset, a checkout). So each root keeps its last answer under
+# a key of exactly those, read by stat; an unchanged key runs no git. GIT_STATE_BACKSTOP_S re-runs it anyway, for what
+# a stat can't see (a coarse clock, a ref moved by a pack).
+GIT_STATE_BACKSTOP_S = 300.0
+
+
+def _gitdirs(root: str) -> tuple[str, str] | None:
+    """(the checkout's own gitdir, the common gitdir). A worktree's `.git` is a FILE naming its gitdir
+    (`<repo>/.git/worktrees/<name>`), whose `commondir` names the main `.git`, where refs and packed-refs live."""
+    dotgit = os.path.join(root, ".git")
+    if os.path.isdir(dotgit):
+        return dotgit, dotgit
     try:
-        out = subprocess.run(["git", "-C", root, "status", "--porcelain", "-z"],
-                             capture_output=True, text=True, encoding="utf-8",
-                             errors="replace", timeout=10).stdout
-        for entry in out.split("\0"):
-            if len(entry) > 3:
-                rel = entry[3:]
-                dirty.add(os.path.normcase(os.path.normpath(os.path.join(root, rel))))
-    except Exception:
+        with open(dotgit, encoding="utf-8") as fh:
+            m = re.search(r"^gitdir:\s*(.+?)\s*$", fh.read(), re.M)
+    except OSError:
+        return None
+    if not m:
+        return None
+    gitdir = os.path.normpath(os.path.join(root, m.group(1)))
+    common = gitdir
+    try:
+        with open(os.path.join(gitdir, "commondir"), encoding="utf-8") as fh:
+            common = os.path.normpath(os.path.join(gitdir, fh.read().strip()))
+    except OSError:
         pass
-    _DIRTY_CACHE[root] = (now, dirty)
+    return gitdir, common
+
+
+def _stamp(path: str) -> tuple | None:
+    """A file's (mtime_ns, size), or None when it is missing: a deleted file is a change like any other."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def git_state_key(root: str) -> tuple | None:
+    """What decides every dirty verdict in `root` but the files themselves: its index, its HEAD, the ref HEAD names
+    and the packed refs, by stat, read from the real gitdir (a worktree's own index and HEAD, the common refs). None
+    when the gitdir can't be found: then nothing is cached."""
+    dirs = _gitdirs(root)
+    if dirs is None:
+        return None
+    gitdir, common = dirs
+    ref = None
+    try:
+        with open(os.path.join(gitdir, "HEAD"), encoding="utf-8") as fh:
+            head = fh.read().strip()
+        if head.startswith("ref:"):
+            ref = head[4:].strip()
+    except OSError:
+        head = None
+    return (head, _stamp(os.path.join(gitdir, "index")), _stamp(os.path.join(gitdir, "HEAD")),
+            _stamp(os.path.join(common, *ref.split("/"))) if ref else None,
+            _stamp(os.path.join(common, "packed-refs")),
+            # what is ignored decides what reads as untracked: the root's .gitignore and the repo's info/exclude (a
+            # .gitignore deeper in the tree, or a global excludes file, waits for the backstop)
+            _stamp(os.path.join(root, ".gitignore")), _stamp(os.path.join(common, "info", "exclude")))
+
+
+def _dirty_key(root: str, paths: frozenset) -> tuple | None:
+    state = git_state_key(root)
+    if state is None:
+        return None
+    return state, tuple(sorted((p, _stamp(p)) for p in paths))
+
+
+# 🔴 ONLY THE FILES ASKED ABOUT, AND NOT MORE THAN ONCE PER FLOOR. A root whose files keep changing (a notes repo, edited by
+# many agents) changed its key on nearly every board build, and each rerun was a WHOLE-TREE status of it (a
+# profile of the running server: 14 pct of its busy samples starting git). So the status names exactly the files the
+# board asks about (literal pathspecs; a file named inside an untracked folder is listed as itself, a deleted file as
+# deleted), and a
+# root whose asked files are unchanged runs at most once per GIT_STATUS_FLOOR_S while its key keeps moving; a newly
+# asked file never waits for the floor.
+GIT_STATUS_FLOOR_S = 5.0
+PATHSPEC_CHUNK_CHARS = 24000          # well under Windows' 32,767-character command line
+
+# 🔴 A ROOT WHERE GIT KEEPS FAILING WAITS, AND SAYS WHY. A failed run keeps no key and no floor, so a timeout is never
+# cached as clean; for a root that ALWAYS fails that meant every board build ran it again: 64 git status a minute on one
+# network share (a media server's repo, refused by git as "detected dubious ownership", exit 128), measured on the live
+# server with one page open. The first failure is still retried at the next call (a passing hiccup heals at once); from
+# the second in a row the root waits GIT_FAIL_FLOOR_S, doubling up to GIT_FAIL_FLOOR_MAX_S; a success clears it. Each
+# failing root and git's own first line of complaint are in `git_failing()`, which status shows (`git_calls.failing`),
+# so someone can fix the cause rather than pay for it.
+GIT_FAIL_FLOOR_S = 60.0
+GIT_FAIL_FLOOR_MAX_S = 300.0
+_GIT_FAILING: dict[str, dict] = {}      # root -> {error, fails, since, next_at}
+
+
+def _git_failed(root: str, error: str, now: float) -> None:
+    prev = _GIT_FAILING.get(root)
+    fails = (prev["fails"] if prev else 0) + 1
+    wait = 0.0 if fails == 1 else min(GIT_FAIL_FLOOR_MAX_S, GIT_FAIL_FLOOR_S * 2 ** (fails - 2))
+    _GIT_FAILING[root] = {"error": (error or "failed").strip().splitlines()[0][:300] if (error or "").strip()
+                          else "failed", "fails": fails, "since": prev["since"] if prev else now,
+                          "next_at": now + wait}
+
+
+def git_failing(now: float | None = None) -> dict:
+    """{root: {error, fails, since, retry_in_s}} for each root where git is failing now (status `git_calls.failing`)."""
+    t = time.time() if now is None else now
+    return {root: {"error": f["error"], "fails": f["fails"], "since": f["since"],
+                   "retry_in_s": max(0.0, round(f["next_at"] - t, 1))} for root, f in list(_GIT_FAILING.items())}
+
+
+def porcelain_paths(out: str) -> list[str]:
+    """The paths of `git status --porcelain -z` output. A rename or copy entry (R or C in either column) is followed by
+    its OLD path as a field of its own, with no status in front: read whole as a path (for a rename, the file left its
+    old name, an uncommitted change too), never as an entry with its first three characters cut off."""
+    fields = out.split("\0")
+    paths, i = [], 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if len(entry) <= 3:
+            continue
+        paths.append(entry[3:])
+        if (entry[0] in "RC" or entry[1] in "RC") and i < len(fields):
+            if fields[i] and (entry[0] == "R" or entry[1] == "R"):
+                paths.append(fields[i])                  # a rename's old path: gone from there, uncommitted
+            i += 1
+    return paths
+
+
+def _pathspecs(root: str, paths: frozenset) -> list[list[str]]:
+    """The asked paths as literal pathspecs relative to `root` (case-blind on Windows, as its file system is), in
+    chunks that each fit one command line."""
+    magic = ":(literal,icase)" if os.name == "nt" else ":(literal)"
+    chunks: list[list[str]] = [[]]
+    size = 0
+    for p in sorted(paths):
+        spec = magic + os.path.relpath(p, root).replace("\\", "/")
+        if chunks[-1] and size + len(spec) > PATHSPEC_CHUNK_CHARS:
+            chunks.append([])
+            size = 0
+        chunks[-1].append(spec)
+        size += len(spec) + 1
+    return chunks if chunks[0] else []
+
+
+# 🔴 ONE ENTRY PER ROOT COVERS EVERY LANE'S FILES (the live counter, git_calls: ~13 git status a second). The board asks
+# once PER LANE and many lanes share a root (a notes repo); the entry used to be keyed by one lane's exact path set, so each
+# lane's set replaced the last, the floor never held, and every lane ran its own status every build. Now the entry keeps
+# the UNION of the paths asked since its last full run: a call whose paths are inside it is answered from it (within the
+# floor, or while nothing moved); a call with a new file runs once, for the union and the new files together.
+DIRTY_UNION_MAX = 4000      # paths kept per root; past it a run covers only what was asked (and the union restarts)
+
+
+def _repo_dirty(root: str, paths: frozenset = frozenset(), whole: bool = False,
+                floor_s: float | None = None) -> set:
+    """The normcased paths git calls changed, deleted or untracked in `root`, among `paths` and every other path asked
+    of this root since its last run (DIRTY_UNION_MAX; a caller looks up its own files in it). Run again only when a
+    path not yet covered is asked, or the key over its index, HEAD and the covered files' stamps changes (no sooner
+    than `floor_s`, GIT_STATUS_FLOOR_S unless the caller reads on a period, after the last look), or
+    GIT_STATE_BACKSTOP_S passes."""
+    now = time.time()
+    # (ran_at, dirty, key or None, covered paths or None, looked_at); the key is (git state, {path: stamp}) at the run
+    hit: tuple | None = _DIRTY_CACHE.get(root)
+    failing = _GIT_FAILING.get(root)
+    if failing and now < failing["next_at"]:
+        return hit[1] if hit else set()                 # git keeps failing here: wait out its floor (_git_failed)
+    union = hit[3] if hit and hit[3] is not None else None
+    covered = union is not None and now - hit[0] < GIT_STATE_BACKSTOP_S and paths <= union
+    floor = GIT_STATUS_FLOOR_S if floor_s is None else floor_s     # (the module's, read at the call)
+    if covered and now - hit[4] < floor:
+        return hit[1]                                   # every asked file covered, looked at within the floor
+    if covered and hit[2] is not None:
+        # ONLY THE ASKING LANE'S FILES ARE STATTED (the reviewer's note on f775542): the whole union, up to 4000 files,
+        # per lane per build was the cost left. Its files and the repo's state as at the run: nothing to look at again.
+        # It vouches for ITS OWN files only, so it never refreshes the root's shared look time: only a run does (the
+        # reviewer's fail on 4955545: lane A's clean check refreshed it and lane B, asked next in every build, took the
+        # floor shortcut with its own edit unseen until the backstop). Past the floor each lane checks its own stamps.
+        state, stamps = hit[2]
+        # WHOLE (annotate_git_lanes): the caller asks for every lane at once, so the check covers the whole union and
+        # vouches for the root as a run would; then, and only then, it refreshes the root's look time.
+        check = (union or frozenset()) if whole else paths
+        if git_state_key(root) == state and all(stamps.get(p) == _stamp(p) for p in check):
+            if whole and hit is not None:
+                _DIRTY_CACHE[root] = (*hit[:4], now)
+            return hit[1]
+    # The run covers the whole union, also at the backstop: the union is refreshed in one run, not regrown lane by lane.
+    ask = union | paths if union is not None and len(union | paths) <= DIRTY_UNION_MAX else paths
+    before = _dirty_key(root, ask)
+    dirty = set()
+    chunks = _pathspecs(root, ask)
+    ok = True
+    why = ""
+    try:
+        for chunk in chunks:
+            r = gitruns.run(["git", "-C", root, "status", "--porcelain", "-z", "--", *chunk],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+            if r.returncode != 0:
+                ok = False
+                why = (r.stderr or "").strip() or f"git status exited {r.returncode}"
+                break
+            for rel in porcelain_paths(r.stdout or ""):
+                dirty.add(os.path.normcase(os.path.normpath(os.path.join(root, rel))))
+    except Exception as exc:  # noqa: BLE001 — a timeout or a git that would not start: a failure like any other
+        ok = False
+        why = f"{type(exc).__name__}: {exc}"
+    if not ok:
+        _git_failed(root, why, now)
+        # A RUN THAT FAILED SAYS NOTHING: a timeout or an error used to cache an empty set for the backstop's 300 s, and
+        # every file read clean, the unsafe side. Nothing is cached; the last good answer stands until the next try.
+        if hit:
+            _DIRTY_CACHE[root] = (hit[0], hit[1], None, hit[3], 0.0)    # no key, no floor: the next call runs again
+        return hit[1] if hit else dirty
+    # The key is read again AFTER the run: git status refreshes the index's stat cache (a new index mtime), and a key
+    # taken before would miss every next time. If anything moved during the run, no key is kept and the next call runs.
+    _GIT_FAILING.pop(root, None)                          # git answered: this root is not failing any more
+    after = _dirty_key(root, ask)
+    same = after is not None and after[1] == (before or (None, None))[1]
+    _DIRTY_CACHE[root] = (now, dirty, (after[0], dict(after[1])) if same and after else None, ask, now)
     return dirty
 
 
@@ -989,15 +1249,48 @@ def _annotate_git(files: dict) -> dict:
     `repo` is the repository by name, a worktree folded into its main one (`_repo_name`); `rel` is the file's path
     inside its own checkout, so the page places a worktree's file where the same file sits in the repository's tree.
     `dirty` is still read from the checkout the file is in: a worktree has its own working tree."""
-    ann = {}
-    for p, cnt in files.items():
-        root = _git_root(p)
-        in_repo = root is not None
-        repo = _repo_name(root) if root else None
-        dirty = (os.path.normcase(os.path.normpath(p)) in _repo_dirty(root)) if root else False
-        extra = {"rel": os.path.relpath(p, root).replace("\\", "/")} if root else {}
-        ann[p] = {**cnt, "repo": repo, "in_repo": in_repo, "dirty": dirty, **extra}
-    return ann
+    return _annotate(files_by_lane=[files], whole=False)[0]
+
+
+def annotate_git_lanes(files_by_lane: list[dict], period_s: float = 0.0) -> list[dict]:
+    """`_annotate_git` for EVERY lane of one board build at once: each root is asked once, for the union of every
+    lane's files in it, and that one check vouches for the whole root (`_repo_dirty(whole=True)`).
+
+    A READER THAT BUILDS ONCE A PERIOD ACCEPTS GIT'S ANSWER UP TO ITS OWN PERIOD OLDER (floor GIT_STATUS_FLOOR_S +
+    `period_s`), the document's rule (`_gatherer_doc`). With no page the alert tick builds every LIAISON_ALERT_TICK_S,
+    past the 5 s floor every time, so each root whose files moved (a busy one, always) ran git every build: 85 git
+    status in 5 minutes, 4.2 s of git's own CPU. Its dirty dots and its uncommitted signal may be a period late.
+
+    🔴 ONE CHECK PER ROOT PER BUILD, NEVER PER LANE (measured on 81f8413): asked lane by lane, a build of 32 lanes over
+    about a dozen roots read each root's git state ~75 times and restatted every lane's files every build, because a
+    lane's clean check may vouch only for its own files and so never refreshes the root's floor. 0.19 s of a 0.34 s
+    build, every 2 s, idle. The cache stays keyed by root alone: a key per lane's path set once made it worse (each
+    lane's set replaced the last, and git status ran per lane)."""
+    return _annotate(files_by_lane, whole=True,
+                     floor_s=GIT_STATUS_FLOOR_S + period_s if period_s > 0 else None)
+
+
+def _annotate(files_by_lane: list[dict], whole: bool, floor_s: float | None = None) -> list[dict]:
+    roots: dict[str, str | None] = {}
+    asked: dict[str, set] = {}
+    for files in files_by_lane:
+        for p in files:
+            root = roots[p] if p in roots else roots.setdefault(p, _git_root(p))
+            if root:
+                asked.setdefault(root, set()).add(os.path.normpath(p))   # its own case, for the pathspec
+    dirty_in = {root: _repo_dirty(root, frozenset(ps), whole=whole, floor_s=floor_s) for root, ps in asked.items()}
+    out = []
+    for files in files_by_lane:
+        ann = {}
+        for p, cnt in files.items():
+            root = roots[p]
+            in_repo = root is not None
+            repo = _repo_name(root) if root else None
+            dirty = (os.path.normcase(os.path.normpath(p)) in dirty_in[root]) if root else False
+            extra = {"rel": os.path.relpath(p, root).replace("\\", "/")} if root else {}
+            ann[p] = {**cnt, "repo": repo, "in_repo": in_repo, "dirty": dirty, **extra}
+        out.append(ann)
+    return out
 
 
 # ---- the lane<->session registry --------------------------------------------
@@ -1067,14 +1360,44 @@ def _load_registry(include_past: bool = False) -> list:
     dirs = [Path(config.fleet_registry_dir())] + ([Path(config.fleet_past_dir())] if include_past else [])
     recs = []
     for reg_dir in dirs:
-        if not reg_dir.exists():
+        try:
+            with os.scandir(reg_dir) as it:
+                entries = sorted((e for e in it if e.name.endswith(".json") and e.is_file()), key=lambda e: e.name)
+        except OSError:
             continue
-        for f in sorted(reg_dir.glob("*.json")):
-            try:
-                recs.append(json.loads(f.read_text(encoding="utf-8")))
-            except Exception:
-                pass
+        old = _REGISTRY_CACHE.get(str(reg_dir), {})
+        kept: dict[str, tuple[tuple[int, int], Any]] = {}
+        for e in entries:
+            hit = _registry_file(e, old.get(e.path))
+            if hit is None:
+                continue
+            kept[e.path] = hit
+            if hit[1] is not None:
+                recs.append(copy.deepcopy(hit[1]))
+        _REGISTRY_CACHE[str(reg_dir)] = kept      # only what is listed now: a removed file leaves nothing behind
     return recs
+
+
+# EACH REGISTRY FILE IS PARSED AGAIN ONLY WHEN IT CHANGED. The page's board is built every FLEET_REFRESH_S and read
+# the whole registry, one open and parse per pane, twice a build; the listing carries each file's stamp for free on
+# Windows. Per directory, holding only the files listed at the last load. A deep copy goes out: callers change records.
+_REGISTRY_CACHE: dict[str, dict[str, tuple[tuple[int, int], Any]]] = {}
+
+
+def _registry_file(e: os.DirEntry, hit: tuple | None) -> tuple | None:
+    """(stamp, parsed record or None) for one listed file: `hit` again while its mtime and size hold."""
+    try:
+        st = e.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+    if hit is not None and hit[0] == stamp:
+        return hit
+    try:
+        rec = json.loads(Path(e.path).read_text(encoding="utf-8"))
+    except Exception:
+        rec = None
+    return (stamp, rec)
 
 
 def last_progress(log_path: str | None) -> float | None:
@@ -1102,6 +1425,156 @@ def last_progress(log_path: str | None) -> float | None:
     return newest
 
 
+TURN_TAIL_BYTES = 65536
+"""How much of a session log's end `turn_ended` reads: its last records, never the whole log (logs run to 100s of MB)."""
+
+
+def _log_tail(log_path: str | None, tail_bytes: int = TURN_TAIL_BYTES) -> str | None:
+    """The last `tail_bytes` of a log as text, or None when there is no log to read."""
+    if not log_path:
+        return None
+    try:
+        with open(log_path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - tail_bytes))
+            return fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+TURN_TAIL_MAX_BYTES = 8 << 20
+"""How far back `_scan_back` reads at most. One record can be bigger than TURN_TAIL_BYTES: across 60 of this machine's
+logs (145,381 records) 377 were over 64 KB, 31 over 1 MiB, the largest 2.25 MB (an api-request-blob; user
+records to 1.3 MB), none over 4 MiB. 8 MiB is twice the largest seen."""
+
+
+def _scan_back(log_path: str | None, find: Callable[[str], Any], start: int = TURN_TAIL_BYTES,
+               cap: int = TURN_TAIL_MAX_BYTES) -> Any:
+    """`find(tail)` on the log's last `start` bytes; while it answers None and the file is longer, the window doubles,
+    up to `cap`, each read from the new start so a record cut at the old edge is whole. None when no window answers.
+
+    Why (the gap on c2a2a71, vela): a lane whose last record is one big tool result has no whole
+    record in the last 64 KB, so `newest_record_at` found no time and `turn_ended` no turn, and the alarm fell back to
+    the stale stamp. The common case stays one read of TURN_TAIL_BYTES."""
+    if not log_path:
+        return None
+    try:
+        whole = os.path.getsize(log_path)
+    except OSError:
+        return None
+    size = start
+    while True:
+        tail = _log_tail(log_path, size)
+        if tail is None:
+            return None
+        got = find(tail)
+        if got is not None or size >= cap or size >= whole:
+            return got                          # an answer, the cap, or the whole file read
+        size = min(size * 2, cap)
+
+
+def newest_record_at(log_path: str | None, now: float, tail_bytes: int = TURN_TAIL_BYTES) -> float | None:
+    """The newest `timestamp` among the records at a log's end (epoch, read back through `_scan_back` from
+    `tail_bytes`), capped at `now` so a skewed clock can't hold a silence open; None when none is readable.
+
+    Why (magnus OK, vela): antares was reported silent 150-167 min with its progress
+    pinned at 13:19:43, 4 s after its registration and across a server restart, while its registered log (one copy)
+    took records in time order seconds before each alert. Why the stat read stayed there is not known; the records'
+    own times say the agent worked, whatever the file's stamp says."""
+    def newest_in(tail: str) -> float | None:
+        newest = None
+        for line in tail.splitlines():
+            at = line.find('"timestamp":')
+            if at < 0:
+                continue
+            try:
+                rec = json.loads(line)
+                t = dt.datetime.fromisoformat(str(rec["timestamp"]).replace("Z", "+00:00")).timestamp()
+            except (ValueError, KeyError, TypeError):
+                continue
+            newest = t if newest is None else max(newest, t)
+        return newest
+    newest = _scan_back(log_path, newest_in, tail_bytes)
+    return None if newest is None else min(newest, now)
+
+
+def turn_ended(log_path: str | None, tail_bytes: int = TURN_TAIL_BYTES) -> bool | None:
+    """Did this session's last turn END, so the agent sits at its prompt? From its log's last conversation
+    record: `system` `turn_duration` (written as a turn ends) or an `assistant` reply with `stop_reason` `end_turn` is
+    True; an `assistant` call (`tool_use`) or a `user` record (a prompt, or a call's result the model hasn't answered)
+    is False: mid-turn, the state a real hang is in. Other records, and `user` records that start no turn
+    (`_not_a_request`: a local command, a meta record, a compaction's summary), are skipped. None when the log can't be read or has
+    no such record (another harness: its alarm stands as before).
+
+    Why (magnus): `lane_hung` fired for rigel, lyra and pollux at 34 to 39 min while each sat idle at
+    its prompt with only its background watch running. herdr calls a pane with a live background shell working, so the
+    agent-state file did too, while each log ended on `end_turn` then `turn_duration`."""
+    def last_turn_word(tail: str) -> bool | None:
+        for line in reversed(tail.splitlines()):  # (a cut first line is a piece of a record: it doesn't parse)
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            kind = rec.get("type")
+            if kind == "event_msg" and isinstance(rec.get("payload"), dict):
+                event = rec["payload"].get("type")
+                if event in ("task_complete", "turn_aborted"):
+                    return True
+                if event == "task_started":
+                    return False
+            if kind == "system" and rec.get("subtype") == "turn_duration":
+                return True
+            if kind == "assistant":
+                msg = rec.get("message")
+                return isinstance(msg, dict) and msg.get("stop_reason") == "end_turn"
+            if kind == "user" and not _not_a_request(rec):
+                return False
+        return None
+    return _scan_back(log_path, last_turn_word, tail_bytes)
+
+
+LOCAL_RECORD_TAGS = ("<command-name>", "<command-message>", "<local-command-stdout>", "<local-command-stderr>",
+                     "<local-command-caveat>", "<bash-input>", "<bash-stdout>", "<bash-stderr>")
+"""What Claude Code writes as a `user` record for a slash command or `!` shell line run at its prompt: its output goes
+to the user, not as a request, so no turn starts (this machine's logs: `/effort`, `/rename`, each `<command-name>` then
+`<local-command-stdout>`, then nothing until his next prompt)."""
+
+
+def _not_a_request(rec: dict) -> bool:
+    """A `user` record that starts no turn, so `turn_ended` reads past it (found on 75732bb, vela: "a
+    stray user record must not read as mid-turn"): a meta record (`isMeta`, a caveat or reminder), the summary a
+    compaction writes (`isCompactSummary`: what came before it says whether a turn was running), or a local command's
+    record (LOCAL_RECORD_TAGS)."""
+    if rec.get("isMeta") or rec.get("isCompactSummary"):
+        return True
+    msg = rec.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, list):
+        content = next((b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text"), None)
+    return isinstance(content, str) and content.lstrip().startswith(LOCAL_RECORD_TAGS)
+
+
+PANE_MID_TURN = "esc to interrupt"
+"""Claude Code's footer while a turn runs. At an idle prompt it reads `✻ <verb> for 17s · done 4:55 PM`, with
+`· 3 shells still running` when background shells are live (rigel's pane)."""
+PANE_TURN_DONE = re.compile(r"✻ .* · done \d")
+
+
+def pane_mid_turn(text: str | None, tail: int = 15) -> bool | None:
+    """Is a turn running on this pane's screen, from its last `tail` lines? True on the in-turn footer, False on the
+    done footer, None when the screen says neither (unreadable, another harness, scrolled)."""
+    if not text:
+        return None
+    lines = [ln for ln in str(text).splitlines() if ln.strip()][-tail:]
+    if any(PANE_MID_TURN in ln for ln in lines):
+        return True
+    if any(PANE_TURN_DONE.search(ln) for ln in lines):
+        return False
+    return None
+
+
 def lane_session_start(lanes: list[str], registry: list | None = None) -> dict[str, float]:
     """{lane: epoch of its NEWEST registration's `registered_at`}: when the lane's current session began, the same
     clock herdr-grid's resume-point gate reads (a launch registers the session before the agent starts)."""
@@ -1121,23 +1594,38 @@ def lane_session_start(lanes: list[str], registry: list | None = None) -> dict[s
 
 def lane_progress(lanes: list[str], registry: list | None = None) -> dict[str, float]:
     """{lane: last_progress} from each lane's NEWEST registration (a relaunched lane leaves one per pane)."""
+    return {lane: d["at"] for lane, d in lane_progress_judged(lanes, registry).items()}
+
+
+def lane_progress_judged(lanes: list[str], registry: list | None = None) -> dict[str, dict]:
+    """{lane: {at, log, pane, session, registered_at, registrations}}: `lane_progress` with what it judged by, so a
+    hang alarm names the log it read. Antares was reported silent for 2.5 h with its progress pinned at
+    13:19:43 while its registered log took 1,673 records, and the stamp named no log, so the cause couldn't be found
+    (the audit). `registrations` counts the lane's registrations in the registry: more than one is a
+    lane in two panes, and only the newest is read."""
     newest: dict[str, dict] = {}
+    count: dict[str, int] = {}
     for reg in (_load_registry() if registry is None else registry):
         lane = reg.get("lane")
-        if lane in lanes and str(reg.get("registered_at") or "") >= str((newest.get(lane) or {}).get("registered_at") or ""):
+        if lane not in lanes:
+            continue
+        count[lane] = count.get(lane, 0) + 1
+        if str(reg.get("registered_at") or "") >= str((newest.get(lane) or {}).get("registered_at") or ""):
             newest[lane] = reg
-    out: dict[str, float] = {}
+    out: dict[str, dict] = {}
     for lane, reg in newest.items():
         t = last_progress(reg.get("log_path"))
         if t is not None:
-            out[lane] = t
+            out[lane] = {"at": t, "log": reg.get("log_path"), "pane": reg.get("pane"),
+                         "session": reg.get("session_id"), "registered_at": reg.get("registered_at"),
+                         "registrations": count[lane]}
     return out
 
 
 # ---- herdr's panes (spec 058) ------------------------------------------------------
 # Only WHERE a worker's pane is, so a lead alert can name it and the stall check can read its screen.
 # Whether an agent is working or idle is not read here: that is the agent-state file's
-# (`agent_state.py`). Read-only: `pane list` and `pane read` change nothing.
+# (`agent_state.py`, TNI spec 002 FR11). Read-only: `pane list` and `pane read` change nothing.
 
 
 def parse_herdr_pane_ids(data) -> dict[str, str]:
@@ -1156,18 +1644,32 @@ def parse_herdr_pane_ids(data) -> dict[str, str]:
     return out
 
 
+def parse_herdr_live_pane_ids(data) -> set[str]:
+    """`herdr pane list` JSON -> EVERY pane id it lists, labelled or not, agent or not: what is alive. The label map
+    above keeps one pane per label, so two live panes under one label, or an agent pane with no label, would read as
+    dead to anything that asks 'is this pane alive' of it (the context bar's footer read skips dead panes)."""
+    try:
+        panes = data["result"]["panes"]
+    except (TypeError, KeyError, IndexError):
+        return set()
+    if not isinstance(panes, list):
+        return set()
+    return {str(p["pane_id"]) for p in panes if isinstance(p, dict) and p.get("pane_id")}
+
+
 HERDR_CALLS: dict[str, Any] = {"since": time.time(), "counts": {}}
 """Every herdr process this server started, by subcommand ('pane read', 'pane list'), since it started: each one is a
 new process Defender scans, so `status` shows the count (mizar, 2026-11-15: ~51 pane reads in 70 s)."""
 
 
 def _herdr_run(args: list[str]) -> str | None:
-    exe = shutil.which("herdr")
+    exe = config.herdr_exe()     # none on an isolated run unless the run names one: a rig never reads his live panes
     if not exe:
         return None
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     sub = " ".join(str(a) for a in args[:2])
     HERDR_CALLS["counts"][sub] = HERDR_CALLS["counts"].get(sub, 0) + 1
+    loopcost.note_herdr()        # and to the loop_cost part it ran in, so `status` says who started it
     try:
         r = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=config.HERDR_STATUS_TIMEOUT_S, creationflags=flags)
@@ -1176,9 +1678,10 @@ def _herdr_run(args: list[str]) -> str | None:
     return r.stdout if r.returncode == 0 else None
 
 
-_PANES_SEEN: dict[str, Any] = {"at": 0.0, "panes": {}, "tried_at": 0.0, "ok": None}
-"""The last answer herdr gave to `pane list` (`at`, `panes`) and the last TRY (`tried_at`, `ok`), a failure included:
-every call records it, so the liaison alert loop and the server's pane refresh keep it current for free."""
+_PANES_SEEN: dict[str, Any] = {"at": 0.0, "panes": {}, "live": set(), "tried_at": 0.0, "ok": None}
+"""The last answer herdr gave to `pane list` (`at`, `panes` by label, `live` every pane id) and the last TRY
+(`tried_at`, `ok`), a failure included: every call records it, so the liaison alert loop and the server's pane refresh
+keep it current for free."""
 
 
 def herdr_panes() -> dict[str, str]:
@@ -1194,7 +1697,7 @@ def herdr_panes() -> dict[str, str]:
         _PANES_SEEN["ok"] = False          # the last good list is kept; its age says how old it is
         return {}
     got = parse_herdr_pane_ids(data)
-    _PANES_SEEN.update(at=time.time(), panes=dict(got), ok=True)
+    _PANES_SEEN.update(at=time.time(), panes=dict(got), live=parse_herdr_live_pane_ids(data), ok=True)
     return got
 
 
@@ -1205,6 +1708,13 @@ def cached_agent_panes() -> tuple[dict[str, str], float | None]:
     nothing prunes the registry (396 files on 11-15), so 'registered' read 29 agents as up (mizar, on 3ed7420)."""
     at = float(_PANES_SEEN.get("at") or 0)
     return dict(_PANES_SEEN.get("panes") or {}), (round(time.time() - at, 1) if at else None)
+
+
+def cached_live_pane_ids() -> tuple[set[str], float | None]:
+    """Every pane id herdr last listed, from the same answer as cached_agent_panes, and its age (None: never). NEVER
+    starts herdr. For 'is this registered pane alive': the label map holds one pane per label, this holds them all."""
+    at = float(_PANES_SEEN.get("at") or 0)
+    return set(_PANES_SEEN.get("live") or ()), (round(time.time() - at, 1) if at else None)
 
 
 def herdr_pane_tail(pane_id: str, lines: int = 40) -> str | None:
@@ -1237,11 +1747,8 @@ def build_board(hours: int = 24) -> dict:
             reader = READERS.get(reg.get("harness"))
             activity = (reader(reg.get("log_path"), since_utc) if reader
                         else {"error": f"no reader for harness {reg.get('harness')}"})
-            files = activity.get("files")
-            if isinstance(files, dict):
-                activity["files"] = _annotate_git(files)
             if "error" not in activity:
-                # the commits this lane made, per repo box they landed in (JJ 09-22; vela 2026-11-13)
+                # the commits this lane made, per repo box they landed in (JJ; vela)
                 activity["repo_commits"] = commits_by_repo(activity.get("commit_dirs"))
             seen[key] = activity
         lanes.append({
@@ -1251,6 +1758,11 @@ def build_board(hours: int = 24) -> dict:
             "registered": True,
             "activity": activity,
         })
+    # Git for every lane at once, one check per root per build (annotate_git_lanes), as the gatherer's board does: the
+    # parser's board is what the page draws while the gatherer is down, and it asked lane by lane.
+    acts = [a for a in seen.values() if isinstance(a.get("files"), dict)]
+    for a, files in zip(acts, annotate_git_lanes([a["files"] for a in acts]), strict=False):
+        a["files"] = files
     lanes.sort(key=lambda r: (r.get("activity", {}).get("counts", {}) or {}).get("edit", 0)
                + (r.get("activity", {}).get("counts", {}) or {}).get("write", 0), reverse=True)
     return {"window_hours": hours, "since_utc": since_utc.isoformat(timespec="seconds"),
@@ -1258,7 +1770,7 @@ def build_board(hours: int = 24) -> dict:
 
 
 # ---- hidden repos (spec 045) --------------------------------------------------
-# JJ, voice, 2026-10-13, before a public demo: the repo canvas shows every repo the agents touched,
+# JJ, voice, before a public demo: the repo canvas shows every repo the agents touched,
 # private work repos included — "just a way to ask you to clean the ribbon, say which boxes to remove.
 # Just that." A persisted set of repo names (as the box shows them) that the server drops from the
 # page's fleet payload. The board itself stays whole, so `fleet` still reports the truth and `hide`
@@ -1348,7 +1860,7 @@ def unhide_repos(names: list[str], everything: bool = False) -> dict:
 
 
 # ---- pinned repo boxes (backlog 2026-09-22, part a) ------------------------------
-# JJ, 2026-09-22: "allow me to move the repos in the canvas so that I can position them accordingly ...
+# JJ: "allow me to move the repos in the canvas so that I can position them accordingly ...
 # it doesn't make sense that the repo is so far away from that agent." He drags a box; the page posts
 # where it landed and the packer leaves it there. Kept beside hidden.json so a pin survives a reload, a
 # restart and another device, and `fleet unpin` (or a double-tap on the box) hands it back to the packer.
@@ -1437,23 +1949,250 @@ def filter_hidden(lanes: dict, hidden: list[str]) -> dict:
 
 
 _CACHE = {"ts": 0.0, "hours": None, "data": None}
+_SOURCE: dict = {"last": None, "down_until": 0.0, "error": None}
+_GDOC: dict = {"doc": None, "at": 0.0, "inflight": False}
+_GDOC_LOCK = threading.Lock()
 
 
-def board_from_source(hours: int = 24, wait: bool = True) -> dict:
-    """The board, read by this module's own session-log parser (`build_board`). `wait` is kept for callers that
-    pass it; the parser has nothing to wait on."""
-    board = build_board(hours)
-    board["source"] = "fleet"
+# HOW MANY BOARD FETCHES CAME BACK WHOLE, UNCHANGED (a 304: the held document kept) OR FAILED, since the server started
+# (status --debug `gatherer_fetches`). A whole one is read and parsed (about 11 ms of CPU at the live document's
+# 1.2 MB, measured on a made-up one); the count says how often that happens on the live server.
+_GDOC_COUNTS: dict = {"whole": 0, "delta": 0, "unchanged": 0, "failed": 0, "bytes": 0, "parse_s": 0.0}
+
+
+def gatherer_fetch_counts() -> dict:
+    """The board fetches since start, by outcome (`_GDOC_COUNTS`), a copy; `boards`, the boards by the path that made
+    them (`_BOARD_PATHS`): a fetch nobody's board uses is the waste this shows."""
+    with _GDOC_LOCK:
+        return {**_GDOC_COUNTS, "boards": dict(_BOARD_PATHS)}
+
+
+# WHICH PATH MADE EACH BOARD (gatherer_board's, built or reused, or fleet.py's parser), since start. With no page open
+# every board came from the parser while the gatherer was fetched every tick, and nothing said so.
+_BOARD_PATHS: dict = {"gatherer_built": 0, "gatherer_reused": 0, "parser": 0}
+
+
+def _count_board(path: str) -> None:
+    with _GDOC_LOCK:
+        _BOARD_PATHS[path] = _BOARD_PATHS.get(path, 0) + 1
+
+
+def _fetch_gatherer_doc() -> None:
+    """One bounded fetch of `/entities` into `_GDOC` (the last good document), or a back-off and its reason. The fetch
+    names the document already held (`held`): a gatherer that has published nothing since answers "unchanged" and the
+    held one is kept, fresh again, with nothing read or parsed (gatherer_board.fetch_entities).
+    IT ENDS INTO THE STATE IT STARTED FOR, read once at its start: a fetch that outlives the server state it was asked for
+    (a test's fresh server, each test) never hands the next one a document it didn't fetch."""
+    from . import gatherer_board
+    gdoc, source, first, counts = _GDOC, _SOURCE, _GDOC_FIRST, _GDOC_COUNTS
+    held = gdoc["doc"]
+    last = gatherer_board.LAST_FETCH
+    last.update(kind=None, bytes=0, parse_s=0.0)
+    try:
+        doc = gatherer_board.fetch_entities(held=held)
+        with _GDOC_LOCK:
+            gdoc.update(doc=doc, at=time.time())
+            source["error"] = None
+            # (what the fetch says it was; a fetch that doesn't say, a test's stand-in, by whether held came back)
+            kind = last.get("kind") or ("unchanged" if held is not None and doc is held else "whole")
+            counts[kind] += 1
+            counts["bytes"] += int(last.get("bytes") or 0)
+            counts["parse_s"] += float(last.get("parse_s") or 0.0)
+    except Exception as exc:   # down, hung, slow, or a document this can't read
+        with _GDOC_LOCK:
+            source.update(down_until=time.time() + config.GATHERER_RETRY_S, error=f"{type(exc).__name__}: {exc}")
+            counts["failed"] += 1
+    finally:
+        gdoc["inflight"] = False
+        first.set()
+
+
+_GDOC_FIRST = threading.Event()
+"""Set once the server's FIRST gatherer fetch has ended, either way. Until then a board waits for that fetch rather than
+running fleet.py's parser cold: the cold parse measured 43.6 s over 427 registrations, and the page's
+ready frame awaits the board, so after a restart his cards stayed empty about 40 s while the gatherer answered in
+0.07 s. JJ: "The agent cards took a while to load ... I had to restart the UI." Bounded by the fetch's own
+deadline (GATHERER_TIMEOUT_S), so a gatherer down at start costs at most that once."""
+
+
+def warm_gatherer_doc() -> None:
+    """Start the first gatherer fetch now (serve start), so the first page's board finds a document waiting."""
+    _gatherer_doc(False)
+
+
+_GDOC_WAKE = threading.Event()
+_GDOC_WORKER: dict = {"thread": None}
+_GDOC_WORKER_LOCK = threading.Lock()
+
+
+def _gatherer_worker() -> None:
+    """THE ONE FETCH THREAD, for the server's life: it sleeps until a push finds the document due, then fetches. A thread
+    started per fetch was about 27 a minute while a page was open; a start costs little CPU, but each short thread's CPU
+    was counted only among ended threads, so the fetch's own cost could not be read by name (scripts/threadcpu.py)."""
+    # (its wake and its slot, read once at its start, as a fetch reads its state: a thread replaced mid-fetch still hears
+    # its own wake, and leaves on it)
+    wake, slot = _GDOC_WAKE, _GDOC_WORKER
+    while True:
+        wake.wait()
+        # (a thread no longer the registered one leaves, and leaves the wake for the one that is: never two fetching)
+        if slot["thread"] is not threading.current_thread():
+            return
+        wake.clear()
+        _fetch_gatherer_doc()
+
+
+def _wake_gatherer_worker() -> None:
+    """Hand one fetch to the fetch thread, starting it first if it isn't running (the first fetch, or one that died)."""
+    with _GDOC_WORKER_LOCK:
+        t = _GDOC_WORKER["thread"]
+        if t is None or not t.is_alive():
+            t = threading.Thread(target=_gatherer_worker, name="gatherer-fetch", daemon=True)
+            _GDOC_WORKER["thread"] = t
+            t.start()
+    _GDOC_WAKE.set()
+
+
+def _gatherer_doc(wait: bool, period_s: float = 0.0) -> tuple[dict | None, str | None]:
+    """The gatherer's document to draw, or (None, why not).
+
+    `wait=False` (the server's push) NEVER waits on the gatherer: a fetch runs on the one fetch thread
+    (`_gatherer_worker`), at most one at a time, and the board draws the last good document while it is under
+    GATHERER_STALE_S old. A slow gatherer (one byte
+    a second froze the push for 45 s) costs a thread, not the push. `wait=True` (the CLI, one shot) fetches when
+    it has nothing fresh, bounded by the fetch's total deadline.
+
+    A READER THAT ASKS EVERY `period_s` ACCEPTS A DOCUMENT UP TO ITS OWN PERIOD OLDER (`period_s` + GATHERER_STALE_S).
+    Its own read is what wakes the fetch, so the newest document it can ever find is the one fetched just after its
+    last read, one period ago. The alert tick asks every LIAISON_ALERT_TICK_S with no page open: under the fixed limit
+    every one of its boards fell to fleet.py's parser, and every fetch it woke went unused."""
+    now = time.time()
+    with _GDOC_LOCK:
+        doc, age = _GDOC["doc"], now - _GDOC["at"]
+        due = age >= config.GATHERER_REFRESH_S and not _GDOC["inflight"] and now >= _SOURCE["down_until"]
+        if due:
+            _GDOC["inflight"] = True
+    if due and wait:
+        _fetch_gatherer_doc()
+        with _GDOC_LOCK:
+            doc, age = _GDOC["doc"], time.time() - _GDOC["at"]
+    elif due:
+        _wake_gatherer_worker()
+    if doc is None and not _GDOC_FIRST.is_set() and not _SOURCE["error"]:
+        # A fresh server: no document only because the first fetch hasn't ended. Wait for it (the fetch's own
+        # deadline, plus a little) instead of falling to the cold parser; see _GDOC_FIRST.
+        _GDOC_FIRST.wait(config.GATHERER_TIMEOUT_S + 0.5)
+        with _GDOC_LOCK:
+            doc, age = _GDOC["doc"], time.time() - _GDOC["at"]
+    if doc is not None and age <= config.GATHERER_STALE_S + max(0.0, period_s):
+        return doc, None
+    if _SOURCE["error"]:
+        return None, _SOURCE["error"]
+    return None, ("no document from the gatherer yet" if doc is None
+                  else f"the gatherer's last document is {age:.0f} s old")
+
+
+# THE BOARD BUILT FROM AN UNCHANGED GATHERER DOCUMENT IS KEPT, NOT REBUILT. With no page open the alert tick builds the
+# board itself every 16 s, past cached_board's 1 s TTL, and each build maps the whole document onto the registry and
+# runs git for every repo root (alert.board_build: 10.8 s of CPU in 15 min on the live server, 0.19 s a build), while
+# the document itself came back "unchanged" (a 304). So the built board is kept with what it was built from: the
+# document (its seq and t), the registry's records, the ended-runs ring and the window. Git and the window's cutoff can
+# move with none of those (a commit made by hand, the clock), so a kept board is reused for BOARD_REUSE_MAX_S at most.
+# A reused board gets the clock's fields anew (`server_epoch`, `generated`, `since_utc`) on a board of the caller's own
+# (its own top-level dict and lanes list); the lane rows are shared read-only, as cached_board already hands one board
+# to all its readers. A deep copy was measured at 54 ms a call on a board of the live size (35 lanes x 200 files),
+# over a quarter of the build it saves. Ages are read from the boards' absolute times, so they keep advancing.
+_BUILT: dict = {"key": None, "at": 0.0, "board": None}
+_BUILT_LOCK = threading.Lock()
+
+
+def _built_key(doc: dict, registry: list, ended, hours: float) -> tuple:
+    """What a gatherer board is built from, as a comparable value. PURE."""
+    last = ended[-1] if len(ended) else None
+    return (doc.get("seq"), doc.get("t"), json.dumps(registry, sort_keys=True, default=str),
+            len(ended), id(last), (last or {}).get("t") if isinstance(last, dict) else None, hours)
+
+
+def _reused_board(key: tuple, now: float) -> dict | None:
+    """The kept board, as of `now`, when it was built from `key` under BOARD_REUSE_MAX_S ago; else None."""
+    with _BUILT_LOCK:
+        if _BUILT["board"] is None or _BUILT["key"] != key or now - _BUILT["at"] >= config.BOARD_REUSE_MAX_S:
+            return None
+        kept = _BUILT["board"]
+    board = {**kept, "lanes": list(kept.get("lanes") or [])}
+    hours = float(board.get("window_hours") or 0)
+    board["server_epoch"] = now
+    board["generated"] = _now_iso()
+    board["since_utc"] = (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+                          + dt.timedelta(seconds=now - hours * 3600)).isoformat(timespec="seconds")
     return board
 
-def cached_board(hours: int = 24, ttl: float = 1.0, wait: bool = True) -> dict:
+
+def board_from_source(hours: int = 24, wait: bool = True, period_s: float = 0.0) -> dict:
+    """The board from `config.fleet_source()` (TNI spec 005 stage 2, "migrate").
+
+    `gatherer`: the gatherer's `/entities`, mapped onto the registry's lanes (`gatherer_board.build_board`), sub-agents
+    included, in `build_board`'s shape. While it can't be read, fleet.py's own parser (`build_board`), and the board
+    says `source: fleet` and why (`fallback`); see `_gatherer_doc` for `wait`. `fleet`: the parser.
+
+    The gatherer's totals cover its own window (`window_s`, 24 h) and nothing else: their counts can't be cut to a
+    shorter window, nor stretched to a longer one. Asked for another window, the board is an error naming the one it
+    can give (`invalid_input`), never the 24-hour counts under another label.
+
+    `period_s`: how often the caller asks (see `_gatherer_doc`). Each board counts the path that made it in
+    `_BOARD_PATHS` (status --debug `gatherer_fetches.boards`): the gatherer's built or reused, or the parser's."""
+    now = time.time()
+    fell = None
+    if config.fleet_source() == "gatherer":
+        doc, fell = _gatherer_doc(wait, period_s)
+        if doc is not None:
+            from . import gatherer_board
+            window_h = float(doc.get("window_s") or 0) / 3600
+            if window_h and abs(window_h - hours) > 1e-9:
+                return {"error": f"the gatherer's totals cover the last {window_h:g} h, so it can't give {hours:g} h",
+                        "code": "invalid_input",
+                        "remedy": f"command-bridge fleet --hours {window_h:g}   (or, for fleet.py's own reading of "
+                                  f"{hours:g} h: COMMAND_BRIDGE_FLEET_SOURCE=fleet command-bridge fleet --hours {hours:g})",
+                        "source": "gatherer", "window_hours": hours, "server_epoch": now, "lanes": []}
+            try:
+                registry = _load_registry()
+                key = _built_key(doc, registry, gatherer_board.STREAM.ended, hours)
+                board = _reused_board(key, now)
+                path = "gatherer_reused"
+                if board is None:
+                    # (the period only when set: a reader without one builds exactly as before)
+                    board = (gatherer_board.build_board(doc, registry, now, hours, period_s=period_s) if period_s
+                             else gatherer_board.build_board(doc, registry, now, hours))
+                    path = "gatherer_built"
+                    with _BUILT_LOCK:
+                        _BUILT.update(key=key, at=now, board={**board, "lanes": list(board.get("lanes") or [])})
+                _count_board(path)
+                _SOURCE["last"] = "gatherer"
+                return board
+            except Exception as exc:   # a document this can't read: the board still draws
+                fell = f"{type(exc).__name__}: {exc}"
+    if _SOURCE["last"] == "gatherer":
+        # Back on the parser after serving from the gatherer: reseed from each log's tail, rather than reading
+        # everything appended since the parser last ran (hours of logs, measured 42 s for a whole re-read).
+        with _LOG_LOCK:
+            _LOG_STATE.clear()
+    _SOURCE["last"] = "fleet"
+    board = build_board(hours)
+    _count_board("parser")
+    board["source"] = "fleet"
+    if fell:
+        board["fallback"] = fell
+    return board
+
+
+def cached_board(hours: int = 24, ttl: float = 1.0, wait: bool = True, period_s: float = 0.0) -> dict:
     """`board_from_source` behind a short TTL, so a ~1s poll and several near-simultaneous readers do not
     each re-run the git + log pass. Incremental tailing makes the uncached call cheap too (measured
-    42s full re-read -> ~0.1s tail); this just collapses a burst. The server's push passes `wait=False`."""
+    42s full re-read -> ~0.1s tail); this just collapses a burst. The server's push passes `wait=False`;
+    `period_s`, how often the caller asks (`_gatherer_doc`)."""
     now = time.time()
     if _CACHE["data"] is not None and _CACHE["hours"] == hours and (now - _CACHE["ts"]) < ttl:
         return _CACHE["data"]
-    data = board_from_source(hours, wait)
+    data = board_from_source(hours, wait, period_s)
     _CACHE.update(ts=now, hours=hours, data=data)
     return data
 

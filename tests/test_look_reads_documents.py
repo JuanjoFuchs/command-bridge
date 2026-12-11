@@ -1,6 +1,6 @@
 """`point --look` on a document lands at READING zoom, not at a whole-card overview too small to read.
 
-JJ, 2026-10-23 11:27, looking at a ~80-line markdown handoff after `point --look`: "It's too small to
+JJ, looking at a ~80-line markdown handoff after `point --look`: "It's too small to
 read and it's not making use of the full width available in the canvas. Why? I don't want you to trim
 text. I want you to make full use of the available width." Then: "mainly with the line breaks."
 
@@ -29,11 +29,12 @@ from pathlib import Path
 
 import pytest
 
-from command_bridge import cli, config
+from command_bridge import browser_low, cli, config
 from command_bridge.canvas import aio
 from command_bridge.canvas import folder as fs
 from command_bridge.canvas import server as canvas
 from command_bridge.canvas.watcher import SETTLE, Watcher
+from tests.no_chromium import no_chromium
 
 pw = pytest.importorskip("playwright.sync_api")
 
@@ -134,9 +135,9 @@ def board(server_url, tmp_path, monkeypatch):
     canvas.set_live(LANE)
     with pw.sync_playwright() as p:
         try:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         page = browser.new_page(viewport=VIEW)
         b = Board(root, page, server_url)
         b.write("handoff", handoff_doc(), "md")

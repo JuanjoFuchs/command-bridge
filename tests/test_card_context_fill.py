@@ -1,6 +1,6 @@
 """Each agent card shows how full its context window is.
 
-JJ, 2026-10-16 (by voice from the car): *"something for our backlog in Command Bridge. I need to see in
+JJ (by voice from the car): *"something for our backlog in Command Bridge. I need to see in
 each agent's context window."* View (1) of two (the second, which documents are in it, comes later).
 
 USED is objective: the last main-chain assistant message's usage in the lane's own session log (input +
@@ -14,6 +14,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -92,8 +93,60 @@ def test_a_hidden_footer_keeps_the_last_limit(monkeypatch):
     screens = iter(["  Opus 5.5  medium  ▓▓░░ 300k/1000k", "  Showing detailed transcript · ctrl+o"])
     read = lambda pane: next(screens)   # noqa: E731
     assert context_fill._limit_for("wA:p9", read) == 1_000_000
-    clock[0] += context_fill.LIMIT_TTL_S + 1
+    clock[0] += context_fill.LIMIT_NET_S + 1
     assert context_fill._limit_for("wA:p9", read) == 1_000_000
+
+
+def _counting(clock, monkeypatch, screens):
+    context_fill._limit_cache.clear()
+    monkeypatch.setattr(context_fill.time, "monotonic", lambda: clock[0])
+    reads = []
+
+    def read(pane):
+        reads.append(pane)
+        return screens[min(len(reads), len(screens)) - 1]
+    return read, reads
+
+
+def test_a_footer_is_read_once_per_model_not_once_a_minute(monkeypatch):
+    """A herdr process a minute for each of his 31 registered lanes was the board's footer read (status herdr_calls):
+    the limit changes only with the model, so the same model is not read again until the net."""
+    clock = [1000.0]
+    read, reads = _counting(clock, monkeypatch, ["  Opus 5.5  medium  ▓▓ 300k/1000k"])
+    for _ in range(30):
+        assert context_fill._limit_for("wA:p9", read, "claude-opus-5-5") == 1_000_000
+        clock[0] += 59
+    assert len(reads) == 1, "one read in half an hour of pushes"
+    clock[0] += context_fill.LIMIT_NET_S
+    context_fill._limit_for("wA:p9", read, "claude-opus-5-5")
+    assert len(reads) == 2, "the net reads it again"
+
+
+def test_a_model_switch_rereads_the_footer_at_once(monkeypatch):
+    clock = [1000.0]
+    read, reads = _counting(clock, monkeypatch, ["  Opus 5.5  medium  ▓▓ 300k/1000k", "  Sonnet 5.5  ▓▓ 90k/200k"])
+    assert context_fill._limit_for("wA:p9", read, "claude-opus-5-5") == 1_000_000
+    clock[0] += 1
+    assert context_fill._limit_for("wA:p9", read, "claude-sonnet-5-5") == 200_000
+    assert len(reads) == 2
+
+
+def test_another_model_s_limit_is_never_kept(monkeypatch):
+    """A hidden footer keeps the last limit for the SAME model only: after a switch, the old model's window is wrong."""
+    clock = [1000.0]
+    read, _ = _counting(clock, monkeypatch, ["  Opus 5.5  medium  ▓▓ 300k/1000k", "  Showing detailed transcript"])
+    assert context_fill._limit_for("wA:p9", read, "claude-opus-5-5") == 1_000_000
+    assert context_fill._limit_for("wA:p9", read, "claude-sonnet-5-5") is None
+
+
+def test_a_footer_not_found_is_tried_again_after_a_minute_not_every_push(monkeypatch):
+    clock = [1000.0]
+    read, reads = _counting(clock, monkeypatch, ["  Showing detailed transcript", "  Opus 5.5  ▓▓ 300k/1000k"])
+    assert context_fill._limit_for("wA:p9", read, "claude-opus-5-5") is None
+    clock[0] += 2.5
+    assert context_fill._limit_for("wA:p9", read, "claude-opus-5-5") is None and len(reads) == 1
+    clock[0] += context_fill.LIMIT_TTL_S
+    assert context_fill._limit_for("wA:p9", read, "claude-opus-5-5") == 1_000_000 and len(reads) == 2
 
 
 def test_no_usage_is_no_reading():
@@ -161,6 +214,70 @@ def test_each_lane_gets_the_reading_from_its_freshest_log(tmp_path, monkeypatch)
     assert got == {"vela": {"used": 300_001, "limit": 1_000_000, "pct": 30, "level": "ok"}}
 
 
+# ------------------------------------------------------------------------- only LIVE panes are read
+# The registry is never pruned, so many registered lanes point at panes herdr no longer lists; a dead pane shows
+# no footer, so each was tried again every LIMIT_TTL_S, a herdr process a minute per dead pane.
+
+def _two_lanes(tmp_path):
+    return [_lane(tmp_path, "vela", "claude-opus-5-5"), _lane(tmp_path, "gone", "claude-opus-5-5")]
+
+
+def test_a_pane_herdr_no_longer_lists_is_never_read(tmp_path, monkeypatch):
+    monkeypatch.delenv("COMMAND_BRIDGE_CONTEXT_WINDOWS", raising=False)
+    context_fill._limit_cache.clear()
+    clock = [1000.0]
+    monkeypatch.setattr(context_fill.time, "monotonic", lambda: clock[0])
+    reads = []
+    read = lambda pane: reads.append(pane) or "  Opus 5.5  ▓▓ 300k/1000k"   # noqa: E731
+    got: dict = {}
+    for _ in range(5):                                   # five minutes of pushes, past every retry
+        got = context_fill.for_lanes(_two_lanes(tmp_path), read, {"wA:vela"})
+        clock[0] += context_fill.LIMIT_TTL_S + 1
+    assert "wA:gone" not in reads, "a dead pane's footer is never read"
+    assert reads == ["wA:vela"], "the live pane is read, once for its model"
+    assert got["gone"]["limit"] == 1_000_000, "the dead lane's card still gets the model map's limit"
+
+
+def test_with_no_pane_list_every_registered_pane_is_read(tmp_path, monkeypatch):
+    """None is 'not known', not 'none live': the cut needs the list, and without it nothing changes."""
+    context_fill._limit_cache.clear()
+    reads = []
+    read = lambda pane: reads.append(pane) or "  Opus 5.5  ▓▓ 300k/1000k"   # noqa: E731
+    context_fill.for_lanes(_two_lanes(tmp_path), read, None)
+    assert sorted(reads) == ["wA:gone", "wA:vela"]
+
+
+@pytest.mark.parametrize("age,expected", [(5.0, {"wA:vela"}), (config.PANES_STALE_S + 1, None), (None, None)])
+def test_the_board_passes_herdr_s_live_panes_only_while_the_list_is_fresh(monkeypatch, age, expected):
+    from command_bridge import fleet
+    seen = {}
+    monkeypatch.setattr(fleet, "cached_live_pane_ids", lambda: ({"wA:vela"}, age))
+    monkeypatch.setattr(fleet, "_load_registry", lambda: [])
+    monkeypatch.setattr(context_fill, "for_lanes",
+                        lambda reg, read, live=None, fresh=None: seen.update(live=live) or {})
+    server._lane_context()
+    assert seen == {"live": expected}
+
+
+def test_every_pane_herdr_lists_is_live_not_one_per_label(monkeypatch):
+    """The label map keeps one pane per label: a second live pane under the same label, or an agent pane with no
+    label, is still alive, and its footer is still read."""
+    from command_bridge import fleet
+    listing = {"result": {"panes": [
+        {"pane_id": "wE:p1", "label": "vela", "agent": "claude"},
+        {"pane_id": "wE:p2", "label": "vela", "agent": "claude"},     # a relaunch beside the old one
+        {"pane_id": "wE:p3", "agent": "claude"},                       # no label
+        {"pane_id": "wD:p1"}]}}
+    monkeypatch.setattr(fleet, "_PANES_SEEN", {"at": 0.0, "panes": {}, "live": set(), "tried_at": 0.0, "ok": None})
+    monkeypatch.setattr(fleet, "_herdr_run", lambda args: json.dumps(listing))
+    assert fleet.herdr_panes() == {"vela": "wE:p1"}, "the label map is unchanged"
+    ids, age = fleet.cached_live_pane_ids()
+    assert ids == {"wE:p1", "wE:p2", "wE:p3", "wD:p1"} and age is not None
+    monkeypatch.setattr(fleet, "_herdr_run", lambda args: None)        # herdr fails: the last good list is kept
+    fleet.herdr_panes()
+    assert fleet.cached_live_pane_ids()[0] == {"wE:p1", "wE:p2", "wE:p3", "wD:p1"}
+
+
 # ------------------------------------------------------------------------- LIMIT, from the model id
 # mizar's slot, 2026-11-13: every real pane runs the verbose transcript view, so there is no status-bar footer
 # and no lane ever got a percent. The model id in the log, mapped to its window by a setting he owns, is the
@@ -190,6 +307,23 @@ def test_the_footer_wins_over_the_model_map(tmp_path, monkeypatch):
     assert got["vela"]["limit"] == 200_000
 
 
+def test_the_board_rereads_a_footer_when_the_log_s_model_changes(tmp_path, monkeypatch):
+    monkeypatch.delenv("COMMAND_BRIDGE_CONTEXT_WINDOWS", raising=False)
+    context_fill._limit_cache.clear()
+    context_fill._used_cache.clear()
+    reads = []
+    bars = {"claude-opus-5-5": "  Opus 5.5  ▓▓ 100k/1000k", "claude-sonnet-5-5": "  Sonnet 5.5  ▓▓ 100k/200k"}
+    model = ["claude-opus-5-5"]
+    read = lambda pane: reads.append(pane) or bars[model[0]]   # noqa: E731
+    assert context_fill.for_lanes([_lane(tmp_path, "vela", "claude-opus-5-5")], read)["vela"]["limit"] == 1_000_000
+    assert context_fill.for_lanes([_lane(tmp_path, "vela", "claude-opus-5-5")], read)["vela"]["limit"] == 1_000_000
+    assert len(reads) == 1, "the same model: no second read"
+    model[0] = "claude-sonnet-5-5"
+    reg = _lane(tmp_path, "vela", "claude-sonnet-5-5")
+    os.utime(reg["log_path"], (time.time() + 5, time.time() + 5))    # the log moved on
+    assert context_fill.for_lanes([reg], read)["vela"]["limit"] == 200_000 and len(reads) == 2
+
+
 def test_an_unmapped_model_is_tokens_only(tmp_path, monkeypatch):
     monkeypatch.delenv("COMMAND_BRIDGE_CONTEXT_WINDOWS", raising=False)
     context_fill._limit_cache.clear()
@@ -213,7 +347,7 @@ def test_the_activity_push_carries_it(monkeypatch):
         "server_epoch": 1.0, "lanes": [{"lane": "vela", "activity": {"last_activity_epoch": 1}}]})
     monkeypatch.setattr(fleet, "retain_since", lambda *a, **k: 0.0)
     monkeypatch.setattr(server, "_canvas_frame_lanes", lambda session=None: set())
-    monkeypatch.setattr(server, "_lane_context", lambda: {"vela": {"used": 5, "limit": 10, "pct": 50,
+    monkeypatch.setattr(server, "_lane_context", lambda logs=None: {"vela": {"used": 5, "limit": 10, "pct": 50,
                                                                   "level": "ok"}})
     out = server._fleet_activity("main")
     assert out["lanes"]["vela"]["context"] == {"used": 5, "limit": 10, "pct": 50, "level": "ok"}
@@ -236,7 +370,7 @@ def test_the_card_text_is_a_percent_or_tokens():
     js = _block(INDEX, "function contextView(") + "\nconsole.log(JSON.stringify(["
     js += "contextView({used: 490000, limit: 1000000, pct: 49, level: 'ok'}),"
     js += "contextView({used: 489000}), contextView(null), contextView({used: 1200})]));"
-    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     assert out[0] == {"text": "49%", "pct": 49, "level": "ok", "title": "context 490k of 1000k (49%)"}
     assert out[1] == {"text": "489k", "pct": None, "level": "ok", "title": "context 489k used (limit unknown)"}
     assert out[2] is None
@@ -247,6 +381,13 @@ def test_the_card_paints_it():
     assert "contextView(" in INDEX and "ctxbar" in INDEX
     painter = INDEX[INDEX.index('nm.className = "nm";'):]
     assert "paintContext(" in painter[:3000]
+
+
+def test_the_bar_is_always_the_lane_hue():
+    """The bar's colour is the agent's, at every fill level: no CSS rule may recolour it by its level."""
+    import re
+    assert re.search(r"\.ctxbar\s*\{[^}]*background:var\(--lane-c\)", INDEX)
+    assert not re.search(r"\.ctxbar\[data-level", INDEX), "a level-specific ctxbar rule recolours the bar"
 
 
 # A fake DOM just big enough for the painter: what it appends, where, with which class and level.
@@ -261,7 +402,7 @@ const dump = (el) => ({cls: el.className, text: el.textContent, level: el.datase
 
 @needs_node
 def test_paint_context_draws_the_bar_and_puts_the_number_only_in_the_hover():
-    """JJ 15:39:49, 2026-11-13: "I don't like the percentage, I just like the bars." The bar along the card's
+    """JJ: "I don't like the percentage, I just like the bars." The bar along the card's
     bottom edge stays; no figure is written on the card; the reading is the card's hover title."""
     js = _FAKE_DOM + _block(INDEX, "function contextView(") + "\n" + _block(INDEX, "function paintContext(")
     js += """
@@ -275,7 +416,7 @@ paintContext(tcard, {used: 508883});
 console.log(JSON.stringify({card: card.kids.map(dump), title: card.title, got: got && got.title,
   none, bare: bare.kids.length, bareTitle: bare.title, tok: tcard.kids.length, tokTitle: tcard.title}));
 """
-    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     assert out["card"] == [{"cls": "ctxbar", "text": "", "level": "warn", "title": "", "ctx": "66%"}], \
         "the bar and nothing else: no figure on the card"
     assert out["title"] == "vela · working · context 656k of 1000k (66%)", "the number is in the hover"
@@ -294,7 +435,7 @@ def test_no_card_writes_the_figure():
 
 
 def test_a_worker_card_shows_it_too():
-    """JJ 15:15:07, 2026-11-13, on the live page in liaison mode: "why is it not there for the rest of
+    """JJ, on the live page in liaison mode: "why is it not there for the rest of
     agents?" Every lane but magnus draws as a worker chip (spec 038), and the chip's branch returned before
     the context was painted. magnus 15:15:12: "fix so every agent's card shows it". Mutation: drop the call
     from the worker branch and this goes red."""

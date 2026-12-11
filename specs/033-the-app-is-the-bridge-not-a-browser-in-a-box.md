@@ -11,7 +11,7 @@ blocks: []
 
 ## Overview
 
-Spec 032 put the whole page in the app. JJ used 0.3.0 on his phone on 2026-10-09 and listed what still
+Spec 032 put the whole page in the app. JJ used 0.3.0 on his phone and listed what still
 reads as a browser page in a wrapper rather than the bridge itself:
 
 1. **His wave never moves.** The live lane's waveform follows the page's own microphone level and

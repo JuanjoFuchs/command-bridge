@@ -1,6 +1,6 @@
 """The last words of a long turn are kept (spec 027).
 
-JJ, 2026-10-08: "It was not split. The next turn was me repeating the part that got clipped." The tail
+JJ: "It was not split. The next turn was me repeating the part that got clipped." The tail
 of a long turn (his last words plus the closing silence) was gated on whole-buffer energy, so a short
 ending averaged with seconds of silence was dropped without being decoded.
 

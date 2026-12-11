@@ -1,6 +1,6 @@
 """The canvas archive runs on its own at every serve start: no schedule, no agent, never in serving's way.
 
-JJ, 2026-11-18 12:39:04-14 (via magnus): *"I think we should run it on startup."* · *"something that Command Bridge should
+JJ: *"I think we should run it on startup."* · *"something that Command Bridge should
 just run as part of its startup procedures, without the need for an agent to spend inference on it."* vela, 12:41: code,
 no schtasks, never blocks serving, stamp what it archived.
 

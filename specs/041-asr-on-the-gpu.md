@@ -11,7 +11,7 @@ blocks: []
 
 ## Overview
 
-JJ, 2026-10-09: *"right now the speech to text is slow ... if we move it to the GPU, I'd be looking for
+JJ: *"right now the speech to text is slow ... if we move it to the GPU, I'd be looking for
 something that transcribes faster ... Can we make it faster now?"* Stage 2 of
 Command Bridge STT - GPU and Accuracy Research. Goal: less time from the end of his speech to the
 final turn text, with no accuracy loss.

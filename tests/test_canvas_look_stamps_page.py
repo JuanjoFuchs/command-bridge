@@ -14,9 +14,10 @@ import time
 
 import pytest
 
-from command_bridge import timing
+from command_bridge import browser_low, timing
 from command_bridge.canvas import aio
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 pw = pytest.importorskip("playwright.sync_api")
 LANE = "_look_page"
@@ -55,9 +56,9 @@ def page(page_url):
     assert code == 200, body
     with pw.sync_playwright() as p:
         try:
-            b = p.chromium.launch()
+            b = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         pg = b.new_page(viewport={"width": 1280, "height": 800})
         pg.goto(page_url)
         pg.wait_for_function("() => { const c = document.querySelector('[data-frame=\"here\"]');"
@@ -92,33 +93,58 @@ def outcome_for(at, timeout_s=8.0):
     return []
 
 
+def outcomes_until(at, n, timeout_s=9.0):
+    """A look that waits reports `waiting` at once (the page got it: `canvas.not_landed`), then how it ended: wait
+    for both, in order."""
+    end = time.monotonic() + timeout_s
+    got = []
+    while time.monotonic() < end:
+        got = [r for r in rows("canvas_look_outcome") if r.get("at") == at]
+        if len(got) >= n:
+            return got
+        time.sleep(0.1)
+    return got
+
+
+def once(at, n=1, timeout_s=9.0):
+    """`n` reports for this look, and still `n` a second later: ONCE is the claim, and a helper that returns the moment
+    it has n rows can't see a second report (mizar)."""
+    got = outcomes_until(at, n, timeout_s)
+    assert len(got) == n, got
+    time.sleep(1.0)
+    again = [r for r in rows("canvas_look_outcome") if r.get("at") == at]
+    assert len(again) == n, ("reported more than once", again)
+    return got
+
+
 def test_each_outcome_kind_is_reported_once_by_a_real_page(page):
-    # framed: a look at a frame that is on the page
+    # framed: a look at a frame that is on the page, then where the camera stopped (test_look_landed.py)
     at = send("look", id="here", all=False)
-    got = outcome_for(at)
-    assert [g["outcome"] for g in got] == ["framed"], got
+    got = once(at, 2)
+    assert [g["outcome"] for g in got] == ["framed", "landed"], got
     assert got[0]["visible"] is True and got[0]["shown"] is True and got[0]["page_age_s"] >= 0
+    assert got[1]["in_view"] is True and got[1]["seen"] == 1, got
 
     # framed, whole lane
     at = send("look", id="", all=True)
-    got = outcome_for(at)
+    got = once(at)
     assert [(g["outcome"], g.get("whole")) for g in got] == [("framed", True)], got
 
-    # expired: a frame that never comes (LOOK_WAIT_MS is 5 s), found false
+    # expired: a frame that never comes (LOOK_WAIT_MS is 5 s), found false; `waiting` first
     at = send("point", selector="never-made", look=True, zoom=False)
-    got = outcome_for(at, timeout_s=9)
-    assert [(g["outcome"], g.get("found")) for g in got] == [("expired", False)], got
+    got = once(at, 2)
+    assert [(g["outcome"], g.get("found")) for g in got] == [("waiting", None), ("expired", False)], got
 
-    # superseded: waiting on a frame not drawn yet, then a newer look replaces it
+    # superseded: waiting on a frame not drawn yet, then a newer look replaces it; `waiting` first
     at_old = send("point", selector="later", look=True, zoom=False)
     page.wait_for_timeout(300)
     at_new = send("look", id="here", all=False)
-    assert [g["outcome"] for g in outcome_for(at_old)] == ["superseded"]
-    assert [g["outcome"] for g in outcome_for(at_new)] == ["framed"]
+    assert [g["outcome"] for g in once(at_old, 2)] == ["waiting", "superseded"]
+    assert [g["outcome"] for g in once(at_new, 2)] == ["framed", "landed"]
 
     # other_lane: a look for a lane this page is not on
     canvas._publish(canvas.state(), "look", {"id": "here", "all": False, "lane": "someone-else", "at": 1.5})
-    got = outcome_for(1.5)
+    got = once(1.5)
     assert [g["outcome"] for g in got] == ["other_lane"], got
 
     # parked_hidden, then the same request re-run as `shown` once the canvas is visible again
@@ -128,11 +154,9 @@ def test_each_outcome_kind_is_reported_once_by_a_real_page(page):
     got = outcome_for(at)
     assert [g["outcome"] for g in got] == ["parked_hidden"], got
     page.evaluate("() => { document.getElementById('view').style.width = ''; }")
-    end = time.monotonic() + 8
-    while time.monotonic() < end and len(outcome_for(at, 0.1)) < 2:
-        time.sleep(0.1)
-    got = outcome_for(at)
-    assert [(g["outcome"], g["kind"]) for g in got] == [("parked_hidden", "look"), ("framed", "shown")], got
+    got = once(at, 3)
+    assert [(g["outcome"], g["kind"]) for g in got] == [("parked_hidden", "look"), ("framed", "shown"),
+                                                        ("landed", "shown")], got
 
     # every look the server sent was stamped sent, with the page that got it
     sent = {r["at"]: r for r in rows("canvas_look_sent")}

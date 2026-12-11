@@ -1,6 +1,6 @@
 """The pre-speech grace counts his silence from his LAST SPEECH, not from the moment a clip is ready.
 
-JJ, 2026-10-07: *"What do you mean deliberate pause? I don't want to have a deliberate pause."*
+JJ: *"What do you mean deliberate pause? I don't want to have a deliberate pause."*
 The grace (`SPEAK_GRACE_S`, 0.8 s) exists so a mid-sentence pause is not talked over. But a reply
 is ready seconds after his turn closed, so a fresh 0.8 s wait on every clip was pure latency:
 `held_for` read 0.9 on clean replies where he had been quiet for five seconds.

@@ -30,7 +30,7 @@ def _run(body):
     js = "\n".join(_js_function(UI, n) for n in ("teamParents", "liaisonGroups", "liaisonTree", "wvTree",
                                                  "wvGeom", "wvBandOrder", "wvRoute", "crewOrder")) \
         + "\nconst F = {};\nlet liaisonTeams = {};\n" + body
-    return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
 
 TWO_LEADS = {"magnus": ["rigel", "dexter", "bellatrix"], "phoenix": ["atlas", "vega"]}
@@ -84,7 +84,7 @@ def test_describe_names_the_page_event():                              # AC3
 
 
 # ------------------------------------------------------------------ teams: a worker leading workers
-# JJ, 2026-10-27 10:48: "Mira should be under Phoenix" · 10:49: "Phoenix controls Mira". Phoenix is not
+# JJ: "Mira should be under Phoenix" · "Phoenix controls Mira". Phoenix is not
 # promoted (10-26 16:29: "it is under Magnus"), so it stays a worker under magnus, its team one deeper.
 
 TEAM_LANES = ["magnus", "rigel", "phoenix", "mira", "nova", "dexter"]
@@ -141,8 +141,8 @@ def test_a_team_whose_lead_is_absent_falls_back_under_the_liaison():
 
 
 # ------------------------------------------------------------------ the phone: dots in the top bar
-# JJ, 2026-10-28 10:30: "making the tree horizontal instead, and reclaiming the top bar, because what we
-# have is height, not width" · 11:20: "your idea of using dots? With the colours, but on horizontal mode."
+# JJ: "making the tree horizontal instead, and reclaiming the top bar, because what we
+# have is height, not width" · "your idea of using dots? With the colours, but on horizontal mode."
 # In phone portrait each card is a dot in the header, in the tree's reading order, a gap between teams.
 
 
@@ -173,7 +173,7 @@ def test_the_page_reads_teams_from_the_server_and_the_fixture():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_a_dot_holds_its_state_through_a_flap():
-    """JJ, 2026-10-28 14:41, on the phone: "There is this weird jitter or flickering that I see in the
+    """JJ, on the phone: "There is this weird jitter or flickering that I see in the
     dots right now. All of the dots flickering between filled and empty." A dot shows a new state only
     once it has held for WV_DOT_HOLD_MS; the first reading shows at once, and waiting (a raised hand)
     is never delayed. Runs the page's own `wvSettle`, so the Python-string escaping is what ships."""
@@ -186,6 +186,6 @@ def test_a_dot_holds_its_state_through_a_flap():
           "out.push(wvSettle(m, 'a', 'working', 1700, H));\n"    # held 1.3 s: now shown
           "out.push(wvSettle(m, 'a', 'waiting', 1750, H));\n"    # a raised hand: at once
           "console.log(JSON.stringify(out));")
-    got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     assert got == ["idle", "idle", "idle", "idle", "working", "waiting"]
     assert "el.dataset.wv = wvSettle(" in html

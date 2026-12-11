@@ -1,4 +1,4 @@
-"""Two threads tailing ONE log at once must not lose it (JJ, 2026-10-05).
+"""Two threads tailing ONE log at once must not lose it (JJ).
 
     "I have noticed that my other agents I don't see their interactions for Rigel and Sirius.
      In the repo canvas, I only see interactions from Magnus and Polaris. Why is that?"

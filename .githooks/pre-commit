@@ -1,0 +1,9 @@
+#!/bin/sh
+# A new line states the rule and its reason, never who ruled or found it, or when; the owner's words may be quoted, never
+# with a date or a time. Only the lines this commit adds are read; nothing already there, and nothing is rewritten.
+# Then ruff on the staged Python files under the paths CI lints, so a commit CI's Lint step would refuse is refused here.
+# Turned on per clone with: git config core.hooksPath .githooks
+# python3 where there is no python (macOS, most Linux)
+PY=python; command -v python >/dev/null 2>&1 || PY=python3
+"$PY" scripts/who_when_check.py --staged || exit 1
+exec "$PY" scripts/ruff_staged.py

@@ -14,8 +14,10 @@ import threading
 
 import pytest
 
+from command_bridge import browser_low
 from command_bridge.canvas import aio
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 pw = pytest.importorskip("playwright.sync_api")
 
@@ -56,9 +58,9 @@ def page_url():
 def browser():
     with pw.sync_playwright() as p:
         try:
-            b = p.chromium.launch()
+            b = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         yield b
         b.close()
 

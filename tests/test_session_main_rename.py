@@ -1,7 +1,7 @@
 """Spec 059 Stage 3 (FR8, AC10): the default session is called `main`, `dev` is an alias for it, and the
 first server start renames every `sessions/dev.*` entry to `main.*` with nothing lost.
 
-JJ, voice, 2026-10-21: *"instead of dev I would like to call it main."*
+JJ, voice: *"instead of dev I would like to call it main."*
 
 Seams:
 - `store.resolve_session` — the one function every accepted name goes through. Catches a `dev` that

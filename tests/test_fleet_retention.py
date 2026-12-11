@@ -1,6 +1,6 @@
 """Spec 051: repo-canvas dots are kept by his last 50 turns or the last hour; one spelling per file.
 
-JJ, voice, 2026-10-14: "maybe instead of being fixed time, it should be amount of turns from me. How
+JJ, voice: "maybe instead of being fixed time, it should be amount of turns from me. How
 many turns ago." Then: "why would it be different for the tree view than the sunflower? I would
 expect that rule to apply to either." The server computes `retain_since` from the turn log; the page
 drops a repo file touched before it, in both views.
@@ -9,9 +9,10 @@ import datetime as dt
 import json
 
 from command_bridge import config, fleet, server
+from tests.gatherer_path import use_board
 
 
-# (these helpers lived in test_fleet_work.py)
+# (these helpers lived in test_fleet_work.py until spec 002 stage 5 moved lane state to the gatherer)
 def _use(tid, name, inp, ts):
     return json.dumps({"timestamp": ts, "message": {"content": [
         {"type": "tool_use", "id": tid, "name": name, "input": inp}]}})
@@ -85,8 +86,8 @@ def test_a_half_written_line_waits_for_the_rest(tmp_path):
     assert len(tw.read()) == 1
 
 
-def test_the_payload_carries_retain_since(monkeypatch):
-    monkeypatch.setattr(fleet, "cached_board", lambda *a, **k: {"server_epoch": 5000.0, "lanes": []})
+def test_the_payload_carries_retain_since(monkeypatch, board_source):
+    use_board(monkeypatch, {"server_epoch": 5000.0, "lanes": []}, board_source)   # TNI spec 005 AC7
     monkeypatch.setattr(fleet, "retain_since", lambda session, now=0.0: now - 3600)
     out = server._fleet_activity("dev")
     assert out["retain_since"] == 5000.0 - 3600

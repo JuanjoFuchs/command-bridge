@@ -1,6 +1,6 @@
 """The canvas archive: frames past the age rule move out of the lane folders, kept, and come back when shown.
 
-JJ, 2026-10-09: *"I think we need to include some sort of routine that cleans the canvas and archives stuff."*
+JJ: *"I think we need to include some sort of routine that cleans the canvas and archives stuff."*
 2026-11-06 10:41: *"We should have frames expiring automatically."* The render filter (6a8d8e9) hides a frame
 after a day; `canvas archive` moves such frames into `<session>.canvas-archive/<lane>/<date>/`, never
 deleting, and a `say --show` or `point` at an archived frame brings it back (vela, 2026-11-12, option A).

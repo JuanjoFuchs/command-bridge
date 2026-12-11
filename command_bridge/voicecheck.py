@@ -1,7 +1,7 @@
 """command_bridge.voicecheck — is there a voice in this open utterance, or only noise?
 
 **The problem.** The segmenter is energy over an adaptive floor, which is right for deciding where a
-turn starts and ends, and wrong for deciding whether he is talking. JJ, 2026-11-06, soldering at the
+turn starts and ends, and wrong for deciding whether he is talking. JJ, soldering at the
 desk: *"So I am not speaking, but there's noise around it. I don't know why Command Bridge keeps refusing
 your speak. This is just noise."* Sharp sounds in a row add up to SPEECH_CONFIRM_MS of energy, the
 utterance counts as him, and every `say` is refused until ASR returns nothing.
@@ -103,8 +103,11 @@ class VoiceModel:
                 opts.inter_op_num_threads = 1
                 opts.intra_op_num_threads = 1
                 opts.log_severity_level = 4
-                self._session = ort.InferenceSession(path, providers=["CPUExecutionProvider"],
-                                                     sess_options=opts)
+                from . import memstat
+                with memstat.loading("voicecheck") as facts:  # (which engine owns the first-speech step)
+                    facts["model"] = MODEL_FILE
+                    self._session = ort.InferenceSession(path, providers=["CPUExecutionProvider"],
+                                                         sess_options=opts)
                 # One silent window, so a model that loads and can't answer is found here and not on him.
                 probability(self.score(np.zeros(CONTEXT_SAMPLES + WINDOW_SAMPLES, dtype=np.float32),
                                        *blank_state())[0])
@@ -119,8 +122,11 @@ class VoiceModel:
 
     def score(self, window: np.ndarray, h: np.ndarray, c: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
         """The probability one context+window holds a voice, and the next model state."""
+        from . import memstat
         t0 = time.perf_counter()
-        p, h, c = self._session.run(None, {"input": window[None, :], "h": h, "c": c})
+        # (the first window scored, which is warm()'s own silent probe; every later call costs one getattr here)
+        with memstat.first_use(self, "voicecheck"):
+            p, h, c = self._session.run(None, {"input": window[None, :], "h": h, "c": c})
         self.windows += 1
         self.total_ms += (time.perf_counter() - t0) * 1000.0
         return float(np.asarray(p).ravel()[0]), h, c

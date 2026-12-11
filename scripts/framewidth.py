@@ -1,7 +1,7 @@
 """Responsive frame width + per-device legibility — does a markdown frame use the canvas THIS screen has,
 and does the reading an agent's `say` is gated on come from a screen that is actually showing it?
 
-JJ, 2026-10-22: "we changed the width of the frames so that they fit my phone in vertical mode. But why
+JJ: "we changed the width of the frames so that they fit my phone in vertical mode. But why
 are we enforcing that same width when I'm in the computer? ... they should adapt to the available space
 on the canvas, to the screen real estate" — "something that the tool handles by itself dynamically
 without the agent having to know to do all of that."
@@ -30,6 +30,8 @@ import sys
 import tempfile
 import time
 import urllib.request
+
+import browser_low
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = os.path.join(ROOT, "bin", "command-bridge-run.py")
@@ -120,7 +122,7 @@ def main() -> int:
 
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
 
             def open_page(w: int, h: int):
                 page = browser.new_page(viewport={"width": w, "height": h})

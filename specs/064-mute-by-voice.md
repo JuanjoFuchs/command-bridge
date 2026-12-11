@@ -10,7 +10,7 @@ blocks: []
 
 ## Overview
 
-JJ, 2026-10-28 16:53-16:54: *"I would like to be able to mute you and unmute you by talking. I would like
+JJ: *"I would like to be able to mute you and unmute you by talking. I would like
 to say 'hey Magnus, mute' or 'hey Magnus, unmute', and I would like you to have control of the mute ...
 And then I would like the CLI to allow you to mute or unmute."* 16:55, on the design: *"the only thing
 you have to listen for while muted is hey Magnus unmute."*
@@ -24,7 +24,7 @@ hear him while muted. Resolved by listening **only for that phrase**, on a path 
 - **FR1 — While muted, one listener and nothing else.** Muted audio goes to a separate segmenter
   (`state.mute_buffer`). It never reaches the WAV failsafe, the turn segmenter, partials, the kept
   empty-transcript audio or the turn log. When a muted utterance ends:
-  - **over `MUTE_CMD_MAX_S` (5 s; 3.5 s until JJ agreed to 5 on 2026-11-14), it is dropped without the recogniser running**, so a side
+  - **over `MUTE_CMD_MAX_S` (5 s; 3.5 s until JJ agreed to 5), it is dropped without the recogniser running**, so a side
     conversation is never recognised at all;
   - otherwise it is recognised in memory and matched against the **whole** phrase `hey <lane> unmute`
     (`voice_mute.unmute_target`: a lane or the wake name, a dictation near-miss on the name, and "un
@@ -63,7 +63,7 @@ hear him while muted. Resolved by listening **only for that phrase**, on a path 
 
 ## Added the same day (magnus, 17:10)
 
-- **"hey <lane>, listen"** is his second unmute phrase (JJ, 16:55). `<lane>` is any lane or the wake
+- **"hey <lane>, listen"** is his second unmute phrase (JJ). `<lane>` is any lane or the wake
   name: mute is session-wide, so "hey vela, unmute" unmutes him too, and the name only records who he
   said it to.
 - **Only his voice unmutes him.** When the voiceprint embedder is available, a matched phrase unmutes

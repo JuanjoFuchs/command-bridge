@@ -11,7 +11,7 @@ blocks: []
 
 ## Overview
 
-Spec 030's app could not connect. Found live 2026-10-09 10:40: JJ installed the APK, pasted the page
+Spec 030's app could not connect. Found live: JJ installed the APK, pasted the page
 URL and got `400`. The app's requests never reached the server (no join in ngrok's log), because the
 tunnel runs with `--oauth google` and a native HTTP client cannot do a browser sign-in. The page
 token was never the problem; the app never got past ngrok's door.

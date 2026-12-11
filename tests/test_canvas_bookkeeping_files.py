@@ -1,6 +1,6 @@
 """An agent's bookkeeping files in its lane folder never become frames on his page.
 
-JJ, 2026-11-20 12:35:37 (via magnus): "Why is there this long frame?" It was magnus's `_history.md`, the archive of
+JJ: "Why is there this long frame?" It was magnus's `_history.md`, the archive of
 old resume points herdr-grid keeps in the lane folder, rendered as a card on his canvas. The rule (vela 12:38, C):
 of the `_` files, only `_status.*` renders (the lane's resume board, which he sees on a lane he visits) and
 `_sequence` stays the lane's arrow order; every other `_` file (`_history`, `_rooms`, `_claims`, `_audit-*` ...) is

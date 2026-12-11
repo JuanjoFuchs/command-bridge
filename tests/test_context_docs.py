@@ -1,6 +1,6 @@
 """Which documents are in each agent's context window, and which agents have a given guide.
 
-JJ, 2026-10-16 (by voice from the car): *"it would be nice if we could somehow see which guides or which
+JJ (by voice from the car): *"it would be nice if we could somehow see which guides or which
 documents from [my notes] in other repos are currently or have been read since the last compaction,
 meaning are currently in the agent's context window. And in which agent's context window?"* View (2).
 
@@ -127,7 +127,7 @@ def test_a_read_that_errored_puts_nothing_in_the_window():
 
 def test_a_md_read_through_the_shell_counts_and_a_slice_is_partial():
     # mizar's gap (b): a guide read in `sed -n` fragments must not look whole.
-    g = "D:/dev/notes/Testing Guide.md"
+    g = "D:/dev/notes/Style Guide.md"
     docs = context_fill.docs_from_lines([
         _bash(f'cat "{g}"', "2026-11-13T12:01:00Z"),
         _bash("sed -n 1,80p 'D:/dev/notes/Debugging Guide.md'", "2026-11-13T12:02:00Z"),
@@ -135,7 +135,7 @@ def test_a_md_read_through_the_shell_counts_and_a_slice_is_partial():
         _bash("cat D:/x/Missing.md", "2026-11-13T12:04:00Z", error="No such file"),
         _bash("git -C D:/dev/command-bridge log --oneline -- README.md", "2026-11-13T12:05:00Z")])
     got = {d["name"]: (d["partial"], d["via"]) for d in docs}
-    assert got == {"Testing Guide.md": (False, "shell"), "Debugging Guide.md": (True, "shell"),
+    assert got == {"Style Guide.md": (False, "shell"), "Debugging Guide.md": (True, "shell"),
                    "AGENTS.md": (True, "shell")}
 
 
@@ -199,7 +199,7 @@ def test_the_reader_is_incremental_and_resets_on_compaction(tmp_path):
 def _registry(tmp_path):
     a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
     a.write_text("\n".join([_read(VAULT + "Tool Guide.md", "2026-11-13T12:01:00Z"),
-                            _read(VAULT + "Testing Guide.md", "2026-11-13T12:02:00Z", limit=50)]) + "\n",
+                            _read(VAULT + "Style Guide.md", "2026-11-13T12:02:00Z", limit=50)]) + "\n",
                  encoding="utf-8")
     b.write_text(_read(VAULT + "Tool Guide.md", "2026-11-13T12:03:00Z") + "\n", encoding="utf-8")
     return [{"lane": "procyon", "harness": "claude-code", "log_path": str(a), "pane": ""},
@@ -223,7 +223,7 @@ def test_the_harness_loaded_instructions_are_listed(tmp_path):
 def test_lane_docs_and_the_doc_to_lanes_view(tmp_path):
     reg = _registry(tmp_path)
     per = context_fill.docs_for_lanes(reg)
-    assert [d["name"] for d in per["procyon"]] == ["Testing Guide.md", "Tool Guide.md"]
+    assert [d["name"] for d in per["procyon"]] == ["Style Guide.md", "Tool Guide.md"]
     cross = context_fill.docs_by_document(per)
     assert cross[0]["name"] == "Tool Guide.md"                 # in the most windows first
     assert [x["lane"] for x in cross[0]["lanes"]] == ["vela", "procyon"]
@@ -239,9 +239,9 @@ def test_the_cli_answers_from_disk(tmp_path, monkeypatch):
     out = cli.cmd_context(types.SimpleNamespace(what="docs", lane=None, doc=None))
     assert out["docs"][0]["name"] == "Tool Guide.md" and len(out["docs"][0]["lanes"]) == 2
     one = cli.cmd_context(types.SimpleNamespace(what="docs", lane="procyon", doc=None))
-    assert [d["name"] for d in one["lanes"]["procyon"]] == ["Testing Guide.md", "Tool Guide.md"]
-    found = cli.cmd_context(types.SimpleNamespace(what="docs", lane=None, doc="testing"))
-    assert [d["name"] for d in found["docs"]] == ["Testing Guide.md"]
+    assert [d["name"] for d in one["lanes"]["procyon"]] == ["Style Guide.md", "Tool Guide.md"]
+    found = cli.cmd_context(types.SimpleNamespace(what="docs", lane=None, doc="style"))
+    assert [d["name"] for d in found["docs"]] == ["Style Guide.md"]
     assert "context" in cli.DESCRIBE["commands"]
 
 
@@ -251,8 +251,8 @@ def test_the_activity_push_carries_the_docs(monkeypatch):
         "server_epoch": 1.0, "lanes": [{"lane": "vela", "activity": {"last_activity_epoch": 1}}]})
     monkeypatch.setattr(fleet, "retain_since", lambda *a, **k: 0.0)
     monkeypatch.setattr(server, "_canvas_frame_lanes", lambda session=None: set())
-    monkeypatch.setattr(server, "_lane_context", lambda: {"vela": {"used": 5}})
-    monkeypatch.setattr(server, "_lane_docs", lambda: {"vela": [{"name": "A.md", "path": "x/A.md",
+    monkeypatch.setattr(server, "_lane_context", lambda logs=None: {"vela": {"used": 5}})
+    monkeypatch.setattr(server, "_lane_docs", lambda logs=None: {"vela": [{"name": "A.md", "path": "x/A.md",
                                                                "partial": False, "at": "t", "via": "read"}]})
     out = server._fleet_activity("main")
     assert out["lanes"]["vela"]["context"]["docs"][0]["name"] == "A.md"
@@ -275,7 +275,7 @@ def test_the_hover_lists_the_docs_and_marks_partial():
     js = _block(INDEX, "function contextDocsLines(") + "\nconsole.log(JSON.stringify(["
     js += "contextDocsLines([{name: 'A.md', partial: false}, {name: 'B.md', partial: true}], 5),"
     js += "contextDocsLines([{name: '1.md'}, {name: '2.md'}, {name: '3.md'}], 2), contextDocsLines([], 5)]));"
-    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     assert out[0] == ["in context:", "A.md", "B.md (partial)"]
     assert out[1] == ["in context:", "1.md", "2.md", "+1 more"]
     assert out[2] == []

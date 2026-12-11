@@ -35,6 +35,7 @@ never populated. The two false-positive fixtures cover the other direction.
 """
 import ast
 import pathlib
+import re
 from typing import NamedTuple
 
 import pytest
@@ -70,6 +71,14 @@ EXCLUDED: dict[str, str] = {
 # write when the name is absent is still a read.
 _ENV_HELPERS = frozenset({"_env", "_int_env", "getenv"})
 _ENVIRON_METHODS = frozenset({"get", "setdefault"})
+# ANY config helper named `_env…` or `_int_env…` is a read too, not only the two named above: `_env_seconds` was added
+# beside them and three settings read through it (COMMAND_BRIDGE_DEAF_S, _DEAF_ALERT's neighbour) went unregistered
+# with this guard green. Matched by name, so the next helper is covered the day it is written.
+_ENV_HELPER_NAME = re.compile(r"^_(?:int_)?env(?:_\w+)?$")
+
+
+def _is_env_helper(name: str) -> bool:
+    return name in _ENV_HELPERS or bool(_ENV_HELPER_NAME.match(name))
 
 
 class Read(NamedTuple):
@@ -103,10 +112,10 @@ def _is_environ(node: ast.AST) -> bool:
 def _is_env_call(func: ast.AST) -> bool:
     """Does this call expression read the environment by its first argument?"""
     if isinstance(func, ast.Name):
-        return func.id in _ENV_HELPERS
+        return _is_env_helper(func.id)
     if isinstance(func, ast.Attribute):
         # `os.getenv(...)`, `config._env(...)`
-        if func.attr in _ENV_HELPERS:
+        if _is_env_helper(func.attr):
             return True
         # `os.environ.get(...)` — the `.get` must belong to environ, or every `.get()` in the
         # package would be treated as an environment read.
@@ -286,6 +295,13 @@ def test_each_bucket_is_reachable(name, bucket):
 
 
 # ------------------------------------------------------------- the negative control (AC12)
+
+
+def test_the_guard_fires_on_a_read_through_any_env_helper():
+    """`_env_seconds` was added beside `_env` and three settings read through it went unregistered with the guard
+    green. Any config helper named `_env…` is a read."""
+    findings = unclassified_reads(FIXTURES / "unregistered_seconds_read")
+    assert [r.name for r in findings] == ["COMMAND_BRIDGE_NOT_A_REAL_SECONDS"]
 
 
 def test_the_guard_fires_on_an_unregistered_read():

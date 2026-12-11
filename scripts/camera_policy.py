@@ -22,6 +22,8 @@ import json
 import pathlib
 import sys
 
+import browser_low
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from aiohttp import web  # noqa: E402
 from playwright.async_api import async_playwright  # noqa: E402
@@ -67,7 +69,7 @@ async def _run(with_hook: bool) -> dict:
     await web.TCPSite(runner, "127.0.0.1", PORT).start()
     try:
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True, args=[
+            browser = await browser_low.launch_async(p, headless=True, args=[
                 "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"])
             try:
                 page = await browser.new_page()

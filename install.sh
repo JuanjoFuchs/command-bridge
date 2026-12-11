@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# command-bridge installer for macOS and Linux (and Git Bash / WSL on Windows).
+# command-bridge installer for Linux (and Git Bash / WSL on Windows).
 #
 # This installs from the Git repository (the other ways in are PyPI and the Windows zip on GitHub
 # Releases — see the README): it finds

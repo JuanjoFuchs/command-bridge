@@ -1,6 +1,6 @@
 """Vision: keep an eye on his screen, on his grant, waking the agent only when the picture changes.
 
-JJ 2026-11-14 12:57:08 ruled it: it only wakes the agent; consent each session. vela 2026-11-18 14:34/14:35 (plan
+JJ ruled it: it only wakes the agent; consent each session. vela (plan
 approved, screen only for now): a hash-gated still poll on a granted source that wakes the lane's watch when the picture
 changes meaningfully, never speaks, a bounded rate, stops on revoke, orb off or lapse; the context line names the source
 and the grant's minutes left; the shell shows 'watching screen' while one runs. The grabber and the window list are

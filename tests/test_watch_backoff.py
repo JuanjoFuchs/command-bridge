@@ -107,7 +107,7 @@ def test_there_is_still_a_hard_ceiling():
     """A wait with no ceiling is indistinguishable from a hang, can never report
     `listening: false`, and would hold a socket for an abandoned session until the machine
     restarted. It was eight hours until 2026-10-01, then 110 minutes; it is now 55 minutes, so an idle
-    agent wakes inside its one-hour prompt cache (JJ, 2026-11-09) and the harness never kills it."""
+    agent wakes inside its one-hour prompt cache (JJ) and the harness never kills it."""
     assert cli.WATCH_DISCONNECTED_MAX_S == 3300.0
     assert cli._watch_ceiling(30.0, 0, reachable=False, unattended=True,
                               off_lane=False, explicit=False) == 3300.0
@@ -376,7 +376,7 @@ def _capture_ceiling(monkeypatch):
 
     The ceiling it CHOSE used to be readable off the payload (`waited`/`next_wait`), but those
     fields were informational-only — the agent re-arms `watch` per `next` regardless of the number
-    — so they were pruned (JJ, 2026-09-15). The ceiling SELECTION is still the thing under test, so
+    — so they were pruned (JJ). The ceiling SELECTION is still the thing under test, so
     verify it at the source: which (reachable, unattended, off_lane) flags cmd_watch computed. This
     is more direct than the old field read and returns instantly instead of waiting the ceiling out."""
     seen: dict = {}
@@ -489,7 +489,7 @@ def test_a_page_reconnecting_with_a_reply_to_resay_still_ends_the_wait_immediate
 
 
 def test_a_page_reconnecting_rides_his_first_turn_instead_of_waking(monkeypatch, tmp_path):
-    """With nothing to re-say, his coming back is not news on its own (JJ, 2026-11-11, "yes, let's go
+    """With nothing to re-say, his coming back is not news on its own (JJ, "yes, let's go
     with both"). The long hold is still safe, because once he is back a turn ends it at once."""
     gone = {"clients": 0, "channel_open": True, "capturing": True, "muted": False}
     back = {**gone, "clients": 1}

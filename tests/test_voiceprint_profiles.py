@@ -1,6 +1,6 @@
 """A voiceprint per microphone (spec 066).
 
-JJ, 2026-10-30 09:11: "I think we need to have multiple voice recognition files for me, depending on what
+JJ: "I think we need to have multiple voice recognition files for me, depending on what
 microphone I'm using." One centroid averaged every channel he speaks through. Now each speaker keeps a profile
 per mic, learned passively from wake-confirmed turns, and a match takes the best of them all.
 """

@@ -1,6 +1,6 @@
 """The page half of frame expiry: what he actually sees, in a real browser.
 
-JJ, 2026-11-06 10:42: *"we should filter out frames that are older than twenty-four hours and not render
+JJ: *"we should filter out frames that are older than twenty-four hours and not render
 them."* The real canvas page over the real SSE route on an ephemeral port (never :8765), with real frame
 files in a temp folder. Counts the page's own cards and reads the camera off the stage transform, and
 needs no CDN (fixed-size html frames). Needs Chromium (Playwright); skipped without it.
@@ -16,9 +16,11 @@ from pathlib import Path
 
 import pytest
 
+from command_bridge import browser_low
 from command_bridge.canvas import aio
 from command_bridge.canvas import folder as fs
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 pw = pytest.importorskip("playwright.sync_api")
 
@@ -85,6 +87,29 @@ class Board:
         # empty state ("Nothing drawn yet", or "N older frames are hidden") both mean the sync has landed;
         # "Connecting…" and "Loading N frames…" are the same element before it has.
         until(self.page, lambda: bool(self.cards()) or self._settled_empty(), ms=15000)
+        # AND FOR THE CAMERA TO STOP (procyon): the first cards slide in, and a click aimed during that slide
+        # lands where the link WAS. Traced 2 of 5 runs of the link-to-hidden test: the click hit `main#view`, the page
+        # sent no reveal, and the hidden frame never came, on main and branches alike. The page says how long its
+        # camera has left to move (`cbLookLeft`), which now counts the CSS slides of `apply(true)` as well as flights.
+        until(self.page, lambda: self.page.evaluate("() => window.cbLookLeft() === 0"), ms=5000)
+
+    def steady(self, selector: str, hold_ms: int = 600, ms: int = 8000) -> bool:
+        """`selector`'s box unchanged for `hold_ms`, checked every animation frame. The camera stopping is not enough: a
+        card is re-packed once its measured size settles (RE-PACK WHEN A FRAME'S MEASURED SIZE SETTLES, page.py, behind
+        a debounce timer), so it can move after the camera is still; with `cbLookLeft` 0 the link test still clicked
+        the canvas 5 of 10. A hold, not a frame count: a few still frames can sit inside the debounce."""
+        return bool(self.page.evaluate("""([sel, hold, ms]) => new Promise(done => {
+          const end = performance.now() + ms; let last = null, since = performance.now();
+          const tick = () => {
+            const e = document.querySelector(sel), r = e && e.getBoundingClientRect();
+            const now = r ? [r.left, r.top, r.width, r.height].map(Math.round).join(",") : null;
+            if (!now || now !== last) { last = now; since = performance.now(); }
+            else if (performance.now() - since >= hold) return done(true);
+            if (performance.now() > end) return done(false);
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        })""", [selector, hold_ms, ms]))
 
     def _settled_empty(self) -> bool:
         shown, text = self.empty()
@@ -118,9 +143,9 @@ def board(page_url, tmp_path, monkeypatch) -> Iterator[Board]:
     canvas.set_live(LANE)
     with pw.sync_playwright() as p:
         try:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         page = browser.new_page(viewport={"width": 1200, "height": 800})
         yield Board(root, page, page_url)
         browser.close()
@@ -211,6 +236,23 @@ def scale(page) -> float:
     return page.evaluate("() => new DOMMatrix(getComputedStyle(document.getElementById('stage')).transform).a")
 
 
+def test_cb_look_left_counts_a_camera_slide_not_only_a_flight(board):
+    """`cbLookLeft` is the page's "has the camera arrived?" (clipShow waits on it before a clip plays). Only flights
+    set it, so every `apply(true)` (a .35 s CSS slide: the opening fit, a zoom by scale) read 0 while the board slid
+    (procyon, 95cd266). A zoom by scale is a slide and nothing else. Mutation: drop the `flightEnds` line in
+    `apply` and the most it reads stays 0."""
+    board.put("a.html")
+    board.boot()
+    assert board.steady(".card[data-frame='a']")
+    board.page.evaluate("""() => { window.__maxLeft = 0; const end = performance.now() + 1500;
+      const tick = () => { window.__maxLeft = Math.max(window.__maxLeft, window.cbLookLeft());
+                           if (performance.now() < end) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick); }""")
+    canvas.publish("zoom", {"scale": 2, "lane": LANE})
+    board.page.wait_for_timeout(800)
+    assert board.page.evaluate("() => window.__maxLeft") > 0, "the slide read as a camera at rest"
+
+
 def test_a_link_to_a_hidden_frame_brings_it_back(board, monkeypatch):
     """A summary drawn today linking to its detail from two days ago: the frame exists, so "no frame"
     would be false, and JJ has already asked for a click to fly there.
@@ -228,6 +270,7 @@ def test_a_link_to_a_hidden_frame_brings_it_back(board, monkeypatch):
                  encoding="utf-8")
     board.boot()
     assert board.cards() == ["summary"]
+    assert board.steady("#to-old"), "the link never held still"
     board.page.click("#to-old")
     board.page.wait_for_timeout(400)       # the answer is back and the frame's event is not
     assert scale(board.page) < 3, "the camera went to the link, not the frame"

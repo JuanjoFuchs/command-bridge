@@ -148,15 +148,17 @@ def test_the_report_carries_the_request_the_page_age_and_what_was_visible():
           "const withSession = p => p + '?s=main';"
           "const document = { visibilityState: 'hidden' };"
           "let clock = 1000; const performance = { now: () => clock };"
-          "const fetch = (url, o) => { sent = { url, body: JSON.parse(o.body) }; return Promise.resolve(); };\n"
+          "const fetch = (url, o) => { sent = { url, body: JSON.parse(o.body) }; return Promise.resolve(); };"
+          "const window = { parent: { cbViewStream: () => 'view=p1&load=l1' } };\n"
+          + _block(PAGE, "function pageView(") + "\n"
           + _block(PAGE, "function lookReq(") + "\n" + _block(PAGE, "function reportLook(") +
           "\nconst req = lookReq({ at: 1794680000.25 }, 'look'); clock = 6200;"
           "\nreportLook(req, 'expired', { found: true, settled: false });"
           "\nreportLook(null, 'framed');"           # no request, no report
           "\nconsole.log(JSON.stringify(sent));")
-    got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     assert got["url"] == "/canvas/look-outcome?s=main"
-    assert got["body"] == {"at": 1794680000.25, "kind": "look", "outcome": "expired", "lane": "magnus",
+    assert got["body"] == {"at": 1794680000.25, "kind": "look", "outcome": "expired", "lane": "magnus", "view": "p1",
                            "waited_ms": 5200, "page_age_s": 6, "visible": False, "shown": False,
                            "found": True, "settled": False}
 
@@ -206,16 +208,17 @@ def test_a_parked_look_that_a_newer_move_replaces_reports_superseded():
 
 def test_each_ending_reports_exactly_once_and_the_shown_rerun_keeps_its_request():
     at, wait = _fn("lookAt"), _fn("lookOrWait")
-    assert at.count("reportLook(") == 2                      # parked_hidden, framed
-    assert wait.count("reportLook(") == 2                    # superseded, expired
+    assert at.count("reportLook(") == 3                      # parked_hidden, framed, following (no size yet)
+    assert wait.count("reportLook(") == 3                    # waiting (the page got it), superseded, expired
     assert 'Object.assign({}, t.req, { kind: "shown" })' in PAGE   # its at and t0, not a new request
 
 
 def test_the_page_reports_each_outcome_of_a_look():
     """The page side, read from page.py: every branch a look can end in reports, carrying its request."""
     look = re.search(r"function lookOrWait\(selector, how, cardOnly, req\) \{.*?\n  \}\n", PAGE, re.S).group(0)
-    assert 'reportLook(p.req, "superseded")' in look
-    assert 'reportLook(p.req, "expired"' in look
+    # G2: found and settled ride along, and what replaced it (test_look_follow_glides runs it)
+    assert 'reportLook(p.req, "superseded", Object.assign({ by: p.by || "look" }, lookFound(p)))' in look
+    assert 'reportLook(p.req, "expired", lookFound(p))' in look
     at = re.search(r"function lookAt\(el, card, selector, how, req\) \{.*?\n  \}\n", PAGE, re.S).group(0)
     assert 'reportLook(req, "parked_hidden")' in at and 'reportLook(req, "framed")' in at
     assert 'lookWhenShown = { el, margin: how.margin, selector, how, req }' in at

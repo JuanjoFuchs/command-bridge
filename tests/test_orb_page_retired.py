@@ -1,4 +1,4 @@
-"""The fleet page is the only page, at any lane count (JJ, 2026-11-17 10:19:38, relayed by magnus).
+"""The fleet page is the only page, at any lane count (JJ, relayed by magnus).
 
 *"it doesn't make sense for the old page to show at all. Even when just with just you, we should use the
 the regular page."* His page had loaded with only magnus registered and shown "Tap to start" over the bare

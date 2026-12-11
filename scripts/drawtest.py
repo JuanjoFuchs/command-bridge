@@ -25,6 +25,8 @@ import time
 import urllib.error
 import urllib.request
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
@@ -119,9 +121,9 @@ def run(headed: bool, keep: bool) -> int:
         pw = sync_playwright().start()
         launch_args = ["--autoplay-policy=no-user-gesture-required"]
         try:
-            browser = pw.chromium.launch(headless=not headed, channel="chrome", args=launch_args)
+            browser = browser_low.launch(pw, headless=not headed, channel="chrome", args=launch_args)
         except Exception:
-            browser = pw.chromium.launch(headless=not headed, args=launch_args)
+            browser = browser_low.launch(pw, headless=not headed, args=launch_args)
         page = browser.new_page(viewport={"width": 900, "height": 700})
         page.on("console", lambda m: print(f"    [console:{m.type}] {m.text}")
                 if m.type == "error" else None)

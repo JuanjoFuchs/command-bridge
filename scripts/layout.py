@@ -34,8 +34,13 @@ import sys
 import tempfile
 import time
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PORT = 8794
+# COMMAND BRIDGE'S SCRATCH PORTS ARE 8810-8819. 8794 sat inside Tokens Not Included's test ports (8788-8799), so a layout
+# run could collide with a TNI suite running beside it; a port outside the range is refused.
+SCRATCH_PORTS = range(8810, 8820)
+PORT = 8810
 TOKEN = "layout-check"
 
 VIEWPORTS = [
@@ -46,10 +51,34 @@ VIEWPORTS = [
     ("pixel 7 landscape",                915, 412),
     # A phone held sideways whose landscape width is UNDER 760, so it stays on the stacked phone
     # layout at a short height — the case where the meeting canvas was crushed by an open transcript
-    # (JJ, 2026-09-15: "test and fix ... a horizontal view"). 915x412 above is >= 760 and reflows to
+    # (JJ: "test and fix ... a horizontal view"). 915x412 above is >= 760 and reflows to
     # the desktop split, so it never exercised the short-and-narrow budget.
     ("small phone landscape",            740, 360),
     ("desktop",                         1280, 900),
+]
+
+# The Android app's page: how the app loads it (`native`, its version and the path it came by), at the phone widths
+# its header has to fit. 390x844 is where the version line was found covered by the tabs.
+APP_QUERY = "&native=1&app=0.9.3&path=home"
+IDLE_MS = 5000   # how long an app case watches an idle page for the bar re-placing itself
+IDLE_PLACES_MAX = 2   # a settled bar re-places at most this often in IDLE_MS (a stray resize, the font landing)
+
+# THE ANDROID WEBVIEW'S FONT (--font roboto). This machine's headless Chromium draws the bar in its system font, which
+# is wider than Roboto, so a header that fits on his phone can overflow here and the other way round. The font is a
+# test fixture (tests/fixtures/fonts/roboto, OFL, see its SOURCE.md), routed to the test page only, and forced on
+# every frame; every family becomes Roboto, the monospace version line included, which is near the app, not equal.
+FONT_FILE = os.path.join(ROOT, "tests", "fixtures", "fonts", "roboto", "Roboto-wdth-wght.ttf")
+FONT_URL = "/__layout_font/roboto.ttf"
+FONT_FORCE = ("(() => { const add = () => { const s = document.createElement('style');"
+              " s.textContent = \"@font-face{font-family:'LayoutRoboto';src:url('" + FONT_URL + "') format('truetype');"
+              "font-weight:100 900;font-stretch:75% 100%} *{font-family:'LayoutRoboto' !important}\";"
+              " (document.head || document.documentElement).appendChild(s); };"
+              " if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add); else add(); })();")
+FONT_LOADED = "() => !!document.fonts && document.fonts.status === 'loaded' && document.fonts.check('12px LayoutRoboto')"
+APP_VIEWPORTS = [
+    ("app, small phone",   360, 780),
+    ("app, 390 phone",     390, 844),
+    ("app, pixel 7",       412, 915),
 ]
 
 # THE TRANSCRIPT FIXTURE IS SERVED AS THE PAGE'S OWN `/history`. It used to be appended to #log by
@@ -156,7 +185,7 @@ MEASURE = """() => {
   // No rows is a FINDING (`problems()` reports it), never a TypeError that ends the whole sweep.
   const last = rows.length ? rows[rows.length - 1].getBoundingClientRect() : null;
   const lb = log.getBoundingClientRect();
-  // THE TAP AREA, NOT THE DRAWN BOX (JJ, 2026-11-17 11:56:53: "make the spot you can tap bigger without
+  // THE TAP AREA, NOT THE DRAWN BOX (JJ: "make the spot you can tap bigger without
   // changing how they look"). Down a vertical line through the control's centre, how many px a tap lands on
   // it: the browser's own hit test, then the page's own rule for its row of dots (wvBandHit) where the hit is
   // the row itself. A control drawn 36px with a 44px tap area passes; a 36px one with none fails.
@@ -181,8 +210,10 @@ MEASURE = """() => {
   // Zero when a pill is not rendered, which is the honest reading rather than a missing
   // measurement — `problems()` skips the touch check at 0 instead of failing it, and
   // `pillsShown` is what stops "skipped everything" from reading as "passed everything".
+  // THE TAP AREA, as for the mute switch above (vela): on the 40 px desktop bar a picker is drawn
+  // 36 px inside a 44 px box (a transparent border), so its drawn height is not what a finger gets.
   const pill = (wrap, sel) => document.getElementById(wrap).hidden
-    ? 0 : Math.round(document.getElementById(sel).getBoundingClientRect().height);
+    ? 0 : tapHeight(document.getElementById(sel));
   const wraps = ['devpick', 'micpick', 'spkpick'];
   return {
     innerWidth: window.innerWidth,
@@ -207,8 +238,55 @@ MEASURE = """() => {
     // canvas is on-demand (hidden) rather than the centre. Checked in `problems()` with precedence
     // over the spec-016 meeting asserts, which now only describe the phone/canvas-open cases.
     fleet: document.body.classList.contains('fleet'),
+    // THE APP'S VERSION LINE (spec 033 FR8): every place it is shown (#appver, or any [data-appver]), and whether
+    // all of it is on screen. Cut means its text overflows its own box, or its box runs past an ancestor that
+    // clips (the title cell is overflow:hidden). On a 390 px phone the tabs left the title a sliver.
+    appVer: [...document.querySelectorAll('#appver, [data-appver]')].map((v) => {
+      const r = v.getBoundingClientRect();
+      if (v.hidden || !r.width || getComputedStyle(v).display === 'none') return { shown: false };
+      let cut = v.scrollWidth > v.clientWidth + 1;
+      for (let a = v.parentElement; a && a !== document.body; a = a.parentElement) {
+        if (getComputedStyle(a).overflow === 'visible') continue;
+        const b = a.getBoundingClientRect();
+        if (r.left < b.left - 1 || r.right > b.right + 1) cut = true;
+      }
+      return { shown: true, cut, text: v.textContent, w: Math.round(r.width) };
+    }),
+    // THE TOP BAR'S CONTROLS NEVER LIE ON EACH OTHER: the power button, the session pill, the tabs, each control in
+    // #controls and the version line, by their drawn boxes. On a 360 px app the tabs spilled over the power button and
+    // the version; a clip check alone passed it, since nothing was clipped, only covered.
+    headOverlaps: (() => {
+      const h = document.getElementById('head'); if (!h) return [];
+      const ctl = document.getElementById('controls');
+      const parts = ['power', 'sesspick', 'repolayout', 'appver', 'appverline'].map((id) => document.getElementById(id))
+        .concat(ctl && ctl.children ? [...ctl.children] : []).filter((e) => e && h.contains && h.contains(e) && !e.hidden);
+      const boxes = parts.map((e) => ({ name: e.id || e.className || e.tagName, r: e.getBoundingClientRect(),
+                                        shown: getComputedStyle(e).display !== 'none' }))
+        .filter((b) => b.shown && b.r.width > 0 && b.r.height > 0);
+      const out = [];
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i].r, b = boxes[j].r;
+        const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), hh = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (w > 1 && hh > 1) out.push([boxes[i].name, boxes[j].name, Math.round(w)]);
+      }
+      return out;
+    })(),
     // The fleet graph is #fleetcanvas, which fills #stage; #orbs is only the cards' positioning layer.
     fleetBox: R('fleetcanvas'),
+    // THE VIEW UNDER GLASS (JJ): the stage is the whole page, and the top bar, the transcript and the
+    // tree's full-height strip are glass over it. Is each bar really over the view (the browser's own hit test at
+    // its centre lands in it, not on the canvas), and is the strip glass and full height?
+    headBox: R('head'),
+    headOnTop: (() => { const h = document.getElementById('head'); if (!h) return false;
+      const b = h.getBoundingClientRect(); const hit = document.elementFromPoint(b.left + 8, b.top + b.height / 2);
+      return !!hit && h.contains(hit); })(),
+    logOnTop: (() => { if (log.hidden) return null; const b = log.getBoundingClientRect(); if (!b.width) return null;
+      const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      return !!hit && log.contains(hit); })(),
+    strip: (() => { const st = document.getElementById('stage'); if (!st) return null;
+      const s = getComputedStyle(st, '::before'); if (s.content === 'none' || !s.content) return null;
+      return { w: Math.round(parseFloat(s.width) || 0), top: Math.round(parseFloat(s.top) || 0),
+               h: Math.round(parseFloat(s.height) || 0), fill: s.backgroundColor || '' }; })(),
     rowsHidden: Array.from(rows).filter((r) => r.classList.contains('offscope')).length,
     canvasBox: R('sharecanvas'),
     orbsBox: R('orbs'),
@@ -240,6 +318,26 @@ MEASURE = """() => {
 }"""
 
 
+def fill_alpha(css) -> float | None:
+    """The alpha of a computed background colour (`rgba(...)`, `rgb(...)`, `color(srgb ... / a)`), or None when it is
+    not a colour this can read."""
+    import re
+    s = str(css or "").strip().lower()
+    m = re.match(r"^(rgba?|color)\((.*)\)$", s)
+    if not m:
+        return None
+    body = m.group(2)
+    if "/" in body:
+        a = body.split("/", 1)[1].strip()
+    else:
+        parts = [p for p in re.split(r"[\s,]+", body) if p]
+        a = parts[3] if m.group(1) == "rgba" and len(parts) >= 4 else "1"
+    try:
+        return float(a[:-1]) / 100 if a.endswith("%") else float(a)
+    except ValueError:
+        return None
+
+
 def problems(m: dict) -> list:
     out = []
     # +1 absorbs sub-pixel rounding; anything real is tens of pixels.
@@ -262,6 +360,20 @@ def problems(m: dict) -> list:
         out.append(f"page overflows horizontally by {m['bodyScrollWidth'] - m['innerWidth']}px")
     if not m["logScrollsToEnd"]:
         out.append("the transcript cannot scroll to its own end")
+    # THE APP'S VERSION LINE (spec 033 FR8): in the app it is shown somewhere, and wherever
+    # it is shown all of it is on screen. A version cut to "v0.9." tells him nothing about which build he is on.
+    for a, b, w in m.get("headOverlaps") or []:
+        out.append(f"top bar: {a} and {b} lie on each other ({w} px)")
+    if m.get("app") and isinstance(m.get("placeHeadIdle"), int) and m["placeHeadIdle"] > IDLE_PLACES_MAX:
+        out.append(f"the top bar re-placed itself {m['placeHeadIdle']} times in {IDLE_MS // 1000} s on an idle page "
+                   f"(a resize loop)")
+    if m.get("app"):
+        shown = [v for v in m.get("appVer") or [] if v.get("shown")]
+        if not shown:
+            out.append("the app's version line is shown nowhere")
+        for v in shown:
+            if v.get("cut"):
+                out.append(f"the app's version line \"{v.get('text')}\" is cut off ({v.get('w')} px shown)")
     # The verbose toggle was retired (2026-09-02) — it is the only mode now — so the "mute and
     # verbose share a row" assertion went with it. The mute switch is still the one that has to stay
     # a real touch target.
@@ -320,29 +432,51 @@ def problems(m: dict) -> list:
         if c and c.get("disp") != "none" and c.get("w", 0) > 10:
             out.append("fleet: the canvas is on screen by default — it must be on-demand (FR6)")
         log_shown = lg and lg.get("disp") != "none" and not lg["hidden"]
+        # THE VIEW UNDER GLASS (JJ): the graph is the WHOLE page, with no page
+        # background showing beside or under it (the "white margins": 11 to 27 px right, 13 to 57 px under), and the
+        # top bar and the transcript are glass over it, so they are measured on top of it rather than beside it.
         if not g or g.get("disp") == "none":
             out.append("fleet: the fleet graph is not on screen")
-        elif side_by_side:
-            if g["w"] < m["innerWidth"] * 0.5:
-                out.append(f"fleet: the fleet graph is {g['w']}px of {m['innerWidth']} — not the main "
-                           f"area (>= half the width)")
+        else:
+            gaps = {"left": g["x"], "top": g["top"], "right": m["innerWidth"] - g["right"],
+                    "bottom": m["innerHeight"] - g["bottom"]}
+            bare = {k: v for k, v in gaps.items() if v > 1}
+            if bare:
+                out.append(f"fleet: page background shows round the view {bare} px — it must fill the page")
+            if not m.get("headOnTop"):
+                out.append("fleet: the top bar is not over the view")
+            hb = m.get("headBox")
+            if side_by_side and hb and hb["h"] > 41:
+                out.append(f"fleet: the top bar is {hb['h']}px tall — 40 px on a desktop")
+        if side_by_side:
             if not log_shown:
                 out.append("fleet: the transcript is not on screen")
             else:
-                if lg["x"] < g["right"] - 2:
-                    out.append("fleet: the transcript is not in the right column")
+                if lg["right"] < m["innerWidth"] - 1 or lg["x"] < m["innerWidth"] * 0.5:
+                    out.append("fleet: the transcript is not a column on the right")
                 if lg["h"] < m["innerHeight"] * 0.6:
                     out.append(f"fleet: the transcript is only {lg['h']}px tall of {m['innerHeight']} "
                                f"— not full height (FR4)")
-        else:
-            if g["w"] < m["innerWidth"] * 0.9:
-                out.append(f"fleet/phone: the fleet graph is only {g['w']}px wide of "
-                           f"{m['innerWidth']} — it should span the width")
-            if log_shown and lg["top"] < g["bottom"] - 2:
-                out.append("fleet/phone: the transcript is not below the fleet graph")
+                if m.get("logOnTop") is False:
+                    out.append("fleet: the transcript is not over the view")
+            st = m.get("strip")
+            if not st or st["w"] < 100:
+                out.append(f"fleet: no glass strip behind the agent cards ({st})")
+            else:
+                hb = m.get("headBox") or {"bottom": 0}
+                if abs(st["top"] - hb["bottom"]) > 1 or st["top"] + st["h"] < m["innerHeight"] - 1:
+                    out.append(f"fleet: the cards' glass strip is not full height under the top bar ({st})")
+                # GLASS IS A TRANSLUCENT FILL, not a backdrop blur: the blur was taken off the page because it re-rendered
+                # the view under it on every change (tests/test_no_backdrop_blur.py holds that). The strip is glass when
+                # its fill is partly see-through, neither opaque nor missing.
+                a = fill_alpha(st.get("fill"))
+                if a is None or not 0 < a < 1:
+                    out.append(f"fleet: the cards' strip is not glass (fill {st.get('fill')!r}, not a translucent colour)")
+        elif log_shown and lg["bottom"] < m["innerHeight"] - 1:
+            out.append("fleet/phone: the transcript panel is not at the bottom of the screen")
     elif m.get("sharing"):
         c, o, lg = m["canvasBox"], m["orbsBox"], m["logBoxR"]
-        # WHICH LAYOUT is on screen, not merely which width (JJ, 2026-09-15). The desktop side-by-side
+        # WHICH LAYOUT is on screen, not merely which width (JJ). The desktop side-by-side
         # meeting layout runs at >= 760px OR in landscape down to 560px — a phone held sideways is wide
         # and short, so it takes the split (canvas left, lanes+transcript right), not the stacked column.
         # The stacked ("phone") layout is therefore only portrait-narrow (or a tiny sub-560 viewport).
@@ -358,7 +492,7 @@ def problems(m: dict) -> list:
             # canvas spans the width and gets a real slice of the height — it is the flexible 1fr row;
             # the transcript legitimately takes up to 38dvh when open, so the floor is well under the
             # 0.6 the desktop column asserts — and that the lane CARDS render as the grid ABOVE it (not
-            # the voice discs, JJ 2026-09-15) with the transcript below.
+            # the voice discs, JJ) with the transcript below.
             if c["w"] < m["innerWidth"] * 0.9:
                 out.append(f"meeting/phone: the canvas is only {c['w']}px wide of {m['innerWidth']} "
                            f"— it should span the width")
@@ -401,10 +535,44 @@ def problems(m: dict) -> list:
     return out
 
 
+def _wait_for_health(server, limit_s: float = 90.0) -> None:
+    """Until our server answers /health (no auth), or it exits, or `limit_s` passes."""
+    import urllib.request
+    deadline = time.time() + limit_s
+    while time.time() < deadline:
+        if server.poll() is not None:
+            raise SystemExit(f"the server exited before it was healthy (code {server.returncode})")
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=2) as r:
+                if json.loads(r.read().decode() or "{}").get("ok"):
+                    return
+        except Exception:
+            pass
+        time.sleep(0.3)
+    raise SystemExit(f"the server was not healthy within {limit_s:.0f}s")
+
+
 def main() -> int:
+    global PORT
     ap = argparse.ArgumentParser()
     ap.add_argument("--shots", default=None, help="directory to write one PNG per viewport")
+    ap.add_argument("--only", choices=["app"], default=None,
+                    help="run only these cases: `app` is the Android app's page at phone widths (a quick check of the "
+                         "header; the full sweep still runs before a deploy)")
+    ap.add_argument("--font", choices=["roboto"], default=None,
+                    help="draw the page in the Android WebView's font (a test fixture), so phone-width cases measure "
+                         "what the app shows")
+    ap.add_argument("--port", type=int, default=PORT,
+                    help=f"the scratch server's port, one of Command Bridge's scratch ports "
+                         f"{SCRATCH_PORTS.start}-{SCRATCH_PORTS.stop - 1} (default {PORT}); check it is free first")
     args = ap.parse_args()
+    if args.port not in SCRATCH_PORTS:
+        print(json.dumps({"error": f"port {args.port} is not a Command Bridge scratch port",
+                          "code": "port_outside_scratch",
+                          "remedy": f"pass --port in {SCRATCH_PORTS.start}-{SCRATCH_PORTS.stop - 1}; other ranges "
+                                    f"belong to other suites (TNI tests use 8788-8799)"}))
+        return 2
+    PORT = args.port
     if args.shots:
         os.makedirs(args.shots, exist_ok=True)
 
@@ -431,9 +599,11 @@ def main() -> int:
     )
     failures = []
     try:
-        time.sleep(6)
+        # UNTIL /health ANSWERS, not a fixed 6 s: model loading under load (other agents' runs, a GPU warm-up)
+        # outran the sleep and the first viewport met a page with no server (vela).
+        _wait_for_health(server)
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
             # EVERY VIEWPORT IN BOTH LAYOUTS. The grouped pill is what the page normally renders;
             # the split pair is the fallback and the wider of the two. Measuring only one of them
             # is how the two-picker row came to fit while the cluster check it broke went unrun.
@@ -454,7 +624,12 @@ def main() -> int:
             # was still uncovered until the cards came down to the phone.
             cases += [("grouped", 3, True, lab, w, h)
                       for lab, w, h in VIEWPORTS]
-            for layout, lane_count, sharing, label, w, h in cases:
+            # THE ANDROID APP (spec 033): the page as the app loads it, with its version and path, on the fleet home
+            # at phone widths. Its version line was covered by the tabs at 390 px.
+            runs = [(*c, False) for c in cases] + [("grouped", 3, False, lab, w, h, True) for lab, w, h in APP_VIEWPORTS]
+            if args.only == "app":
+                runs = [r for r in runs if r[-1]]
+            for layout, lane_count, sharing, label, w, h, app in runs:
                 top = browser.new_page(viewport={"width": w, "height": h})
                 # The /events SSE toggles `body.sharing` from the canvas; stub it so THIS harness owns
                 # the class deterministically (base cases off, the sharing case on) rather than
@@ -470,10 +645,14 @@ def main() -> int:
                     "    async () => D.map((d) => Object.assign({}, d)); })();")
                 # The transcript fixture is the page's /history (see FIXTURE_HISTORY), so the page's
                 # own rebuild on connect draws it instead of wiping it.
+                if args.font:
+                    top.route("**" + FONT_URL, lambda route: route.fulfill(
+                        status=200, content_type="font/ttf", body=open(FONT_FILE, "rb").read()))
+                    top.add_init_script(FONT_FORCE)
                 top.route("**/history*", lambda route: route.fulfill(
                     status=200, content_type="application/json",
                     body=json.dumps({"rows": FIXTURE_HISTORY})))
-                top.goto(f"http://127.0.0.1:{PORT}/?token={TOKEN}", wait_until="load")
+                top.goto(f"http://127.0.0.1:{PORT}/?token={TOKEN}" + (APP_QUERY if app else ""), wait_until="load")
                 # Spec 023: the layout is the UI frame's, which fills the shell's viewport exactly, so
                 # its measurements are the page's.
                 page = ui_frame(top)
@@ -484,6 +663,8 @@ def main() -> int:
                                        arg=len(FIXTURE_HISTORY), timeout=15000)
                 # And for the page to have enumerated the fixture devices and shown their picker.
                 page.wait_for_function(PICKER_SHOWN[layout], timeout=15000)
+                if args.font:   # measured in the font asked for, or not at all
+                    page.wait_for_function(FONT_LOADED, timeout=15000)
                 page.evaluate(POPULATE, [layout, lane_count, sharing])
                 # The fixture's `ready` rebuilds the transcript from /history with the new lanes; wait
                 # until the rows are back and on the live lane, not for a fixed delay.
@@ -494,9 +675,14 @@ def main() -> int:
                 page.wait_for_timeout(400)
                 m = page.evaluate(MEASURE)
                 m["wantLanes"] = lane_count >= 2
+                m["app"] = app
+                if app:   # the bar settles: placeHead calls on an idle page over IDLE_MS (a resize loop keeps counting)
+                    c0 = page.evaluate("() => window.__cbPlaceHeadCalls || 0")
+                    page.wait_for_timeout(IDLE_MS)
+                    m["placeHeadIdle"] = page.evaluate("() => window.__cbPlaceHeadCalls || 0") - c0
                 found = problems(m)
 
-                mode = "meet " if sharing else ("lanes" if lane_count >= 2 else "solo ")
+                mode = "app  " if app else "meet " if sharing else ("lanes" if lane_count >= 2 else "solo ")
                 tag = f"{layout:8} {mode}"
                 print(f"{'PASS' if not found else 'FAIL'}  {tag} {label} ({w}x{h})")
                 print(f"      {json.dumps(m)}")

@@ -1,6 +1,6 @@
 """Spec 057: `watch` waits on a server push (`/status/stream`) instead of polling `/status`.
 
-JJ, 2026-10-15 15:32: "the agents would still open a watch command, and either have it wait foreground
+JJ: "the agents would still open a watch command, and either have it wait foreground
 or backgrounded. What we're changing is the mechanisms within that watch command, which right now is a
 loop, and your change proposes a push from the server." · "Yes, we should definitely do that."
 
@@ -215,7 +215,7 @@ def test_context_ends_a_context_watch(srv):
 
 
 def test_a_restart_mid_wait_is_ridden_until_the_wait_runs_out(srv):
-    """The stream ending on a marked restart no longer returns `server_restarting` (JJ, 2026-10-27):
+    """The stream ending on a marked restart no longer returns `server_restarting` (JJ):
     the watch waits for the server, and only when its own wait runs out with nothing back does it
     return — as `server_down`. The ride across a real restart is tests/test_watch_rides_restart.py."""
     t, out = _bg(_args(timeout=3.0))

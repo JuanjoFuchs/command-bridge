@@ -1,8 +1,8 @@
 """Keyboard shortcuts: Space toggles the live lane's canvas, 1-9 pick a lead, M mutes.
 
-JJ, 2026-11-11 15:00:39: "I would like to add keyboard shortcuts to Command Bridge. For example, I would
-like the space bar to toggle the canvas of the selected agent." 15:01:08: "maybe one through nine keys
-should allow me to switch between first-class agents, the ones that can speak." 15:01:16: "M should mute."
+JJ: "I would like to add keyboard shortcuts to Command Bridge. For example, I would
+like the space bar to toggle the canvas of the selected agent." · "maybe one through nine keys
+should allow me to switch between first-class agents, the ones that can speak." · "M should mute."
 
 Each key runs the code his tap runs (`toggleCanvasFor`, `switchLane`, `toggleMute`), so the server,
 `canvas_view` and the agents see the same thing a tap produces. The page's own functions run under node
@@ -32,7 +32,7 @@ def _fn(src: str, name: str) -> str:
 
 def _node(prog: str):
     assert NODE is not None
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20, check=True)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True)
     return json.loads(out.stdout)
 
 
@@ -148,7 +148,7 @@ function openCanvas(name) { calls.push(["open", name]); open = true; liveLane = 
 function closeCanvas() { calls.push(["close"]); open = false; }
 function switchLane(name) { calls.push(["switch", name]); liveLane = name; }
 function setMuted(next) { calls.push(["muted", next]); muted = next; }
-const F = { mode: "sunflower" };
+const F = { mode: "gatherer" };
 function setRepoLayout(mode) { calls.push(["layout", mode]); F.mode = mode; }
 """ + "\n".join(_fn(INDEX, n) for n in (
     "teamParents", "liaisonGroups", "liaisonTree", "shortcutLanes", "isWorker", "toggleCanvasFor", "canvasByKey",
@@ -239,7 +239,7 @@ process.stdout.write(JSON.stringify({ ran, prevented: evs.map((e) => e.prevented
 
 
 # --- Tab: the agent views -------------------------------------------------------------------------------
-# JJ 2026-11-19 11:50:45: "The sunflower, tree ... should switch when I use the tab key on the keyboard."
+# JJ: "The sunflower, tree and colony should switch when I use the tab key on the keyboard."
 # vela: never while typing, and Tab focus navigation stays sane. Tab is the browser's focus key, so it is his views'
 # only while they are on screen and he is not moving focus by keyboard: Shift+Tab is always the browser's, and once
 # focus is on a control by keyboard (reached by Tab or Shift+Tab, not :focus-visible: Chrome gives that to a clicked
@@ -261,17 +261,17 @@ def test_tab_keeps_the_shortcut_guards_and_leaves_shift_tab_and_keyboard_focus_t
 @needs_node
 def test_the_views_go_round_in_the_order_of_their_buttons():
     order = re.findall(r'<button type="button" data-mode="(\w+)"', INDEX)
-    assert order == ["sunflower", "tree"]
+    assert order == ["gatherer", "tree", "colony"]
     prog = _fn(INDEX, "repoLayoutOf") + "\n" + _fn(INDEX, "nextRepoLayout") + """
-process.stdout.write(JSON.stringify(["sunflower", "tree", "unknown"].map(nextRepoLayout)));"""
-    # anything unknown is the sunflower (repoLayoutOf)
-    assert _node(prog) == ["tree", "sunflower", "tree"]
+process.stdout.write(JSON.stringify(["gatherer", "tree", "colony", "office", "sunflower"].map(nextRepoLayout)));"""
+    # A remembered "office" is the colony; anything unknown is sunflower ² (repoLayoutOf).
+    assert _node(prog) == ["tree", "colony", "gatherer", "gatherer", "tree"]
 
 
 @needs_node
 def test_tab_runs_the_views_toggle_his_click_runs():
     assert _run('runShortcut({kind: "view"}); runShortcut({kind: "view"}); runShortcut({kind: "view"});') == [
-        ["layout", "tree"], ["layout", "sunflower"], ["layout", "tree"]]
+        ["layout", "tree"], ["layout", "colony"], ["layout", "gatherer"]]
     assert "setRepoLayout(b.dataset.mode)" in INDEX   # his click on a view's button: the same function
 
 
@@ -292,7 +292,7 @@ process.stdout.write(JSON.stringify({ ran, prevented: [onBody, back, walk, typin
 
 @needs_node
 def test_tab_after_a_click_switches_the_view_though_chrome_calls_the_button_focus_visible():
-    # mizar 2026-11-19, T3_clean: click tree, Tab, the next view expected; focus moved instead. Chrome makes the clicked
+    # mizar, T3_clean: click tree, Tab, the colony expected; focus moved instead. Chrome makes the clicked
     # button :focus-visible on the keypress itself, before keydown reads it, so focus-visible can't tell a click.
     out = _node(_LISTEN + r"""
 const tree = { tagName: "BUTTON", matches: (s) => s === ":focus-visible" };

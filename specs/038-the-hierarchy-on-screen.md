@@ -18,7 +18,7 @@ an agent that I speak to, versus the rest of agents that only speak through my l
 that don't speak to me directly, they don't have a canvas. So there's no need to display that button.
 There's no need to display the animation either ... There's only need to show their name and whether
 they are working or idle."* And there can be more than one liaison: *"maybe Phoenix [is] the other
-liaison, focused on [another project], and Phoenix manages Atlas and Vega."*
+liaison, focused on [two other projects], and Phoenix manages Atlas and Vega."*
 
 > **Completion rule:** not complete until every acceptance criterion is verified through the testing
 > approach below. How it reads on his screens is JJ's manual check.

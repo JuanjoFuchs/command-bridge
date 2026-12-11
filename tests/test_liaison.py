@@ -131,12 +131,12 @@ def test_the_page_groups_exactly_like_the_server():                    # 038 FR2
     js = _js_function(UI, "teamParents") + "\n" + _js_function(UI, "liaisonGroups") \
         + "\nconst cases = " + json.dumps(cases) + ";\n" \
         "console.log(JSON.stringify(cases.map(([m, l, t]) => liaisonGroups(l, m, t))));"
-    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     assert json.loads(out) == [liaison.groups(m, lane, t) for m, lane, t in cases]
 
 
 # ------------------------------------------------------------------ teams (2026-10-27)
-# JJ, 10:48: "Mira should be under Phoenix" · 10:49: "you talk to Phoenix, right? And Phoenix controls
+# JJ: "Mira should be under Phoenix" · "you talk to Phoenix, right? And Phoenix controls
 # Mira." A team lead is a worker that leads workers; it is not a liaison and never speaks to him.
 
 def test_parse_all_reads_teams_with_a_colon():
@@ -311,7 +311,7 @@ def test_a_workers_held_clips_stay_held(state):                        # 037 AC4
 
 
 def test_removing_a_leads_lanes_leaves_no_group_behind(state):
-    # JJ, 2026-10-14 17:15: "now that you have removed Phoenix and their team, for some reason your
+    # JJ: "now that you have removed Phoenix and their team, for some reason your
     # lane has not redrawn to take the full width". `lane remove` left {phoenix: [atlas]} behind,
     # and the page kept a column for a lead that no longer exists.
     _on(state, {LEAD: [], LEAD2: [WORKER]})
@@ -447,7 +447,10 @@ def test_he_cannot_switch_to_a_worker(state):                          # 038 FR2
 # ------------------------------------------------------------------ the pages
 
 def test_the_canvas_lets_an_explicit_look_win():                       # 037 AC5
-    assert PAGE.count("explicitCamera();") >= 3          # point --look, look, zoom
+    # point --look, look, zoom; each names itself as what supersedes a look still waiting
+    for call in ('explicitCamera(msg.replay ? "replay" : "point");', 'explicitCamera(msg.replay ? "replay" : "look");',
+                 'explicitCamera("zoom");'):
+        assert call in PAGE, call
     assert 'liveCardEl(String(selector).replace(/^[#.]/, "")) || cardEl(selector)' in PAGE
     assert "lookWhenShown = { el, margin };" in PAGE
 

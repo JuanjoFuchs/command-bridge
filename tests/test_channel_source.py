@@ -1,6 +1,6 @@
 """Every `channel` change names the client that made it.
 
-JJ, 2026-10-21 11:51: *"even though the UI on the phone was showing that the orb was off, somehow
+JJ: *"even though the UI on the phone was showing that the orb was off, somehow
 [it] triggered for it to listen to me."* The timing log had `channel open: false` at 10:12:59 and
 `open: true` at 11:49:12, and nothing that said which client sent either. The leading suspect (vela,
 2026-10-28): the app's voice service re-asserts its own channel flag on every reconnect

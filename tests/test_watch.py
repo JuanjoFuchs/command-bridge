@@ -25,6 +25,7 @@ specs/005-one-wait-gated-on-speech.md and specs/007-the-tool-enforces-the-loop.m
 """
 import argparse
 import json
+import sys
 import threading
 import time
 import types
@@ -492,7 +493,7 @@ def test_the_rules_no_longer_ask_an_agent_to_choose_a_command():
 def test_the_loop_says_straight_after_the_work_with_no_pre_say_watch():
     """The loop an agent actually follows: `watch`, work, `say`, `watch`. The pre-say watch was
     retired by spec 028 — `say` refuses on its own — and describe kept teaching it after the hints
-    stopped. JJ, 2026-10-22, on agents still running one: *"I thought that was no longer needed,
+    stopped. JJ, on agents still running one: *"I thought that was no longer needed,
     and we had retired that."*"""
     lines = cli.DESCRIBE["the_loop"]
     work = next(i for i, ln in enumerate(lines) if "START THE WORK" in ln)
@@ -535,8 +536,15 @@ def _never_waits(monkeypatch) -> dict:
     not the wait. The waits are exactly three: the log read's `timeout` (`Fake.timeouts`), a pushed
     status stream (opened only for a blocking slice, and it waits up to 3 s for its first snapshot),
     and `time.sleep` (riding out a restart). The last two are counted here, and so is any
-    `threading.Event.wait`, the other way a thread blocks on a timeout (mizar's 0.2 s plant)."""
+    `threading.Event.wait`, the other way a thread blocks on a timeout (a 0.2 s plant of it went red).
+
+    Only the calling thread's waits and those of threads started after this goes in are booked. The
+    patch is process-wide, so a thread already running (one an earlier test left behind) would
+    otherwise book its own timeout here, and be held to a zero wait it never asked for. A wait made
+    inside the threading module itself (Thread.start waiting for its thread to run) is let through
+    too: cut to zero, start returns before the thread exists."""
     seen = {"sleeps": [], "streams": 0, "event_waits": []}
+    already_running = set(threading.enumerate()) - {threading.current_thread()}
 
     def no_sleep(s):
         seen["sleeps"].append(s)
@@ -548,6 +556,10 @@ def _never_waits(monkeypatch) -> dict:
     real_wait = threading.Event.wait
 
     def no_event_wait(self, timeout=None):
+        if threading.current_thread() in already_running:
+            return real_wait(self, timeout)
+        if sys._getframe(1).f_globals.get("__name__") == "threading":
+            return real_wait(self, timeout)     # threading's own handshake (Thread.start waits for the thread to run)
         seen["event_waits"].append(timeout)
         return real_wait(self, 0)
     monkeypatch.setattr(cli.time, "sleep", no_sleep)
@@ -627,8 +639,47 @@ def test_a_pre_reply_check_ignores_room_noise(monkeypatch):
     assert out["user_speaking"] is True, "the noise is still REPORTED honestly, just not held on"
 
 
+def test_a_thread_from_before_the_check_is_not_the_checks_wait(monkeypatch):
+    """The room-noise test failed under load with a 5.0 s wait in `event_waits`, though the watch it
+    ran waits on no event. The recorder patches `threading.Event.wait` for the whole process, so a
+    thread an earlier test left running, waking on its own 5 s timeout, was booked as the watch's
+    wait. The order is forced here: that thread is parked before the recorder goes in and released
+    during the watch, so this is red on the old recorder every run, never only on a busy machine."""
+    gate, other, done = threading.Event(), threading.Event(), threading.Event()
+    other.set()   # its wait returns at once whether or not the recorder lets it through
+
+    def left_running():
+        gate.wait()
+        other.wait(5.0)
+        done.set()
+    t = threading.Thread(target=left_running, daemon=True)
+    t.start()
+
+    fake = Fake([_quiet(agent_holds_turns=True, user_speaking=True)]).install(monkeypatch)
+    waited = _never_waits(monkeypatch)
+    gate.set()
+    t.join(10)
+    assert done.is_set(), "the thread from before the check finished its wait"
+    out = cli.cmd_watch(_args(timeout=30.0))
+
+    assert waited == NO_WAITS, "another thread's wait was booked as the watch's"
+    assert out["reason"] == "quiet" and out["finished"] is True
+    assert fake.timeouts == [0.0]
+
+
+def test_a_thread_the_check_starts_still_counts(monkeypatch):
+    """The other half: only threads that were already running are let through. A wait on the
+    calling thread, or on a thread started after the recorder went in, is still booked."""
+    waited = _never_waits(monkeypatch)
+    threading.Event().wait(0.3)
+    t = threading.Thread(target=lambda: threading.Event().wait(0.2), daemon=True)
+    t.start()
+    t.join(10)
+    assert waited["event_waits"] == [0.3, 0.2]
+
+
 def test_a_pre_reply_check_resolves_immediately_when_he_speaks_on_another_lane(monkeypatch):
-    """JJ's rule, 2026-09-07: *"a pre-say watch should resolve immediately unless I am speaking on
+    """JJ's rule: *"a pre-say watch should resolve immediately unless I am speaking on
     that same lane."* magnus holds a reply and the segmenter hears speech — but the LIVE lane is
     kepler, so it is not speech to magnus. magnus must take the instant fast path, not wait it out.
     Before the fix the fast path gated on the SESSION-WIDE speech signal, so his talking to another
@@ -823,11 +874,11 @@ def test_describe_says_which_field_to_branch_on():
     assert "never on `held_for > 0`" in text, "name the trap, not just the replacement"
 
 
-# ---------------------------------------- the orb is asymmetric (JJ, 2026-09-14)
+# ---------------------------------------- the orb is asymmetric (JJ)
 
 
 def test_neither_the_orb_going_off_nor_coming_on_wakes_with_nothing_to_resay(monkeypatch):
-    """🔴 **JJ, 2026-09-14:** *"why would they resolve when I tap the orb [off]? the watch should
+    """🔴 **JJ:** *"why would they resolve when I tap the orb [off]? the watch should
     just move to the bigger ceiling when the orb is off"* — and since 2026-11-11 (*"yes, let's go
     with both"*) the orb coming back ON does not wake it either, unless this watch holds something
     he must hear again (the tests below). The change rides back in `changed` on the next exit.
@@ -922,7 +973,7 @@ def test_the_orb_coming_on_with_only_heard_clips_does_not_wake(monkeypatch):
 
 
 def test_the_orb_coming_on_does_not_wake_an_off_lane_watch(monkeypatch):
-    """🔴 **JJ, 2026-09-29:** *"when I switch the orb off and on again, the watches for offlane agents
+    """🔴 **JJ:** *"when I switch the orb off and on again, the watches for offlane agents
     resolve. But I thought … that shouldn't happen."* The orb coming ON means he is back to the LIVE
     lane; an agent he is not talking to can only re-arm. Its held clips already wait as a hand.
 
@@ -938,7 +989,7 @@ def test_the_orb_coming_on_does_not_wake_an_off_lane_watch(monkeypatch):
 
 
 def test_mute_does_not_wake_an_off_lane_watch(monkeypatch):
-    """JJ, 2026-09-29: "the active agent should be aware that I either muted or toggled the orb … The
+    """JJ: "the active agent should be aware that I either muted or toggled the orb … The
     situation is with the offline agents." Any control change wakes only the live lane's agent."""
     on = _quiet(lane="kepler", lanes=["magnus", "kepler"])
     muted = _quiet(muted=True, lane="kepler", lanes=["magnus", "kepler"])
@@ -972,7 +1023,7 @@ def test_a_mute_and_unmute_report_where_the_button_ended(monkeypatch):
 
 
 def test_the_orb_coming_on_surfaces_expired_replies_on_this_watch_once(monkeypatch):
-    """🔴 **JJ, 2026-09-14:** *"it should highlight the turns that have already timed out. I have to
+    """🔴 **JJ:** *"it should highlight the turns that have already timed out. I have to
     switch back for a SECOND watch to resolve and then tell them their turn's expired."*
 
     `expired` (spec 021) is popped only at a watch OPEN, so a watch already open when the orb comes
@@ -1005,11 +1056,11 @@ def test_the_orb_coming_on_surfaces_expired_replies_on_this_watch_once(monkeypat
     assert [e["text"] for e in (out.get("expired") or [])] == ["lost reply"], out.get("expired")
 
 
-# ------------------------------------------- --reply: a declared pre-say check (JJ, 2026-09-14)
+# ------------------------------------------- --reply: a declared pre-say check (JJ)
 
 
 def test_reply_forces_the_fast_resolve_without_an_unread_turn(monkeypatch):
-    """🔴 **JJ, 2026-09-14:** a report-only pre-say watch sat ~80s because it held no unread turn,
+    """🔴 **JJ:** a report-only pre-say watch sat ~80s because it held no unread turn,
     so it read as a LISTEN and backed off. `--reply` declares "I am about to speak" — the case the
     tunnel cannot infer (a proactive report, or a follow-up clip after the batch was answered) — and
     forces the same instant fast-path as holding a reply.

@@ -1,10 +1,10 @@
 # 066 · A voiceprint per microphone
 
-**Status:** spec, not built (2026-10-30, vela).
+**Status:** spec, not built.
 
 ## Why
 
-JJ, 2026-10-30 09:11 (via magnus): *"I think we need to have multiple voice recognition files for me, depending on what microphone I'm using. We should have one for the phone, one for my HyperX SoloCast, and one for the headset."*
+JJ: *"I think we need to have multiple voice recognition files for me, depending on what microphone I'm using. We should have one for the phone, one for my HyperX SoloCast, and one for the headset."*
 
 Today the gallery holds **one centroid per speaker**. Every wake-confirmed turn merges into it (`server._emit` → `voiceprint.enroll`), whatever microphone it came from. Scores differ a lot by mic: on 2026-09-14 the headset scored 0.534 and the open SoloCast near 0 while a clip played. A centroid averaged across three channels fits none of them well, and a hard channel can drag it away from the others.
 

@@ -31,7 +31,7 @@ def _get(path):
 
         async def ok(_request):
             return web.Response(text="<!doctype html>", content_type="text/html")
-        for p in ("/", "/ui", "/canvas", "/canvas/frame/x.anim.html", "/meeting", "/pair"):
+        for p in ("/", "/ui", "/canvas", "/canvas/frame/x.anim.html", "/meeting", "/tni/x", "/pair"):
             app.router.add_get(p, ok)
         async with TestClient(TestServer(app)) as c:
             r = await c.get(path)
@@ -39,7 +39,7 @@ def _get(path):
     return asyncio.run(go())
 
 
-@pytest.mark.parametrize("path", ["/ui", "/canvas", "/canvas/frame/x.anim.html", "/meeting", "/pair"])
+@pytest.mark.parametrize("path", ["/ui", "/canvas", "/canvas/frame/x.anim.html", "/meeting", "/tni/x", "/pair"])
 def test_every_page_but_the_shell_is_refused_the_camera_and_the_mic(path):
     pol = _get(path) or ""
     assert "camera=()" in pol and "microphone=()" in pol, (path, pol)

@@ -36,6 +36,7 @@ import subprocess
 import sys
 import threading
 
+import browser_low
 from pagesplit import SplitPages, ui_frame
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -157,7 +158,7 @@ def _gone(page, sel):
 
 
 def solo(page):
-    """One agent: a fleet of one, one card and no single orb (JJ, 2026-09-29 and 2026-11-17 10:19:38:
+    """One agent: a fleet of one, one card and no single orb (JJ:
     "it doesn't make sense for the old page to show at all")."""
     return [
         (lambda: _probe(page, "() => document.querySelectorAll('#orbs .laneorb').length"),
@@ -428,7 +429,7 @@ def main() -> int:
     httpd, port = serve()
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
             for n in names:
                 messages, assertions = SCENARIOS[n]
                 run_scenario(browser, port, n, messages, assertions, out, not args.no_shot)

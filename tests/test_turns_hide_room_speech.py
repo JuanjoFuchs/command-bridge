@@ -1,6 +1,6 @@
 """`turns` leaves out what the gate judged was not for any agent, unless `--all-turns` (magnus, 2026-11-17 20:14).
 
-JJ's kids on the speakerphone at 20:05 were logged `addressed: false`; a lead reading `turns` took them for his words
+Other voices on the speakerphone were logged `addressed: false`; a lead reading `turns` took them for his words
 and asked him about them. Agents reground from `turns` after a compaction, so room speech is hidden by default, and
 the count of what was hidden says it exists. No server: the log is stood in for.
 """

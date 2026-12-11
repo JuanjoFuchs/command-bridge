@@ -11,7 +11,7 @@ blocks: []
 ## Overview
 
 The repo canvas (the fleet view, spec 021) draws each repo as a box of file dots seated on a
-sunflower (golden-angle) spiral, each dot a pie of which agents touched the file. On 2026-10-13 JJ
+sunflower (golden-angle) spiral, each dot a pie of which agents touched the file. JJ
 shaped a TREE alternative across mocks v3 to v7 (`sessions/dev.canvas/magnus/repo-tree-*.svg`; the
 last one, `repo-tree-v6.svg`, is captioned "v7: v3 tighter, horizontal labels, one file being
 touched"). On 2026-10-14 he said he prefers the sunflower but wants both, to live with them:

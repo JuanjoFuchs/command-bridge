@@ -1,9 +1,9 @@
-"""Held clips survive a graceful restart (JJ, 2026-09-24; backlog 6277).
+"""Held clips survive a graceful restart (JJ; backlog 6277).
 
 A restart used to wipe `state.lane_held` (in-memory), so JJ came back to empty lanes — "there are no
 pending turns on any of the lanes". A graceful restart now pickles the held clips to a sibling of the
-runtime file and the next startup reloads them, so the agents' raised hands survive. A stale leftover
-(older than the restart window) is discarded, so clips from a crash long ago never resurrect.
+runtime file and the next startup reloads them, so the agents' raised hands survive. A file older than
+the restart window is restored too, held for the agent's review (no clip expires, JJ).
 """
 import asyncio
 import os
@@ -34,7 +34,7 @@ def test_held_clips_survive_a_restart(monkeypatch, tmp_path):
 
 
 def test_clips_said_to_nobody_survive_a_restart_too(monkeypatch, tmp_path):
-    """JJ, 2026-09-29: held clips should *"survive restarts or toggles"* — that includes a clip said
+    """JJ: held clips should *"survive restarts or toggles"* — that includes a clip said
     while no page was connected (the `undelivered` queue), which a restart used to drop silently."""
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
     state = server.TunnelState("dev", "tok", True)
@@ -46,15 +46,16 @@ def test_clips_said_to_nobody_survive_a_restart_too(monkeypatch, tmp_path):
     assert [c["header"]["id"] for c in fresh.undelivered] == ["u1"]
 
 
-def test_a_stale_held_file_is_discarded(monkeypatch, tmp_path):
+def test_a_stale_held_file_is_restored_for_review_not_discarded(monkeypatch, tmp_path):
+    """vela (JJ, no expiry): a file past the restart window is kept, held for review."""
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
     os.makedirs(server.config.session_dir(), exist_ok=True)
     with open(server._held_path("dev"), "wb") as fh:
         pickle.dump({"saved_at": time.time() - 10_000, "lane_held": {"atlas": [_clip("old", "atlas")]}}, fh)
     fresh = server.TunnelState("dev", "tok", True)
     asyncio.run(server._restore_held_on_startup({"state": fresh}))
-    assert not fresh.lane_held                      # too old -> not restored
-    assert not os.path.exists(server._held_path("dev"))   # and cleaned up
+    assert fresh.lane_held["atlas"][0]["header"]["id"] == "old"
+    assert not os.path.exists(server._held_path("dev"))   # the file is still consumed
 
 
 def test_a_corrupt_held_file_is_set_aside_once_and_logged(monkeypatch, tmp_path):

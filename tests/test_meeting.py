@@ -69,7 +69,7 @@ def test_shared_state_when_a_frame_is_present(monkeypatch, tmp_path):
 
 def test_every_lane_is_an_orb_and_the_live_one_is_marked(monkeypatch, tmp_path):
     """FR5. Several agents → every lane is an orb; the LIVE one is distinguished on its orb (a 'live'
-    status + its hue lit), NOT by header text — JJ, 2026-09-01: 'no need to say which one's live …
+    status + its hue lit), NOT by header text — JJ: 'no need to say which one's live …
     that's understood by the orbs.'"""
     _clear_canvas()
     lanes = ("magnus", "atlas", "kepler", "dexter")

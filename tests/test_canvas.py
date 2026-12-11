@@ -55,8 +55,8 @@ def test_a_frame_op_sets_stores_and_reports():
 
 
 def test_rendered_surfaces_a_diagram_failure_on_the_frame_and_clears_it():
-    """A mermaid frame's render OUTCOME reaches the drawing agent even off the live lane (JJ,
-    2026-09-24). The page POSTs /rendered when a diagram throws; it merges onto the FRAME — not into
+    """A mermaid frame's render OUTCOME reaches the drawing agent even off the live lane (JJ).
+    The page POSTs /rendered when a diagram throws; it merges onto the FRAME — not into
     the geometry that /placed replaces wholesale — so the frame view surfaces it, which is how `set`
     (via `_await_legibility`) tells the agent its diagram FAILED instead of returning a silent ok on a
     blank frame. A good re-render (error=None) clears it."""
@@ -197,7 +197,7 @@ def test_draw_stores_an_ink_frame_on_the_live_lane_and_surfaces_a_canvas_turn(tm
 
 
 def test_draw_auto_shoots_and_names_the_shot_in_the_turn(tmp_sessions, draw_shots):
-    """JJ 2026-09-09: `send` should hand the agent the SCREENSHOT, not a pointer to run `shot`. So
+    """JJ: `send` should hand the agent the SCREENSHOT, not a pointer to run `shot`. So
     `/draw` fires a background shot of the live lane and names its path in BOTH the response and the
     source:canvas turn the agent reads — the picture arrives at a path the turn already carries."""
     lane = "_ink_shot"
@@ -444,7 +444,7 @@ def _js_function(src, name):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_a_relative_image_resolves_against_the_frames_lane_folder():
-    """JJ, 2026-10-09: "So the images are not rendering." `![x](join-en.png)` in a markdown frame
+    """JJ: "So the images are not rendering." `![x](join-en.png)` in a markdown frame
     resolved against the canvas page's URL and 404'd; it means the png in the frame's lane folder.
     Runs the page's own `laneSrc` (the rendered page, so the Python-string escaping is what ships)."""
     html = canvas_page.render()
@@ -454,7 +454,7 @@ def test_a_relative_image_resolves_against_the_frames_lane_folder():
              ["", "magnus"]]
     js = _js_function(html, "laneSrc") + "\nconsole.log(JSON.stringify(" + json.dumps(cases) + \
         ".map(([s, l]) => laneSrc(s, l))));"
-    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     assert json.loads(out) == ["/canvas/file/magnus/join-en.png", "/canvas/file/magnus/join-en.png",
                                "/canvas/file/rigel/a%20b.png", None, None, None, None, None, None]
     # and both frame kinds that carry author <img> tags run it

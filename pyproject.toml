@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "command-bridge"
-version = "0.3.0"
-description = "A local command bridge: talk to your coding agent from a phone browser, no app"
+version = "0.4.0"
+description = "A local command bridge: talk to your coding agent from a phone browser, or pair the optional Android app"
 authors = [{ name = "JuanjoFuchs" }]
 readme = "README.md"
 license = "MIT"
@@ -17,7 +17,8 @@ classifiers = [
     "Intended Audience :: Developers",
     # No "License :: OSI Approved :: MIT License" classifier: PEP 639 supersedes it with the
     # SPDX `license` field above, and setuptools now rejects a build that carries both.
-    "Operating System :: OS Independent",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -42,13 +43,17 @@ dependencies = [
     # OS change notifications for the canvas folder watcher (spec 055): ReadDirectoryChangesW on
     # Windows, inotify / FSEvents elsewhere, instead of stat-scanning every lane folder 5x a second.
     "watchdog>=4.0",
-    # The OS connection table and process tree, for the page harnesses in scripts/ (netstat's text is translated on
-    # a non-English Windows). A small wheel with no native runtime of its own; core, not an extra (vela, 2026-11-14).
+    # The pid holding the companion's port, for the timing-log stamp of each start it makes (companion.port_holder):
+    # the OS connection table, where netstat's text is translated on a non-English Windows. A small wheel with no
+    # native runtime of its own; the watch runs on every serve, so it is core, not an extra (vela).
     "psutil>=5.9",
     # Screen capture for `still --source screen` (vision slice 1, vela 2026-11-15): a pure-Python ctypes grabber with
     # multi-monitor geometry and its own PNG writer, so no Pillow. PINNED: it reads his screen, so an upgrade is a
     # decision, not a drift. Installed into his venv only at merge, after mizar's PASS (as psutil went in).
     "mss==10.2.0",
+    # Builds the Windows exe launcher `setup` puts in bin/ (launcher.py), so no shell reaches the CLI through cmd.exe,
+    # which cut a brief at its first `&`. Pure Python, no native runtime; Windows only, where the launcher exists.
+    "distlib>=0.3.8; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -96,7 +101,9 @@ dev = [
     # Reads .github/workflows/release.yml, so the gate keeping a red suite off PyPI is asserted
     # rather than trusted. Without this the test skips, and a skipped gate is not a gate.
     "pyyaml>=6.0",
-    "ruff>=0.1.0",
+    # Pinned: CI and the commit hook (scripts/ruff_staged.py, its RUFF_VERSION) lint with one version, so a newer
+    # release's new rules can't turn CI red on code the hook passed.
+    "ruff==0.17.6",
     "twine>=4.0.0",
 ]
 
@@ -118,7 +125,7 @@ include = ["command_bridge*"]
 # developer's machine passes.
 [tool.setuptools.package-data]
 # The vendored libraries are the same kind of data: the canvas draws nothing properly without them.
-command_bridge = ["web/*.html", "web/vendor/*", "web/vendor/*/*"]
+command_bridge = ["web/*.html", "web/vendor/*", "web/vendor/*/*", "frame_page_template.html"]
 
 [tool.ruff]
 line-length = 100

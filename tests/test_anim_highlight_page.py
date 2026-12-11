@@ -13,8 +13,10 @@ import threading
 
 import pytest
 
+from command_bridge import browser_low
 from command_bridge.canvas import aio
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 LANE = "_hlpage"
 ANIM = """<!doctype html>
@@ -64,9 +66,9 @@ def board(base_url):
     canvas.apply("/frame", {"id": "stack", "kind": "anim", "content": ANIM, "lane": LANE, "file": "stack.anim.html"})
     with pw.sync_playwright() as p:
         try:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.goto(base_url + "/canvas")
         page.wait_for_function("() => document.querySelector('[data-frame=\"stack\"] iframe.anim')", timeout=20000)
@@ -80,7 +82,7 @@ def board(base_url):
             return anim().evaluate("() => document.getElementById('lit').textContent")
 
         def ringed() -> bool:
-            return page.evaluate("() => !!document.querySelector('[data-frame=\"stack\"].pointed')")
+            return page.evaluate("() => !!document.querySelector('[data-frame=\"stack\"][data-cb-pointed]')")
 
         def point(sel: str):
             code, out = canvas.apply("/point", {"selector": sel, "lane": LANE})
@@ -126,7 +128,7 @@ def test_the_dom_wins_for_an_unscoped_name(board):
                                  timeout=10000)
     board.point("#server")
     assert board.lit() == "none"
-    assert board.page.evaluate("() => !!document.querySelector('[data-frame=\"notes\"] .pointed')")
+    assert board.page.evaluate("() => !!document.querySelector('[data-frame=\"notes\"] [data-cb-pointed]')")
 
 
 def test_a_redraw_that_fails_keeps_none_of_the_old_names(board):

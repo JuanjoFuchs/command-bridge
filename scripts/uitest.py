@@ -25,6 +25,8 @@ import time
 import urllib.error
 import urllib.request
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
@@ -213,10 +215,10 @@ def main() -> int:
         launch_args = ["--use-fake-ui-for-media-stream",
                        "--autoplay-policy=no-user-gesture-required"]
         try:
-            browser = pw.chromium.launch(headless=not args.headed, channel="chrome",
+            browser = browser_low.launch(pw, headless=not args.headed, channel="chrome",
                                          args=launch_args)
         except Exception:
-            browser = pw.chromium.launch(headless=not args.headed, args=launch_args)
+            browser = browser_low.launch(pw, headless=not args.headed, args=launch_args)
         page = browser.new_page(viewport={"width": 760, "height": 900})
         page.on("console", lambda m: print(f"    [console:{m.type}] {m.text}") if m.type == "error" else None)
 

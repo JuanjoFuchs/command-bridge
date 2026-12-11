@@ -1,0 +1,240 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Code map</title>
+<style>
+  /* THE CODE MAP: one minimap per file the session edited, per repo. Each is the file itself in 2 px monospace (the
+     canvas zooms in to read it), added lines green, removed lines red where they were, long unchanged stretches
+     folded, and a blue line from an edit to the definition it uses in another edited file. */
+  body { margin:0; background:#0d1117; color:#e6edf3; font:14px/1.4 ui-sans-serif, system-ui, sans-serif; }
+  .cm-top { display:flex; align-items:center; gap:14px; padding:10px 14px; border-bottom:1px solid #30363d; }
+  .cm-title { font-size:20px; font-weight:700; }
+  .cm-top select, .cm-top button { font:15px ui-sans-serif, system-ui, sans-serif; background:#161b22; color:#e6edf3;
+    border:1px solid #30363d; border-radius:6px; padding:4px 8px; }
+  .cm-pin { color:#e3b341; font-size:15px; }
+  .cm-error { margin:8px 14px; padding:8px 12px; border-radius:6px; background:#4a2228; color:#f8c4c9; }
+  .cm-repo { position:relative; margin:14px; }
+  .cm-repo-name { font-size:17px; font-weight:700; margin:0 0 8px; }
+  .cm-repo-name small { font-weight:400; color:#8b949e; font-size:13px; }
+  .cm-none { color:#8b949e; padding:14px; font-size:16px; }
+  .cm-col { position:absolute; background:#161b22; border:1px solid #30363d; border-radius:4px; overflow:hidden; }
+  .cm-head { padding:4px 8px 8px; box-sizing:border-box; border-bottom:1px solid #30363d; overflow:hidden; }
+  .cm-dir { font-size:9px; color:#8b949e; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .cm-name { font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .cm-meta { font-size:10px; color:#8b949e; margin-top:2px; white-space:nowrap; }
+  .cm-a-n { color:#3fb950; } .cm-d-n { color:#f85149; }
+  .cm-badge { display:inline-block; padding:0 4px; border-radius:3px; font-size:9px; margin-left:4px; }
+  .cm-b-unc { background:#3d2e00; color:#e3b341; } .cm-b-com { background:#0d2d1a; color:#56d364; }
+  .cm-b-new { background:#0c2d6b; color:#79c0ff; } .cm-b-del { background:#4a2228; color:#ffa198; }
+  .cm-size { position:relative; height:4px; background:#30363d; border-radius:2px; margin-top:6px; }
+  .cm-tick { position:absolute; top:-2px; width:2px; height:8px; background:#58a6ff; }
+  .cm-body { font-family:ui-monospace, Consolas, monospace; font-size:2px; line-height:3px; color:#adbac7; white-space:pre; }
+  .cm-l { height:3px; padding-left:4px; overflow:hidden; }
+  .cm-a { background:rgba(46,160,67,.35); box-shadow:inset 3px 0 #3fb950; }
+  .cm-d { background:rgba(248,81,73,.30); box-shadow:inset 3px 0 #f85149; color:#ffa198; }
+  .cm-f { height:16px; line-height:16px; font:8px ui-sans-serif, system-ui, sans-serif; color:#6e7681; text-align:center;
+          background:repeating-linear-gradient(135deg,#161b22 0 4px,#1c2128 4px 8px); }
+  .cm-bin { padding:8px; font-size:10px; color:#8b949e; }
+  .cm-list { margin:4px 14px 14px; color:#8b949e; font-size:13px; }
+  svg.cm-links { position:absolute; left:0; top:0; pointer-events:none; }
+</style>
+</head>
+<body>
+<div id="wrap"><div class="cm-none">reading the code map…</div></div>
+<script>
+// THE CODE MAP AS A LIVE FRAME (CB describe `live`). CB pushes {data, version, viewport}; this page draws it and posts
+// {action, args, version} back: `show` switches the lane or pins a commit. All the reading is collect.py's; this draws.
+let version = 0, state = null, lastAsk = 0;
+const AUTO = { everyMs: 60000, tickMs: 10000 };
+// HEAD_H holds the header's four lines AND the change-marker bar with its ticks, clear of the first code line.
+// A box's body is exactly its code: the header gives a short file its presence, an empty body would only be space.
+// FAN: parallel lines in one gutter sit this far apart, enough to follow each by eye; LINK_COLORS tells them apart too.
+const COL_W = 200, GUTTER = 72, HEAD_H = 72, LINE_PX = 3, FOLD_H = 16, TOP_LANE = 24, MIN_BODY = LINE_PX, FAN = 14;
+const LINK_COLORS = ["#58a6ff", "#f0883e", "#bc8cff", "#3fb9a0", "#ff7b9c", "#d29922"];
+const inView = () => document.visibilityState === "visible" && innerWidth > 0 && innerHeight > 0;
+const act = (action, args) => {
+  if (action === "refresh") lastAsk = Date.now();
+  parent.postMessage({ type: "cb-live-act", action, args: args || {}, version }, "*");
+};
+setInterval(() => { if (state && inView() && Date.now() - lastAsk >= AUTO.everyMs) act("refresh"); }, AUTO.tickMs);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const SVG = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+
+// Each row's y in the column body, and every line number's y (a folded line sits mid-fold), for the links.
+function rowsLayout(f) {
+  let y = 0; const lineY = {};
+  for (const r of f.rows) {
+    if (r[0] === "l") { lineY[r[1]] = y; y += LINE_PX; }
+    else if (r[0] === "d") y += LINE_PX;
+    else { y += FOLD_H; }
+  }
+  return { height: Math.max(y, f.binary ? 28 : MIN_BODY), lineY };
+}
+
+function column(f, x, top, height) {
+  const col = el("div", "cm-col");
+  col.id = "cm-" + f.rel.replace(/\W/g, "-");
+  col.style.cssText = `left:${x}px;top:${top}px;width:${COL_W}px;height:${HEAD_H + height}px`;
+  const head = el("div", "cm-head"); head.style.height = HEAD_H + "px";
+  head.appendChild(el("div", "cm-dir", (f.dir ? f.dir + "/" : "") || " "));
+  head.appendChild(el("div", "cm-name", f.name));
+  const meta = el("div", "cm-meta");
+  meta.appendChild(el("span", "cm-a-n", "+" + f.n_add)); meta.appendChild(document.createTextNode(" "));
+  meta.appendChild(el("span", "cm-d-n", "−" + f.n_del));
+  meta.appendChild(document.createTextNode(" · " + f.total.toLocaleString() + " lines"));
+  if (f.uncommitted) meta.appendChild(el("span", "cm-badge cm-b-unc", "uncommitted"));
+  if (f.committed) meta.appendChild(el("span", "cm-badge cm-b-com", "committed"));
+  if (f.new) meta.appendChild(el("span", "cm-badge cm-b-new", "new"));
+  if (f.deleted) meta.appendChild(el("span", "cm-badge cm-b-del", "deleted"));
+  head.appendChild(meta);
+  const size = el("div", "cm-size"), total = Math.max(1, f.total);
+  for (const t of f.ticks) { const k = el("div", "cm-tick"); k.style.left = (100 * (t - 1) / total).toFixed(1) + "%"; size.appendChild(k); }
+  head.appendChild(size);
+  col.appendChild(head);
+  const body = el("div", "cm-body");
+  if (f.binary) body.appendChild(el("div", "cm-bin", "binary or generated: not drawn"));
+  for (const r of f.rows) {
+    if (r[0] === "f") body.appendChild(el("div", "cm-f", r[1].toLocaleString() + (r[1] === 1 ? " line" : " lines") + " unchanged"));
+    else if (r[0] === "d") body.appendChild(el("div", "cm-l cm-d", r[1] || " "));
+    else body.appendChild(el("div", r[3] ? "cm-l cm-a" : "cm-l", r[2] || " "));
+  }
+  col.appendChild(body);
+  return col;
+}
+
+// ONE REPO ON A GRID, `perRow` files a row. Every link leaves its box into a GUTTER (the empty column between boxes,
+// one on each side of every box), runs along a BAND (the empty strip above the row it ends in, one lane per link),
+// and comes down the target's gutter into it: gutters and bands hold no box, so no line crosses one, and each label sits
+// on its own band lane, clear of every box edge. Numbers only: `repoBlock` draws it, `fit` picks the `perRow` that
+// lets the map be drawn biggest in the frame.
+const ROW_GAP = 16, BAND_PAD = 10, LABEL_PAD = 6;
+function layoutRepo(repo, lays, perRow) {
+  const files = repo.files, n = files.length, idx = {};
+  files.forEach((f, i) => { idx[f.rel] = i; });
+  const cols = Math.max(1, Math.min(perRow, n)), rows = Math.ceil(n / cols), CW = COL_W + GUTTER;
+  const cell = (i) => ({ r: Math.floor(i / cols), c: i % cols });
+  const links = repo.links.filter(l => idx[l.src] !== undefined && idx[l.dst] !== undefined);
+  const inBand = Array(rows).fill(0);
+  for (const l of links) inBand[cell(idx[l.dst]).r]++;
+  const rowH = Array(rows).fill(0);
+  files.forEach((f, i) => { const { r } = cell(i); rowH[r] = Math.max(rowH[r], HEAD_H + lays[i].height); });
+  const band = inBand.map(k => BAND_PAD + k * TOP_LANE), rowTop = [];
+  let y = 0;
+  for (let r = 0; r < rows; r++) { y += band[r]; rowTop.push(y); y += rowH[r] + ROW_GAP; }
+  const xOf = (c) => GUTTER + c * CW;
+  const pos = files.map((f, i) => { const { r, c } = cell(i); return { x: xOf(c), y: rowTop[r] }; });
+  const fan = {}, laneIn = Array(rows).fill(0), paths = [];
+  // each line in a gutter its own vertical, FAN apart, never past the gutter's edge (a sixth line shares the outermost)
+  const reach = GUTTER / 2 - 4;
+  const fanned = (gx) => { const k = fan[gx] || 0; fan[gx] = k + 1;
+    return gx + Math.max(-reach, Math.min(reach, (k % 2 ? 1 : -1) * Math.ceil(k / 2) * FAN)); };
+  for (const l of links) {
+    const si = idx[l.src], di = idx[l.dst], s = cell(si), d = cell(di);
+    const y1 = pos[si].y + HEAD_H + (lays[si].lineY[l.src_line] || 0), y2 = pos[di].y + HEAD_H + (lays[di].lineY[l.dst_line] || 0);
+    const goRight = d.c >= s.c;                       // same column: out and in on the right
+    const x1 = goRight ? pos[si].x + COL_W : pos[si].x;
+    const inRight = d.c <= s.c;                       // the target is entered from the side facing the source
+    const x2 = inRight ? pos[di].x + COL_W : pos[di].x;
+    const gxs = fanned(x1 + (goRight ? GUTTER / 2 : -GUTTER / 2)), gxd = fanned(x2 + (inRight ? GUTTER / 2 : -GUTTER / 2));
+    const yb = rowTop[d.r] - band[d.r] + BAND_PAD / 2 + laneIn[d.r]++ * TOP_LANE + TOP_LANE / 2 + LABEL_PAD;
+    paths.push({ name: l.name, pts: [[x1, y1], [gxs, y1], [gxs, yb], [gxd, yb], [gxd, y2], [x2, y2]],
+                 label: [Math.min(gxs, gxd) + LABEL_PAD, yb - 3], color: LINK_COLORS[paths.length % LINK_COLORS.length] });
+  }
+  return { pos, paths, w: GUTTER + cols * CW, h: y };
+}
+
+function repoBlock(repo, perRow) {
+  const box = el("div", "cm-repo");
+  const title = el("div", "cm-repo-name", repo.name + " ");
+  title.appendChild(el("small", null, repo.commit ? "commit " + repo.commit.slice(0, 9) : "since " + (repo.base ? repo.base.slice(0, 9) : "the start")));
+  box.appendChild(title);
+  const lays = repo.files.map(rowsLayout), L = layoutRepo(repo, lays, perRow);
+  const area = el("div"); area.style.cssText = `position:relative;width:${L.w}px;height:${L.h}px`;
+  const svg = svgEl("svg", { class: "cm-links", width: L.w, height: L.h }), labels = [];
+  for (const p of L.paths) {
+    svg.appendChild(svgEl("path", { d: p.pts.map((q, i) => (i ? "L" : "M") + q[0].toFixed(1) + "," + q[1].toFixed(1)).join(" "), fill: "none", stroke: p.color, "stroke-width": 2, opacity: ".9", class: "cm-link" }));
+    // a dot at BOTH ends: the edit that uses the name, and the definition it uses
+    for (const q of [p.pts[0], p.pts[p.pts.length - 1]])
+      svg.appendChild(svgEl("circle", { cx: q[0].toFixed(1), cy: q[1].toFixed(1), r: 4, fill: p.color, class: "cm-dot" }));
+    const t = svgEl("text", { x: p.label[0].toFixed(1), y: p.label[1].toFixed(1), "font-size": 10, fill: p.color, stroke: "#0d1117", "stroke-width": 3, "paint-order": "stroke", "font-family": "ui-monospace,Consolas,monospace", class: "cm-label" });
+    t.textContent = p.name; labels.push(t);
+  }
+  for (const t of labels) svg.appendChild(t);       // after every line: no line runs over a name
+  area.appendChild(svg);
+  repo.files.forEach((f, i) => area.appendChild(column(f, L.pos[i].x, L.pos[i].y, lays[i].height)));
+  box.appendChild(area);
+  return { box, area, w: L.w, h: L.h };
+}
+
+// How many files a row, per repo, so the map is drawn biggest: each count is laid out and the one whose scale (the
+// frame's width over its width, its share of the frame's height over its height) is largest wins.
+function bestPerRow(repo, W, H) {
+  const lays = repo.files.map(rowsLayout);
+  let best = 1, bestK = -1;
+  for (let n = 1; n <= Math.max(1, repo.files.length); n++) {
+    const L = layoutRepo(repo, lays, n), k = Math.min(W / L.w, H / (L.h + 40));
+    if (k > bestK + 1e-9) { best = n; bestK = k; }
+  }
+  return best;
+}
+
+// FILL THE FRAME: the map is scaled up, never down below its own size, until the widest repo meets the frame's width or
+// the repos together meet its height (MAX_FIT at most), so a short session's three files use the frame, not its top
+// quarter. The code grows with it: the bigger it is drawn, the less the canvas has to zoom to read it.
+const MAX_FIT = 4;
+let viewport = null;
+function fit(blocks, topH) {
+  const W = (viewport && viewport.width || innerWidth) - 28, H = (viewport && viewport.height || innerHeight) - topH - 14;
+  const wMax = Math.max(1, ...blocks.map(b => b.w)), hSum = blocks.reduce((s, b) => s + b.h + 40, 0);
+  const k = Math.max(1, Math.min(MAX_FIT, W / wMax, H / Math.max(1, hSum)));
+  for (const b of blocks) {
+    b.area.style.transform = `scale(${k})`; b.area.style.transformOrigin = "0 0";
+    b.box.style.width = Math.ceil(b.w * k) + "px"; b.box.style.height = Math.ceil(b.h * k + 30) + "px";
+  }
+  return k;
+}
+
+function draw(error) {
+  const wrap = document.getElementById("wrap");
+  wrap.replaceChildren();
+  const top = el("div", "cm-top");
+  top.appendChild(el("div", "cm-title", "Code map"));
+  const pick = el("select");
+  for (const ln of state.lanes || []) { const o = el("option", null, ln); o.value = ln; if (ln === state.lane) o.selected = true; pick.appendChild(o); }
+  pick.addEventListener("change", () => act("show", { lane: pick.value }));
+  top.appendChild(pick);
+  if (state.commit) {
+    top.appendChild(el("span", "cm-pin", "commit " + state.commit.slice(0, 9)));
+    const back = el("button", null, "back to the session"); back.addEventListener("click", () => act("show", { commit: "" }));
+    top.appendChild(back);
+  }
+  wrap.appendChild(top);
+  if (error) wrap.appendChild(el("div", "cm-error", error + " (kept the last map)"));
+  if (state.error) wrap.appendChild(el("div", "cm-error", state.error));
+  if (!(state.repos || []).length) wrap.appendChild(el("div", "cm-none", state.commit ? "nothing in that commit" : "no edits in this session yet"));
+  const repos = state.repos || [];
+  const W = (viewport && viewport.width || innerWidth) - 28, H = (viewport && viewport.height || innerHeight) - top.offsetHeight - 14;
+  const blocks = repos.map(r => repoBlock(r, bestPerRow(r, W, H / Math.max(1, repos.length))));
+  for (const b of blocks) wrap.appendChild(b.box);
+  window.cmScale = fit(blocks, top.offsetHeight);
+  const more = (state.over || []).map(p => p + " (past the first 40)");
+  if (more.length) wrap.appendChild(el("div", "cm-list", "Also edited: " + more.join(" · ")));
+  // The headers are the smallest text read without zooming; the code itself is read zoomed in, as a minimap.
+  parent.postMessage({ type: "cb-live-size", width: wrap.scrollWidth, height: wrap.scrollHeight, min_font: 9 }, "*");
+}
+
+addEventListener("message", (e) => {
+  const d = e.data || {};
+  if (d.type === "cb-live-data") {
+    version = d.version || 0;
+    if (d.viewport && d.viewport.width) viewport = d.viewport;
+    state = d.data && d.data.state ? d.data.state : null;
+    if (state) draw(); else act("refresh");   // a new frame has no data yet: read once
+  }
+  if (d.type === "cb-live-result" && !d.ok && d.error && d.error.code !== "conflict" && state) draw(d.error.message || d.error.code);
+});
+</script>
+</body>
+</html>

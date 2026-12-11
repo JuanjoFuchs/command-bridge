@@ -13,6 +13,8 @@ import sys
 import tempfile
 import time
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
@@ -75,7 +77,7 @@ def main() -> int:
         with sync_playwright() as pw:
             for label, kw, args in cases:
                 try:
-                    b = pw.chromium.launch(headless=True, args=args, **kw)
+                    b = browser_low.launch(pw, headless=True, args=args, **kw)
                     pg = b.new_page()
                     pg.goto(f"http://127.0.0.1:{port}/?token={token}")
                     print(f"{label:24s} -> {pg.evaluate(MEASURE)}")

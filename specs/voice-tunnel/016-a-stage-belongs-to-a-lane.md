@@ -146,7 +146,7 @@ lane.** The read cursor was the same mistake (spec 015 FR1), and so was the tran
 - [ ] **AC-6** `manual` — **TC1.** On his phone with three agents: switch lanes while one is
       mid-reply and confirm no orb is left on a word. Manual because the race this fixes needs real
       ASR latency and a real switch to open the window — a test can only assert the ordering it
-      chooses, not that the window is closed in practice. 🔴 **STILL OPEN, and asking him did not close it.** JJ, 2026-08-26: *"I have never switched to another lane mid-reply."* **Absence of the symptom is not evidence here** — he has never opened the window this guards, so a morning of clean use says nothing about it. This one needs a DELIBERATE attempt: a long reply started on one lane and a switch made while it is still speaking.
+      chooses, not that the window is closed in practice. 🔴 **STILL OPEN, and asking him did not close it.** JJ: *"I have never switched to another lane mid-reply."* **Absence of the symptom is not evidence here** — he has never opened the window this guards, so a morning of clean use says nothing about it. This one needs a DELIBERATE attempt: a long reply started on one lane and a switch made while it is still speaking.
 
       🔴 **ATTEMPTED 2026-08-26, AND IT FAILED — three of Kepler's replies were destroyed.** JJ: *"I just switched to Kepler while you were still speaking this last turn."* · *"I didn't hear Kepler's turns. And they had two turns pending. And now the hand with the two counts is lost. And I don't know what Kepler wanted to say."* The timing log:
 

@@ -1,12 +1,12 @@
 """He can drag a repo box on the fleet canvas, and it stays where he put it.
 
-JJ, 2026-09-22 (dev.jsonl turns 6199-6201): *"I think you should allow me to move the repos in the canvas
+JJ (dev.jsonl turns 6199-6201): *"I think you should allow me to move the repos in the canvas
 so that I can position them accordingly because there's something wrong with the forces and the collision
 math ... only Vega agent is touching the files in that repo. So it doesn't make sense that the repo is so
 far away from that agent."* Part (b), owner-aware slots, shipped then; this is part (a).
 
 A drag that starts on a repo box moves that box (its dots carried); anywhere else still pans. On the drop a
-box is nudged to the nearest free spot: never over the agent cards (JJ, 2026-09-21: no repo inside the
+box is nudged to the nearest free spot: never over the agent cards (JJ: no repo inside the
 grid) nor over another repo. The pin is kept server-side, beside the hidden repos (spec 045), so it
 survives a reload, a restart and another device. A double-click / double-tap ON A PINNED BOX unpins it;
 double-tap on empty canvas still re-fits (vela, 2026-11-13). `fleet unpin` does it from the CLI.
@@ -121,7 +121,7 @@ def _block(src, marker):
 
 
 def _node(js):
-    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     return json.loads(out)
 
 

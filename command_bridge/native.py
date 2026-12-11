@@ -24,7 +24,7 @@ EARPIECE, SPEAKER, WIRED_HEADSET, WIRED_HEADPHONES, BLUETOOTH_SCO, USB_HEADSET, 
 
 ROUTE_PREFERENCE = (BLUETOOTH_SCO, BLE_HEADSET, WIRED_HEADSET, USB_HEADSET, WIRED_HEADPHONES, SPEAKER)
 """Spec 032/033: a headset if one is connected, else the loudspeaker — NEVER the earpiece by default
-(JJ, 2026-10-09: "now it's using the headset as if I were speaking on the phone"). The earpiece is
+(JJ: "now it's using the headset as if I were speaking on the phone"). The earpiece is
 reachable only as his explicit pick."""
 
 ROUTE_LABELS = {
@@ -100,7 +100,7 @@ def choose_route(devices: list[int], picked: int | None) -> int | None:
 
 def wanted_audio(channel_open: bool, client: NativeClient, picked: int | None) -> dict[str, Any]:
     """SPEC 043, AS POLICY. A VOICE_COMMUNICATION mic and call mode are a phone CALL to Android and
-    to a car over Bluetooth HFP, so both are held only while the channel is open. JJ, 2026-10-10:
+    to a car over Bluetooth HFP, so both are held only while the channel is open. JJ:
     "when I turn the orb off, what I want is to close all those channels. So that I can continue
     listening to music or doing other stuff in the car." """
     hold = bool(channel_open)

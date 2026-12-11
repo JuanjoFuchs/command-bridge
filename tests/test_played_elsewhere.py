@@ -1,6 +1,6 @@
 """Spec 032 — a clip heard on one device is not played again on another.
 
-JJ, 2026-10-09: *"when I switched back to the browser, the two turns from you played back in the
+JJ: *"when I switched back to the browser, the two turns from you played back in the
 browser again, as if I hadn't heard them in the app."* Every clip goes to every connected socket; a
 backgrounded browser tab queues its copy (its AudioContext is suspended) and plays it on resume. So a
 `played` receipt from ANY device is announced to the others as `clip_played`, which they drop from
@@ -97,7 +97,7 @@ def test_the_shells_clip_played_handler_drops_the_queued_copy_and_stops_the_play
           "handle({type: 'clip_played', id: 'heard'});\n"
           "console.log(JSON.stringify({left: clipQueue.map(c => c.header.id), stopped,"
           " streamCut: streamRef.cut}));")
-    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     assert out == {"left": ["next"], "stopped": ["played_elsewhere"], "streamCut": "played_elsewhere"}
 
 

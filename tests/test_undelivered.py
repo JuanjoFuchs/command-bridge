@@ -39,33 +39,17 @@ def test_nothing_is_queued_while_someone_is_listening(state):
     assert state.undelivered == []
 
 
-def test_pruning_drops_the_oldest_beyond_the_cap(state):
-    queue(state, config.UNDELIVERED_MAX + 4)
-
-    server._prune_undelivered(state)
-
-    assert len(state.undelivered) == config.UNDELIVERED_MAX
-    # The NEWEST survive. Reconnecting and hearing the four stalest answers, with the four most
-    # recent dropped, would be the worst possible truncation.
-    assert state.undelivered[-1]["header"]["id"] == f"clip-{config.UNDELIVERED_MAX + 3}"
-
-
-def test_anything_older_than_the_window_is_dropped(state):
-    queue(state, 3, at=time.time() - config.UNDELIVERED_MAX_AGE_S - 30)
-    queue(state, 1)
-
-    server._prune_undelivered(state)
-
-    assert len(state.undelivered) == 1, "stale replies must not survive the window"
-
-
-def test_the_bounds_are_tight_enough_to_be_a_conversation(state):
-    """Guards the *reason* for the numbers. Unbounded, the fix is worse than the bug: come back
-    and get read a stack of answers to questions you stopped caring about. The COUNT cap is that
-    guard now; the age bound was raised to a working day by JJ, 2026-09-29 (clips said before a page
-    connected expired unheard, and agents re-said them) — so it is bounded, not tight."""
-    assert config.UNDELIVERED_MAX <= 10
-    assert config.UNDELIVERED_MAX_AGE_S <= config.LANE_HELD_MAX_AGE_S
+def test_no_clip_is_dropped_for_its_age_or_the_queues_length(state, monkeypatch):
+    """The count cap and the age window this file used to pin are retired (JJ: *"I don't want a
+    expiration. I want you To you know get a reminder"*). The stack he would come back to is handled by holding the
+    stale ones for review and reminding the agent (tests/test_clip_reminders.py), never by dropping them silently,
+    which is what this queue did. Mutation: trim the queue in the flush again and this goes red."""
+    monkeypatch.setattr(server, "_send_clip", lambda *_a, **_k: asyncio.sleep(0, True))
+    queue(state, config.UNDELIVERED_MAX + 4, at=time.time() - 3 * 86400)
+    state.channel_open = True
+    asyncio.run(server._flush_undelivered(state))
+    held = state.lane_held.get(state.lanes.current, [])
+    assert len(held) == config.UNDELIVERED_MAX + 4, "every one is still there, held for review"
 
 
 def test_flushing_delivers_oldest_first_and_empties_the_queue(state, monkeypatch):
@@ -85,8 +69,14 @@ def test_flushing_delivers_oldest_first_and_empties_the_queue(state, monkeypatch
     delivered = asyncio.run(server._flush_undelivered(state))
 
     assert delivered == 3
-    assert sent == ["clip-0", "clip-1", "clip-2"], "replies must arrive in the order they were said"
     assert state.undelivered == [], "a delivered clip must not be delivered twice"
+    # ONE AT A TIME (vela): the oldest goes, the rest wait in the server for its receipt.
+    assert sent == ["clip-0"]
+    lane = state.lanes.current
+    for _ in range(2):
+        server._clip_played(state, sent[-1])          # its receipt
+        asyncio.run(server._flush_lane_held(state, lane))
+    assert sent == ["clip-0", "clip-1", "clip-2"], "replies must arrive in the order they were said"
 
 
 def test_a_flushed_clip_says_how_long_it_waited(state, monkeypatch):

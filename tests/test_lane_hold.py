@@ -15,7 +15,6 @@ below is the specific regression this file exists to prevent.
 NO SERVER IS STARTED HERE. A live voice session was running on `dev` throughout this work.
 """
 import asyncio
-import time
 
 import pytest
 
@@ -187,6 +186,10 @@ def test_several_held_replies_arrive_oldest_first(state, sock):
         say(state, text, lane="codex")
 
     asyncio.run(server._set_lane(state, "codex", why="tap"))
+    # One at a time (vela): each receipt sends the next.
+    for _ in range(2):
+        on_air = state.lane_inflight["codex"][0]["header"]["id"]
+        asyncio.run(server._on_control(state, '{"type": "played", "id": "%s"}' % on_air, sock))
 
     assert audio_texts(sock) == ["first", "second", "third"]
 
@@ -245,17 +248,16 @@ def test_a_say_with_no_lane_is_never_held(state, sock):
     assert audio_texts(sock) == ["hello"]
 
 
-def test_the_hold_is_bounded_the_same_way_the_undelivered_queue_is(state):
-    """Coming back to an agent after twenty minutes and being read a stack of stale answers is a
-    worse experience than being told to ask again, so the hold is bounded on both axes."""
+def test_the_hold_is_not_trimmed_however_long_it_gets(state):
+    """It used to keep only the newest UNDELIVERED_MAX, dropping the oldest. JJ: *"I don't want
+    a expiration. I want you To you know get a reminder"*: a long queue is flagged in the lane's reminder now, and
+    the agent thins it (tests/test_clip_reminders.py)."""
     state.lanes.switch("claude")
     for i in range(server.config.UNDELIVERED_MAX + 4):
         say(state, f"clip {i}", lane="codex")
 
-    assert len(state.lane_held["codex"]) == server.config.UNDELIVERED_MAX
-    # It is the OLDEST that are dropped, so what survives is what he is most likely to still want.
-    assert state.lane_held["codex"][-1]["header"]["text"].endswith(
-        str(server.config.UNDELIVERED_MAX + 3))
+    assert len(state.lane_held["codex"]) == server.config.UNDELIVERED_MAX + 4
+    assert state.lane_held["codex"][0]["header"]["text"] == "clip 0", "the oldest is still there"
 
 
 def test_a_lane_that_is_waiting_is_visible_in_status(state):
@@ -312,27 +314,22 @@ def test_an_intent_clip_supersedes_and_the_split_follows(state, sock):
     assert state.lane_split_for("codex") == {"intent": 1, "regular": 0}
 
 
-def test_the_hand_comes_down_when_the_held_clips_all_expired(state, sock):
-    """🔴 2026-09-08. Coming back to a lane whose held replies had ALL expired left the raised hand
-    stuck on its count. `_flush_lane_held` pruned the dead clips but only lowered the hand when it
-    had something to FLUSH — so an all-expired lane cleared nothing, and the page kept painting a
-    reply that no longer existed. JJ: *"the hand was still up ... it showed at number three ... I had
-    to say something for stuff to play back."* The hand must come down on an expiry too."""
+def test_the_hand_comes_down_when_the_switch_back_takes_the_last_held_clip(state, sock):
+    """🔴 A lane whose hold emptied on the switch back once kept its raised hand stuck on its count. JJ:
+    *"the hand was still up ... it showed at number three ... I had to say something for stuff to play back."* Clips
+    no longer expire (JJ), so the hold empties by playing: the hand must come down with the last one."""
     state.lanes.switch("claude")
     say(state, "codex here", lane="codex")            # a held clip on codex, the hand goes up (1)
-    # Age it past the bound so the switch-back prunes it and has nothing left to play.
-    state.lane_held["codex"][0]["at"] = time.time() - (server.config.LANE_HELD_MAX_AGE_S + 1)
 
     sock.headers.clear()
-    asyncio.run(server._set_lane(state, "codex", why="tap"))   # switch here: flush runs, prunes it
+    asyncio.run(server._set_lane(state, "codex", why="tap"))   # switch here: it goes to his speaker
 
     waiting = [h for h in sock.headers
                if h.get("type") == "lane_waiting" and h.get("lane") == "codex"]
     assert waiting and waiting[-1] == {"type": "lane_waiting", "lane": "codex", "waiting": 0}, (
-        "an all-expired lane left its raised hand stuck instead of lowering it on the switch back"
+        "the hold emptied, so the raised hand must come down"
     )
-    assert not state.lane_held.get("codex"), "the expired clips must be gone"
-    assert state.lane_expired.get("codex"), "and the agent is still told what it lost (unchanged)"
+    assert not state.lane_held.get("codex")
 
 
 def test_the_off_lane_hint_tells_the_agent_to_SPEAK_not_to_wait():
@@ -343,7 +340,7 @@ def test_the_off_lane_hint_tells_the_agent_to_SPEAK_not_to_wait():
     switches away. It ended *"then wait on this same watch"* and said nothing about speaking — and
     silence about the one thing the agent is holding reads as a rule against doing it.
 
-    JJ, 2026-08-25: *"I've noticed some agents waiting for me to return to their lane before saying
+    JJ: *"I've noticed some agents waiting for me to return to their lane before saying
     something. And that defeats the purpose because the only reason I will return to an agent's
     lane is because they said something."*
 
@@ -362,7 +359,7 @@ def test_the_off_lane_hint_tells_the_agent_to_SPEAK_not_to_wait():
 
 
 def test_a_flushed_reply_survives_a_barge_in_and_the_hand_comes_back(_his_voice, state, sock):
-    """🔴 SPEC 022 — THE LOSS JJ HIT ON 2026-08-26, and the one this file's older guard missed.
+    """🔴 SPEC 022 — THE LOSS JJ HIT, and the one this file's older guard missed.
 
     The store was protected; the CLIPS were not. `_flush_lane_held` popped them out of
     `lane_held` and pushed them to the browser, and the `stop_playback` that barge-in broadcasts
@@ -380,13 +377,15 @@ def test_a_flushed_reply_survives_a_barge_in_and_the_hand_comes_back(_his_voice,
     say(state, "codex first", lane="codex")
     say(state, "codex second", lane="codex")
 
-    # He taps over to codex. BOTH clips are flushed to the browser and are now in flight; the
-    # first is on the speaker, the second is queued behind it.
+    # He taps over to codex. The first is on the speaker; since one-at-a-time (vela) the
+    # second waits in the server for its receipt instead of queuing in the browser.
     asyncio.run(server._set_lane(state, "codex", why="tap"))
-    assert len(state.lane_inflight.get("codex", [])) == 2, (
-        "the flush must keep a copy of each until playback lands"
+    assert len(state.lane_inflight.get("codex", [])) == 1, (
+        "the flush must keep a copy of the one on the air until playback lands"
     )
-    assert not state.lane_held.get("codex"), "and it is no longer merely held"
+    assert [c["header"]["text"] for c in state.lane_held.get("codex", [])] == ["codex second"], (
+        "and the one behind it never left the server"
+    )
 
     # He speaks before it plays. Barge-in tells the page to drop its whole queue.
     # `speaking_lane` is the gate's source since spec 026 FR2 — and the flush above set it to

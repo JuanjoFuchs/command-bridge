@@ -186,11 +186,13 @@ class Server:
         self.proc = subprocess.Popen(
             [sys.executable, os.path.join(ROOT, "bin", "command-bridge-run.py"), "serve",
              "--port", str(self.port), "--token", TOKEN],
-            cwd=ROOT, stdout=self.log, stderr=subprocess.STDOUT, env=env)
+            cwd=ROOT, stdout=self.log, stderr=subprocess.STDOUT, env=env,
+            start_new_session=os.name != "nt")  # its own group, so live._kill_tree's killpg reaches all of it
 
     def stop(self) -> None:
         if self.proc.poll() is None:
-            subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"], capture_output=True)
+            from command_bridge import live
+            live._kill_tree(self.proc)  # taskkill on Windows, its process group elsewhere (no taskkill on Linux)
         self.log.close()
 
     def turns(self, session: str = "main") -> list[dict]:

@@ -1,6 +1,6 @@
 """The idle and teardown alerts carry the teardown gate's verdict on the worker's resume point.
 
-JJ, 2026-11-17 15:18:23, after herdr-grid refused atlas's teardown (a 176-line `_status.md`) and nobody knew it:
+JJ, after herdr-grid refused atlas's teardown (a 176-line `_status.md`) and nobody knew it:
 "how are you going to make sure that the feedback is immediate for both agents?" · 15:19:20, on this alert
 saying whether the resume point passes (missing / over 40 / stale): "Yes, that's okay."
 

@@ -1,6 +1,6 @@
 """Searches and commits show on the fleet canvas, not only reads, writes and edits.
 
-JJ, 2026-09-22 (dev.jsonl turns 6332-6335): "we need to be able to understand and see commands. Right now, we
+JJ (dev.jsonl turns 6332-6335): "we need to be able to understand and see commands. Right now, we
 are only tracking [tool] uses for read, write, and edit ... figure out a way to chart or diagram, in this
 canvas, the other ... tooled uses." Shell commands became boxes in 1965f90; searches and commits stayed
 invisible: Grep/Glob only bumped a count, a shell `rg`/`grep`/`find` was dropped as trivial, and a commit was
@@ -8,7 +8,7 @@ the `git` box's sub only when git made the busiest six.
 
 Plan agreed with vela (2026-11-13): ONE "search" box (sub grep / glob / rg / find) and ONE "web" box (sub
 search / fetch) on the existing command-box path, so no box per pattern; a commit lands on the REPO it changed,
-as a tick in that repo box's title row.
+as a tick in that repo box's title row. Fleet parser only: the gatherer's /entities carries neither.
 """
 import datetime as dt
 import json
@@ -202,7 +202,7 @@ def test_the_repo_box_commit_tick():
     js = _block(INDEX, "function commitTick(") + "\nconsole.log(JSON.stringify([" \
         "commitTick(null, 1000), commitTick({n: 3, t: 1000 - 240}, 1000), commitTick({n: 1, t: 995}, 1000)," \
         "commitTick({n: 2, t: 1000 - 7200}, 1000)]));"
-    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     none, older, fresh, hours = out
     assert none is None
     assert older == {"text": "\u27133 \u00b7 4m", "lit": False}

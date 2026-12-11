@@ -1,7 +1,7 @@
 """Muting and unmuting by voice (spec 064): the two phrases, matched as a whole utterance.
 
-JJ, 2026-10-28 16:53: "I would like to be able to mute you and unmute you by talking. I would like to
-say 'hey Magnus, mute' or 'hey Magnus, unmute'." 16:55: "the only thing you have to listen for while
+JJ: "I would like to be able to mute you and unmute you by talking. I would like to
+say 'hey Magnus, mute' or 'hey Magnus, unmute'." · "the only thing you have to listen for while
 muted is hey Magnus unmute."
 
 The match is the WHOLE utterance, after punctuation and case are dropped: "hey magnus unmute". A sentence
@@ -21,8 +21,8 @@ import re
 # it takes only an exact name: with a near-miss, "a vegan listen" hit vega (mizar, 2026-11-09).
 _GREETING = r"(?:hey|hi|okay|ok|a)"
 _EXACT_NAME_ONLY = "a"
-# "listen" is his second unmute phrase (JJ, 16:55: "hey Magnus, listen")
-# ...and the ways the recogniser writes "unmute" in a quick phrase (JJ, 2026-11-18 12:37:24-52: "I said Hey Magnus unmute
+# "listen" is his second unmute phrase (JJ: "hey Magnus, listen")
+# ...and the ways the recogniser writes "unmute" in a quick phrase (JJ: "I said Hey Magnus unmute
 # four times ... it reached you as end mute"; turn 23689 "Hey Magnus and Mute."): and, end, an. Only in the whole phrase,
 # so "mute" alone stays mute, and "hey magnus and" is nothing
 _UNMUTE = r"(?:un\s*-?\s*mute|(?:on|and|end|an)\s+mute|unmute|listen)"
@@ -59,7 +59,7 @@ def unmute_target(text: str, names: list[str]) -> str | None:
 
 def unmute_miss(text: str, names: list[str]) -> dict:
     """Why a muted utterance wasn't the unmute phrase, without any of its words: how many there were, and
-    whether each part of the phrase was there. His words stay out of the log (JJ, 2026-10-28)."""
+    whether each part of the phrase was there. His words stay out of the log (JJ)."""
     norm = _norm(text)
     words = norm.split()
     return {"words": len(words),

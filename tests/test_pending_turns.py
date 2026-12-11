@@ -111,7 +111,7 @@ def test_a_restart_does_not_forget_how_far_each_LANE_had_read(monkeypatch, tmp_p
 
 
 def test_a_restart_keeps_the_lane_he_was_on(monkeypatch, tmp_path):
-    """2026-09-30: *"I want the lane that I am on to be remembered across restarts."* A restart used
+    """*"I want the lane that I am on to be remembered across restarts."* A restart used
     to drop him on the default lane, so his next sentence to dexter reached magnus."""
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
     store.write_lanes("t", ["atlas", "dexter"])

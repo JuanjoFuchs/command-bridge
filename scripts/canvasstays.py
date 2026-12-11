@@ -1,7 +1,7 @@
 """The canvas stays until an agent or he closes it, and `say` / `watch` say what he is looking at.
 
-JJ, 2026-11-06 16:54: "the fact that the canvas hides when I speak, after I speak ... I would like you to
-have control on when to show or hide the canvas." 16:55:22: "include feedback of whether the canvas is
+JJ: "the fact that the canvas hides when I speak, after I speak ... I would like you to
+have control on when to show or hide the canvas." · "include feedback of whether the canvas is
 open or not and what frame is focused right now so that you know what I'm seeing."
 
 Drives the real CLI against a real server and real headless pages: a clip is synthesized and played, his
@@ -18,6 +18,9 @@ that, and comes through `say` and `watch`.
     Y  the frame he was reading goes away: lands on what is left, unless he panned off on purpose
     W  the frame he is plainly looking at stays named: 1 px drag, wheel notch, lane back, canvas reload, session
        back, restart; and is null when it really isn't one frame
+    S  "this frame": the board moves under a still camera after a look (the frame reflows shorter, a big frame
+       lands) and the frame he was brought to stays named while it is the largest share of the view; his hand
+       ends that
     F  layouts: desktop and phone, the close control reachable, the transcript back after it (shots)
     P  phone, portrait and landscape: the open canvas clears the lane row, a tap there switches and the
        canvas follows, the close control is reachable, and one tap brings the transcript back (shots)
@@ -51,6 +54,8 @@ import threading
 import time
 import urllib.request
 from typing import Any
+
+import browser_low
 
 ROOT =os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = os.path.join(ROOT, "bin", "command-bridge-run.py")
@@ -146,7 +151,8 @@ class His:
         self.ui = next(f for f in self.page.frames if "/ui" in f.url)
         self.canvas = next(f for f in self.page.frames if "/canvas" in f.url)
         if mic:
-            self.ui.evaluate("() => document.getElementById('orb').click()")
+            # `#power`: the single orb was retired (0cff352c), so its click found nothing and every scenario died here.
+            self.ui.evaluate("() => (document.getElementById('power') || document.getElementById('orb')).click()")
             self.ui.wait_for_function("() => window.__voiceTunnel && window.__voiceTunnel.connected === true",
                                       timeout=30000)
             self.ui.evaluate("() => window.__voiceTunnel.signal('muted', true)")
@@ -522,8 +528,8 @@ def scenario_f(rig: Rig, p: His, browser, shots: str) -> None:
 
 
 def scenario_p(rig: Rig, browser, shots: str) -> None:
-    """The phone: the open canvas leaves the lane row visible and tappable (JJ, 2026-09-25: "never cover the
-    agent cards"; magnus, 2026-11-06 18:17). A real click at the dot's own coordinates, so what is on top wins."""
+    """The phone: the open canvas leaves the lane row visible and tappable (JJ: "never cover the
+    agent cards"; magnus). A real click at the dot's own coordinates, so what is on top wins."""
     settle_lane = """(l) => { const b = document.querySelector(`#orbs button[data-lane="${l}"]`);
         if (!b) return null; const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
         const el = document.elementFromPoint(x, y);
@@ -587,7 +593,7 @@ def scenario_p(rig: Rig, browser, shots: str) -> None:
 
 
 def scenario_t(rig: Rig, browser, shots: str) -> None:
-    """His fingers on a phone (JJ, 2026-11-07 12:55:09: "It's right now responding to just one finger. I cannot
+    """His fingers on a phone (JJ: "It's right now responding to just one finger. I cannot
     pan around. If I just move with one finger, it zooms, and two fingers does nothing."). Real multi-touch through
     CDP, on the agent canvas and on the repo canvas: one finger pans and never zooms, two fingers zoom about their
     midpoint. Then the case that broke it: his finger on a card while the agent rewrites that frame. The card is
@@ -894,6 +900,61 @@ def scenario_w(rig: Rig, p: His) -> None:
     check(rig.view() == wanted, "W13 ...and it is still that one after a canvas reload", rig.view())
     rig.cli("lane", "switch", LANE)
     rig.cli("lane", "remove", pair)
+    p.wait(500)
+
+
+def scenario_s(rig: Rig, p: His) -> None:
+    """"This frame" is the frame he was brought to while the board moves under a still camera: a look at a very tall
+    frame, then the frame reflows shorter and a big new frame lands, so another frame takes the view's centre with a
+    sliver of the first still on screen. Named until his own hand moves the camera; then the centre decides."""
+    lane = "thisf"
+    rig.cli("lane", "add", lane)
+    rig.draw(lane, "journal", 900, 4000)
+    p.wait(2000)
+    settle(rig, p, lane)
+    rig.cli("point", "--lane", lane, "journal", "--look")
+    p.wait(1800)
+    want = {"open": True, "lane": lane, "frame": "journal"}
+    check(rig.view() == want, "S0 looked at the very tall frame", rig.view())
+
+    def centre() -> Any:
+        return p.canvas.evaluate("""() => { const v = document.getElementById('view').getBoundingClientRect();
+            const el = document.elementFromPoint((v.left + v.right) / 2, (v.top + v.bottom) / 2);
+            const c = el && el.closest('.card[data-frame]'); return c ? c.dataset.frame : null; }""")
+
+    def largest() -> Any:
+        """The frame taking the largest share of the view, measured on the page."""
+        return p.canvas.evaluate("""() => { const v = document.getElementById('view').getBoundingClientRect();
+            let best = null, most = 0;
+            for (const c of document.querySelectorAll('.card[data-frame]')) {
+              const r = c.getBoundingClientRect();
+              const a = Math.max(0, Math.min(r.right, v.right) - Math.max(r.left, v.left))
+                      * Math.max(0, Math.min(r.bottom, v.bottom) - Math.max(r.top, v.top));
+              if (a > most) { most = a; best = c.dataset.frame; } }
+            return best; }""")
+
+    rig.draw(lane, "journal", 900, 1400)         # its pictures reflow: shorter under the same camera
+    rig.draw(lane, "copy", 1400, 2400)           # and a big frame lands beside or below it
+    p.wait(2500)
+    on_screen, at_centre, most = p.shows()["cards"], centre(), largest()
+    # Which way the board moved is the packer's, so it is reported, not judged: the frame he looked at may stay at the
+    # centre (layout follows the frame he is looking at), or another may take it. S2 holds either way.
+    print(f"INFO  S1 after the board moved: centre {at_centre}, largest share {most}, on screen {on_screen}", flush=True)
+    named = rig.view()
+    expect = "journal" if most == "journal" else at_centre
+    check(isinstance(named, dict) and named["frame"] == expect,
+          "S2 ...canvas_view names his frame while it is the largest share of the view, else the one at the centre",
+          [named, {"largest": most, "centre": at_centre}])
+    box = p.ui.locator("#sharecanvas").bounding_box()
+    assert box is not None
+    p.page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    p.page.mouse.wheel(0, -100)                  # his hand
+    p.wait(900)
+    v = rig.view()
+    check(isinstance(v, dict) and v["frame"] == centre(),
+          "S3 his hand moved the camera: now the frame at the centre", [v, centre()])
+    rig.cli("lane", "switch", LANE)
+    rig.cli("lane", "remove", lane)
     p.wait(500)
 
 
@@ -1252,7 +1313,8 @@ def scenario_v(rig: Rig, p: His, browser, rest_s: int) -> None:
     two = His(browser, rig.base, 390, 844, mic=False)
     try:
         two.wait(800)
-        check(rig.view() == laptop and laptop["open"] is True, "V15f a second page loading is not him touching it: the laptop still answers", [laptop, rig.view()])
+        seen = {k: (rig.view() or {}).get(k) for k in ("open", "lane", "frame")}   # with two pages it says more
+        check(seen == {k: laptop.get(k) for k in ("open", "lane", "frame")} and laptop["open"] is True, "V15f a second page loading is not him touching it: the laptop still answers", [laptop, rig.view()])
         p.wait(5200)           # his hand says so at most once per VIEW_TOUCH_GAP_MS
         p.tap_close()
         p.wait(500)
@@ -1363,7 +1425,7 @@ def main() -> int:  # noqa: C901 — one list of scenarios
         pass
     from playwright.sync_api import sync_playwright
 
-    want = set(args.only.split(",")) if args.only else set("ABCDEXYWFPTGVRL")
+    want = set(args.only.split(",")) if args.only else set("ABCDEXYWSFPTGVRL")
     rig = Rig(args.port)
     try:
         rig.cli("lane", "add", LANE)
@@ -1377,7 +1439,7 @@ def main() -> int:  # noqa: C901 — one list of scenarios
         if "V" in want:
             check(rig.view() is None, "V0 no page: null", rig.view())
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+            browser = browser_low.launch(pw, args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
                                                "--autoplay-policy=no-user-gesture-required"])
             p = His(browser, rig.base)
             for name, run in (("A", lambda: scenario_a(rig, p)), ("B", lambda: scenario_b(rig, p)),
@@ -1386,6 +1448,7 @@ def main() -> int:  # noqa: C901 — one list of scenarios
                               ("X", lambda: scenario_x(rig, p)),
                               ("Y", lambda: scenario_y(rig, p)),
                               ("W", lambda: scenario_w(rig, p)),
+                              ("S", lambda: scenario_s(rig, p)),
                               ("F", lambda: scenario_f(rig, p, browser, args.shots)),
                               ("P", lambda: scenario_p(rig, browser, args.shots)),
                               ("T", lambda: scenario_t(rig, browser, args.shots)),

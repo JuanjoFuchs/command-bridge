@@ -88,7 +88,7 @@ def test_nobody_listening_outranks_the_hold(monkeypatch):
     assert out["spoke"] == "held" and out["delivered"] is False
 
 
-# verbose OFF: retired with the second mode (JJ, 2026-09-02); see test_verbose_is_the_only_mode.py
+# verbose OFF: retired with the second mode (JJ); see test_verbose_is_the_only_mode.py
 
 
 # --------------------------------------------------------------------- detaching the watch
@@ -98,7 +98,7 @@ def test_the_background_flag_resolves_its_own_argument_about_detaching():
     """The detaching rule lives in ONE place — since 2026-10-01 the `--background` arg, which
     replaced `--timeout` — and must name both halves: a LISTEN run in the background holds long and
     is fine, and the `--reply` watch a refused `say` hands back as its `remedy` runs in the
-    foreground. The pre-say wait it used to name is retired (spec 028; JJ, 2026-10-22: *"I thought
+    foreground. The pre-say wait it used to name is retired (spec 028; JJ: *"I thought
     that was no longer needed, and we had retired that."*), so it must not be taught here."""
     bg = cli.DESCRIBE["commands"]["watch"]["args"]["--background"]
 

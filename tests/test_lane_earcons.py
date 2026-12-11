@@ -1,6 +1,6 @@
 """Each agent's "reply ready" sound is its own, so JJ can tell who raised a hand without looking.
 
-JJ, 2026-09-23 (dev.jsonl turns 6815-6817): *"When the agents speak to me ... I would like to be able to
+JJ (dev.jsonl turns 6815-6817): *"When the agents speak to me ... I would like to be able to
 recognize who is the one raising their hand ... right now, all the sounds are the same ... if I would
 somehow hear a cue that's unique for Orion, I would know that Orion just spoke."*
 

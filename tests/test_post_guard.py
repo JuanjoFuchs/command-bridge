@@ -4,8 +4,8 @@ A frame's own form was closed by /app's JSON-only rule; a page in ANOTHER tab on
 `<form enctype=text/plain>` to any route that reads `request.json()` (aiohttp parses JSON whatever the content type),
 with his device cookie riding along. One middleware now guards every state-changing request: an Origin that is not
 this server's own is 403, and a body that is not JSON is 415. Unchanged: the CLI (no Origin, JSON), the Android app
-(no Origin, OkHttp's `application/json; charset=utf-8`, on /lane and /pair/exchange), and the pages (same Origin,
-JSON).
+(no Origin, OkHttp's `application/json; charset=utf-8`, on /lane and /pair/exchange), the pages (same Origin, JSON),
+and the TNI proxy, which streams JPEG frames (Origin checked, type not).
 
 An in-process aiohttp app per test with the real middleware and a stand-in route per group. No server, no browser.
 """
@@ -22,7 +22,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from command_bridge import server
 
 ROUTES = ["/say", "/brief", "/shutdown", "/lane", "/mute", "/page/view", "/pair/exchange", "/canvas/frame",
-          "/switch", "/draw", "/reload", "/live/act", "/live/tap",
+          "/switch", "/draw", "/reload", "/live/act", "/live/tap", "/tni/frames",
           "/still", "/vision",                     # the camera's and the screen's routes (phone-camera, merged 11-18)
           "/vision/watch"]                         # keep an eye (vision-watch; mizar's note, vela 17:47)
 FORM = b'{"action": "switch", "name": "x"}'          # what a text/plain form can send: JSON-shaped text
@@ -51,7 +51,10 @@ def test_a_form_from_another_page_is_refused(path):
         return cross.status, same_form.status, urlenc.status
     cross, same_form, urlenc = _run(fn)
     assert cross == 403, (path, cross)
-    assert same_form == 415 and urlenc == 415, (path, same_form, urlenc)
+    if path.startswith("/tni/"):
+        assert same_form == 200 and urlenc == 200, "the TNI proxy carries JPEGs: its type is TNI's business"
+    else:
+        assert same_form == 415 and urlenc == 415, (path, same_form, urlenc)
 
 
 @pytest.mark.parametrize("path", ROUTES)

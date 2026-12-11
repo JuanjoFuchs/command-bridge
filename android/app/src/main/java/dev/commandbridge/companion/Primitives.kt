@@ -90,7 +90,7 @@ object Primitives {
     data class Report(
         val foreground: Boolean, val devices: List<Int>, val mic: Boolean, val call: Boolean,
         val device: Int?, val micError: String?,
-        /** The default network's transport (heard_via, JJ 2026-11-15: "Over the internet or the Wi-Fi"), or null. */
+        /** The default network's transport (heard_via, JJ: "Over the internet or the Wi-Fi"), or null. */
         val network: String? = null,
     ) {
         fun toJson(): JSONObject = JSONObject().put("type", "native_state").put("foreground", foreground)

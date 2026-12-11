@@ -12,8 +12,8 @@ blocks: []
 ## Overview
 
 On 2026-10-09 ngrok's free plan hit its data cap (`ERR_NGROK_725`): new connections are refused and
-the phone cannot reach the bridge. Tailscale is not an option on this PC: it breaks his AWS work VPN
-even with `--accept-dns=false`. At home the phone and the
+the phone cannot reach the bridge. Tailscale is not an option on this PC: it breaks a corporate VPN
+on the same machine even with `--accept-dns=false`. At home the phone and the
 PC share a Wi-Fi network, and the app captures the microphone natively, so it does not need the secure
 context a browser page does. JJ: *"ok, let's go with local network first then."*
 
@@ -21,7 +21,7 @@ So the server can ALSO listen on the home Wi-Fi, and the app prefers that path w
 back to the tunnel when it doesn't, on its own, as he moves between networks.
 
 This PC has more than one network: Wi-Fi at home, Ethernet on the corporate network when docked, an
-AWS Client VPN adapter, Hyper-V and Tailscale virtual adapters. **Only the Wi-Fi adapter's private
+VPN adapter, Hyper-V and Tailscale virtual adapters. **Only the Wi-Fi adapter's private
 address is ever bound.** Never `0.0.0.0`, never a VPN, virtual or Ethernet adapter.
 
 The tunnel had a browser sign-in in front of every route. The LAN has nothing in front of it, so on the
@@ -69,7 +69,7 @@ the credential (spec 031), and it is limited to peers on the Wi-Fi subnet.
   rule needs an elevated prompt, which the agent does not have, so the exact command is handed to JJ:
 
   ```powershell
-  Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private; New-NetFirewallRule -DisplayName "Command Bridge (home Wi-Fi)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8765 -LocalAddress 192.168.1.169 -RemoteAddress LocalSubnet -InterfaceAlias "Wi-Fi" -Profile Private
+  Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private; New-NetFirewallRule -DisplayName "Command Bridge (home Wi-Fi)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8765 -LocalAddress 192.168.1.42 -RemoteAddress LocalSubnet -InterfaceAlias "Wi-Fi" -Profile Private
   ```
 
   The first half is needed because Windows has his home Wi-Fi on the **Public** profile, where a

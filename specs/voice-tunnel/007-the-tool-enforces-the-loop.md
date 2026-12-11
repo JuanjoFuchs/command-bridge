@@ -26,7 +26,7 @@ capability; it removes ways to get the existing capability wrong.
 > method named on it. Build-only verification is insufficient. The agent must iterate until verification
 > passes.
 
-## JJ's rulings (2026-08-18 and 2026-08-19)
+## JJ's rulings
 
 > The `say` command should exit with an error and not stream what you're saying if there was a turn from
 > me that you didn't see. It should say the operator did not hear you because there was this turn —
@@ -195,7 +195,7 @@ since the thing being removed is feedback he has had in every session so far.
 | No bypass flag | It would be used exactly when the check matters | `--force` |
 | The refusal applies to `--now` too | The hurried path is the one that skips checks; the code already samples the state there | Exempting `--now` from the refusal |
 | Refuse **before** synthesis | Nothing to discard, nothing queued, no 409-and-drop | Synthesise then discard |
-| **Remove `drain` outright; `watch` is the only waiting command** | The two names caused a wrong rule to ship. JJ, 2026-08-19: *"I want to be explicit. The only command is `watch`."* | A note saying "these are the same"; a deprecation alias that keeps both names working |
+| **Remove `drain` outright; `watch` is the only waiting command** | The two names caused a wrong rule to ship. JJ: *"I want to be explicit. The only command is `watch`."* | A note saying "these are the same"; a deprecation alias that keeps both names working |
 | Implement cue option A, and flag option B | A is the literal reading of his ruling; B widens a frozen vocabulary | Deciding B unilaterally; leaving the cue on capture |
 
 ## Implementation Tasks

@@ -11,7 +11,7 @@ blocks: []
 ## Overview
 
 A repo file dot stayed on the repo canvas for 24 hours (`fleet.build_board(hours=24)` and the page's
-`F.STALE_S`). JJ, voice 2026-10-14, 17:20: "the sunflower view is better when we have a lot of dots,
+`F.STALE_S`). JJ, voice: "the sunflower view is better when we have a lot of dots,
 but the tree view is not so forgiving on that ... maybe instead of being fixed time, it should be
 amount of turns from me. How many turns ago." Measured on that day's data (385 dots): 8h kept 383,
 1h 134, the last 50 of his turns 96 (27 minutes at that pace). His decision, 17:32: "why would it be

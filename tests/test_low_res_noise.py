@@ -7,7 +7,7 @@ returned 68 canvas_check lines, 62 of them low_res, all for frames he was not lo
 2. report each frame once per edit, like canvas_check's other problems (spec 061).
 
 A standalone image frame warns too, under the same scope (magnus 15:32:47, reversing 15:14's "never for an
-image frame": "JJ's 12:03 case was exactly that, so the tool must catch it").
+image frame": "JJ's case was exactly that, so the tool must catch it").
 
 The fixture is that say's real canvas status, rebuilt from its output and the lane's canvas folder, with
 every frame and picture name replaced by a neutral one (`board-01` is the frame the say showed).
@@ -71,7 +71,7 @@ def test_a_shown_image_frame_from_the_real_case_warns(canvas_at):
 
 
 def test_a_standalone_image_frame_warns_when_shown(canvas_at):
-    """magnus 15:32:47: "Warn on a shown image frame too: JJ's 12:03 case was exactly that"."""
+    """magnus: "Warn on a shown image frame too: JJ's case was exactly that"."""
     photo = {"id": "photo", "kind": "image", "file": "photo.jpg", "image_px": LOW}
     canvas_at({"clients": 1, "lanes": {"magnus": [photo]}},
               {"open": True, "lane": "magnus", "frame": "photo"})

@@ -98,7 +98,7 @@ def he_says(st, monkeypatch, text):
     """His utterance through the real close path (`_emit_closed`, which a mute, an orb tap or a dropped
     socket takes), ASR and the voiceprint stubbed."""
     monkeypatch.setattr(st.recognizer, "transcribe", lambda samples: text)
-    monkeypatch.setattr(st, "embedder", types.SimpleNamespace(available=False))
+    monkeypatch.setattr(st.hub, "embedder", types.SimpleNamespace(available=False))  # the hub owns it (pytest 9.2 undo)
 
     async def _drive():
         await server._emit_closed(st, ((np.zeros(1600, dtype=np.float32), 0.0, 1.0), None),
@@ -151,12 +151,16 @@ def test_the_microphone_path_releases_it_when_his_turn_closes(room, monkeypatch)
     monkeypatch.setattr(server, "_take_pieces", lambda *_a: None)
     seen_pending = []
 
-    async def _emit(state, completed, loop, pieces=None):
+    async def _emit(state, completed, loop, pieces=None, opened=None):
         seen_pending.append(state.speech_pending)
         assert texts(sock) == [], "nothing may play while his turn is still being transcribed"
 
     monkeypatch.setattr(server, "_emit", _emit)
-    asyncio.run(server._on_audio(st, np.zeros(320, dtype=np.int16).tobytes(), asyncio.new_event_loop()))
+
+    async def _drive():
+        await server._on_audio(st, np.zeros(320, dtype=np.int16).tobytes(), asyncio.get_running_loop())
+        await server._turns_settled(st)              # the session's worker logs the turn, then lets the hold go
+    asyncio.run(_drive())
     assert seen_pending == [1], "precondition: the close reached _emit"
     assert texts(sock) == ["second"]
 
@@ -350,7 +354,7 @@ def test_with_no_page_connected_nothing_is_sent_and_the_clip_stays_held(live, mo
 
 def test_a_turn_read_with_the_orb_off_does_not_let_a_later_read_play_it(live, monkeypatch):
     """Orb off, magnus reads his turn; orb back on; another lane reads. Nothing may play before he speaks
-    (JJ, 2026-09-24): the read with the orb off used up the wait, it does not leave a release armed."""
+    (JJ): the read with the orb off used up the wait, it does not leave a release armed."""
     st, sock = live
     barge_returns_one_to_the_live_hold(st, sock)
     turn = he_says(st, monkeypatch, "wait, what about the tests")
@@ -369,14 +373,18 @@ def test_a_flush_that_parks_a_clip_again_leaves_the_hand_up(room, monkeypatch):
     st.lane_held["magnus"] = [{"header": {"id": "c1", "text": "c1"}, "pcm": b"1", "at": now - 2},
                               {"header": {"id": "c2", "text": "c2"}, "pcm": b"2", "at": now - 1}]
     real = server._send_clip
+    talking = {"on": False}
 
     async def send(state, header, pcm, inflight=None):
+        talking["on"] = True                                     # he starts talking once the flush is sending
         if header.get("id") == "c2" and inflight is not None:   # he barges while c2 waits for the lock
             inflight["handed_back"] = True
         return await real(state, header, pcm, inflight=inflight)
 
     monkeypatch.setattr(server, "_send_clip", send)
-    monkeypatch.setattr(st, "reply_held", lambda: True)     # he is talking: the nested release plays nothing
+    # He is talking from the first send on: the nested release plays nothing. Not before the flush, which since rule 6
+    # (gap C) sends nothing while he talks.
+    monkeypatch.setattr(st, "reply_held", lambda: talking["on"])
     asyncio.run(server._flush_lane_held(st, "magnus"))
     waits = [h for h in sock.headers if h.get("type") == "lane_waiting" and h.get("lane") == "magnus"]
     assert [c["header"]["id"] for c in st.lane_held["magnus"]] == ["c2"]
@@ -395,7 +403,7 @@ def test_a_read_with_no_lane_does_not_free_the_live_lane(live, monkeypatch):
 
 
 def test_a_read_with_no_turn_of_his_waiting_releases_nothing(live):
-    """After the orb comes back on, a read is not him finishing anything (JJ, 2026-09-24: held clips wait for him)."""
+    """After the orb comes back on, a read is not him finishing anything (JJ: held clips wait for him)."""
     st, sock = live
     barge_returns_one_to_the_live_hold(st, sock)
     assert "magnus" not in st.lane_awaiting_read, "precondition: no turn of his is waiting on magnus"

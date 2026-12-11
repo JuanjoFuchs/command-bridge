@@ -16,7 +16,7 @@ home screen and looks like no product. Its notifications use the same stock glyp
 shows each lane's held clips as a count on that lane's card (the waiting badge), the phone shows
 nothing of it outside the app: no number on the launcher icon, no count in the notification shade.
 
-JJ, voice, 2026-10-14: *"for the Command Bridge app on the phone, I think we need a better icon. And I
+JJ, voice: *"for the Command Bridge app on the phone, I think we need a better icon. And I
 would like the notifications to show us also as the unread counts and of the bubbles in the app. And
 all of that should be driven by the command bridge web page so that the Android app stays dumb."*
 

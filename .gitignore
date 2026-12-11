@@ -1,5 +1,7 @@
 # Secrets
 .env
+# The Windows exe launcher `setup` builds (command_bridge/launcher.py): it holds this machine's Python and checkout paths
+/bin/command-bridge.exe
 # The user's app registry (frame apps, retired 11-19): commands that run on this machine, his to set
 /apps.json
 # Live frames' pins and the verified copies their actions run from (COMMAND_BRIDGE_LIVE_HOME; a checkout's root by
@@ -35,3 +37,6 @@ Thumbs.db
 # Build artifacts (pip)
 dist/
 build/
+
+# TLC trace-exploration specs, written beside a spec on every violation (scripts/tla.py turns them off)
+tla/*_TTrace_*

@@ -77,6 +77,9 @@ class TurnDetector:
         same line — the same sticky-failure rule the resident TTS voice already follows."""
         self.last_ms: float = 0.0
         self.calls: int = 0
+        self.last_prob: float | None = None
+        """The probability behind the last answer (complete when >= threshold), stamped with each ask at a turn's
+        close so a day of closes shows how sure the model was, not only what it decided."""
 
     def _ensure(self):
         if self._session is not None or self.unavailable_reason:
@@ -104,6 +107,7 @@ class TurnDetector:
                 f"turn detection needs `pip install command-bridge[turn]` ({exc})"
             )
             return None
+        from . import memstat
         try:
             opts = ort.SessionOptions()
             # Single-threaded inter-op and a modest intra-op count: this runs at a boundary while
@@ -113,10 +117,12 @@ class TurnDetector:
             opts.inter_op_num_threads = 1
             opts.intra_op_num_threads = max(1, config.turn_threads())
             opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            self._session = ort.InferenceSession(
-                model_path(), sess_options=opts, providers=["CPUExecutionProvider"]
-            )
-            self._features = WhisperFeatureExtractor(chunk_length=MAX_AUDIO_SECONDS)
+            with memstat.loading("turn") as facts:  # (which engine owns the first-speech step: memstat.loading)
+                facts["model"] = MODEL_FILE
+                self._session = ort.InferenceSession(
+                    model_path(), sess_options=opts, providers=["CPUExecutionProvider"]
+                )
+                self._features = WhisperFeatureExtractor(chunk_length=MAX_AUDIO_SECONDS)
             self._input = self._session.get_inputs()[0].name
         except Exception as exc:                      # a corrupt or mismatched model
             self.unavailable_reason = f"could not load {MODEL_FILE}: {exc}"
@@ -148,7 +154,10 @@ class TurnDetector:
                     do_normalize=True,
                 )
                 x = np.expand_dims(feats.input_features.squeeze(0).astype(np.float32), axis=0)
-                prob = float(session.run(None, {self._input: x})[0][0].item())
+                from . import memstat
+                with memstat.first_use(self, "turn"):   # the first turn judged (memstat.first_use)
+                    prob = float(session.run(None, {self._input: x})[0][0].item())
+                self.last_prob = prob
                 self.last_ms = (time.perf_counter() - t0) * 1000.0
                 self.calls += 1
                 return prob >= self.threshold

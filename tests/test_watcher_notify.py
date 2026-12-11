@@ -1,6 +1,6 @@
 """Spec 055: the canvas folder watcher wakes on OS change notifications instead of polling 5x a second.
 
-JJ, 2026-10-15 14:47-14:49, cutting file operations further: "Yes, I would use watchdog too. I don't
+JJ, cutting file operations further: "Yes, I would use watchdog too. I don't
 know why we chose not to." The scan, debounce, hash-diff and ignore rules are unchanged; what changes is
 WHEN a scan runs: on a change event, every POLL while something is settling, and otherwise only every
 FALLBACK_POLL (a safety net for drives that deliver no events). If the observer cannot start or dies,

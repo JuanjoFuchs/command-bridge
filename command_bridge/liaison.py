@@ -1,6 +1,6 @@
 """Specs 037/038: liaison mode — the liaisons speak to him and hold the camera; the others work quietly.
 
-JJ, 2026-10-09: *"there are two layers: a liaison, an agent that I speak to, versus the rest of agents
+JJ: *"there are two layers: a liaison, an agent that I speak to, versus the rest of agents
 that only speak through my liaisons."* · *"maybe Phoenix [is] the other liaison, focused on
 [another project], and Phoenix manages Atlas and Vega."*
 
@@ -14,10 +14,10 @@ someone to speak for it. While the map is non-empty:
 
 Persisted per session, so a restart keeps it. DUMB like the rest of the tool: one JSON file.
 
-TEAMS — a worker that leads workers of its own (2026-10-27). JJ, 10:48: *"make sure that the agent tree
-view supports multiple levels because Mira should be under Phoenix"* · 10:49: *"you talk to Phoenix,
+TEAMS — a worker that leads workers of its own. JJ: *"make sure that the agent tree
+view supports multiple levels because Mira should be under Phoenix"* · *"you talk to Phoenix,
 right? And Phoenix controls Mira."* A team lead is NOT a liaison (a second liaison is a promoted lead,
-its own root — JJ, 10-26 16:29): it does not speak to him, its `say` is still refused naming the TOP
+its own root — JJ): it does not speak to him, its `say` is still refused naming the TOP
 liaison, and so is every one of its workers'. The team map is only {team lead: [its workers]}, kept
 beside the liaison map: `liaison on magnus phoenix:mira,nova` — `=` makes a liaison, `:` a team. The
 team lead itself sits wherever the liaison rules put it (claimed by a `lead=` list, else the first

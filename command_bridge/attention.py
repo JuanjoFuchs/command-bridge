@@ -1,6 +1,6 @@
 """How long since JJ last gave each agent his attention, for its card (the attention-starvation cue).
 
-JJ, 2026-09-22 (dev.jsonl turns 6353-6356): "within the agent cards there should be some indicator ... that
+JJ (dev.jsonl turns 6353-6356): "within the agent cards there should be some indicator ... that
 shows when I haven't given attention to an agent in quite a while ... Attention starvation, we need to find a
 way to represent that in the agent card." It is about HIS attention, not whether the agent is idle.
 

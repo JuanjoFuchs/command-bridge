@@ -10,19 +10,24 @@ from command_bridge import gpu_recycle as gr
 
 
 def _due(**kw) -> str | None:
-    base: dict = {"used_mib": 5439, "base_mib": 4415, "growth_mib": 1024, "channel_open": False, "talking": False,
-                  "lent": False, "now": 10_000.0, "last_recycle": float("-inf")}
+    base: dict = {"used_mib": 5439, "base_mib": 4415, "growth_mib": 1024, "quiet_s": 300.0, "heard_ago": 300.0,
+                  "talking": False, "lent": False, "now": 10_000.0, "last_recycle": float("-inf")}
     base.update(kw)
     return gr.due(**base)
 
 
-def test_a_grown_gpu_with_the_orb_off_and_nothing_in_flight_is_due():
+def test_a_grown_gpu_with_him_quiet_and_nothing_in_flight_is_due():
     why = _due()
     assert why is not None and "1024" in why
 
 
+def test_never_heard_since_the_start_counts_as_quiet():
+    assert _due(heard_ago=None) is not None
+
+
 @pytest.mark.parametrize("kw", [
-    {"channel_open": True},                 # the orb is on: he may speak any moment
+    {"heard_ago": 299.0},                   # he spoke inside the quiet window: he may be about to again
+    {"heard_ago": 0.0},
     {"talking": True},                      # an utterance open, pending or transcribing
     {"lent": True},                         # the GPU is lent; the recognizer is on the CPU
     {"used_mib": 5438},                     # grown 1023 < 1024
@@ -39,17 +44,27 @@ def test_the_cooldown_and_default_are_the_decided_literals():
     assert gr.COOLDOWN_S == 1800.0
 
 
-def test_the_default_line_is_one_step(monkeypatch):
+def test_the_default_line_is_about_2_gb_and_the_quiet_window_several_minutes(monkeypatch):
+    """JJ: past about 2 GB over its load size, after several quiet
+    minutes, orb on or off, both as settings."""
     monkeypatch.delenv("COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB", raising=False)
-    assert config.gpu_recycle_growth_mib() == 1024
+    monkeypatch.delenv("COMMAND_BRIDGE_GPU_RECYCLE_QUIET_S", raising=False)
+    assert config.gpu_recycle_growth_mib() == 2048
+    assert config.gpu_recycle_quiet_s() == 300.0
     monkeypatch.setenv("COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB", "0")
     assert config.gpu_recycle_growth_mib() == 0
     monkeypatch.setenv("COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB", "lots")
-    assert config.gpu_recycle_growth_mib() == 1024
+    assert config.gpu_recycle_growth_mib() == 2048
+    for bad in ("soon", "inf", "nan", "-5"):
+        monkeypatch.setenv("COMMAND_BRIDGE_GPU_RECYCLE_QUIET_S", bad)
+        assert config.gpu_recycle_quiet_s() == 300.0, bad
+    monkeypatch.setenv("COMMAND_BRIDGE_GPU_RECYCLE_QUIET_S", "120")
+    assert config.gpu_recycle_quiet_s() == 120.0
 
 
-def test_the_setting_is_registered():
-    assert any(s["key"] == "COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB" for s in config.SETTINGS)
+def test_the_settings_are_registered():
+    keys = {s["key"] for s in config.SETTINGS}
+    assert {"COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB", "COMMAND_BRIDGE_GPU_RECYCLE_QUIET_S"} <= keys
 
 
 # ---- the tick on a real TunnelState, with the recognizer and nvidia-smi faked ---------------------------------
@@ -113,11 +128,34 @@ def test_never_while_he_is_talking_or_a_turn_is_pending(st, speech):
     assert st.recognizer.rebuilt == 0
 
 
-def test_never_with_the_channel_open(st):
+def test_with_the_orb_on_and_him_quiet_it_recycles(st):
+    """it waited for the orb off and never ran on a day the orb stayed on (JJ's OK)."""
     st.gpu_base_mib = 4415
     st.channel_open = True
+    st.last_heard_at = 5000.0 - 301
+    assert server.gpu_recycle_tick(st, now=5000.0, used=_readings(9999, 4400)) is not None
+    assert st.recognizer.rebuilt == 1
+
+
+def test_never_inside_the_quiet_window_after_he_spoke(st):
+    st.gpu_base_mib = 4415
+    st.last_heard_at = 5000.0 - 299
     assert server.gpu_recycle_tick(st, now=5000.0, used=_readings(9999)) is None
     assert st.recognizer.rebuilt == 0
+
+
+def test_an_utterance_closing_marks_when_he_was_last_heard(monkeypatch, tmp_path):
+    monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
+    s = server.TunnelState("heard", token=None)
+    assert s.last_heard_at is None
+    monkeypatch.setattr(s.buffer, "flush", lambda: object())
+    monkeypatch.setattr(server.time, "time", lambda: 1234.5)
+    server._close_utterance(s)
+    assert s.last_heard_at == 1234.5
+    monkeypatch.setattr(s.buffer, "flush", lambda: None)
+    monkeypatch.setattr(server.time, "time", lambda: 9999.0)
+    server._close_utterance(s)
+    assert s.last_heard_at == 1234.5, "nothing closed, nothing heard"
 
 
 def test_never_while_the_gpu_is_lent_or_the_recognizer_is_on_the_cpu(st):
@@ -132,17 +170,18 @@ def test_never_while_the_gpu_is_lent_or_the_recognizer_is_on_the_cpu(st):
 
 def test_the_conditions_are_asked_again_under_the_lock(st, monkeypatch):
     """mizar on 66ce3ef: they were read before the lock; he can start talking in the gap. The lock here is
-    taken by a stand-in that turns the orb on as it is acquired, the way his tap would land in that gap."""
+    taken by a stand-in that opens an utterance as it is acquired, the way his first word would land in that gap.
+    (It turned the orb on, when the orb stopped blocking a recycle.)"""
     st.gpu_base_mib = 4415
 
     class Lock:
         def __enter__(self):
-            st.channel_open = True
+            st.speech["utterance_open"] = True
             return self
 
         def __exit__(self, *a):
             return False
-    monkeypatch.setattr(st, "gpu_lock", Lock())
+    monkeypatch.setattr(st.hub, "gpu_lock", Lock())  # the hub owns it (pytest 9.2 undo)
     assert server.gpu_recycle_tick(st, now=5000.0, used=_readings(9999, 4380)) is None
     assert st.recognizer.rebuilt == 0
 
@@ -190,6 +229,58 @@ def test_a_lend_still_reads_gpu_lent_and_a_recycle_fallback_does_not():
     assert asr.cpu_override_note(None) == asr.LENT_NOTE and "GPU lent" in asr.LENT_NOTE
     note = asr.cpu_override_note("the GPU recycle's reload failed (cuda)")
     assert "lent" not in note.lower() and "recycle" in note
+
+
+# ---- whose GPU: the server's own where Windows can say (gpu_own.py) -----------------------------------------------
+
+def _sources(monkeypatch, own, whole):
+    """Fake both readers: `own` and `whole` are lists consumed one reading per call (None = unreadable)."""
+    from command_bridge import gpu_own
+    o, w = iter(own), iter(whole)
+    monkeypatch.setattr(gpu_own, "read", lambda pid=None: next(o))
+    monkeypatch.setattr(server, "_gpu_used_mib", lambda: next(w))
+
+
+def test_another_programs_growth_never_trips_a_recycle_on_the_servers_own_gpu(st, monkeypatch):
+    """Boot d54, 09:56-09:57: the whole GPU rose 1,894 MiB, ours by nothing. Measured on our own, no recycle."""
+    _sources(monkeypatch, own=[4200, 4210], whole=[6000, 9000])
+    server.gpu_recycle_tick(st, now=1000.0)
+    assert (st.gpu_base_mib, st.gpu_base_source) == (4200, "own")
+    assert server.gpu_recycle_tick(st, now=5000.0) is None and st.recognizer.rebuilt == 0
+
+
+def test_our_own_growth_recycles_and_rebases_on_our_own_reading(st, monkeypatch):
+    _sources(monkeypatch, own=[4200, 6300, 4250], whole=[])
+    server.gpu_recycle_tick(st, now=1000.0)
+    out = server.gpu_recycle_tick(st, now=5000.0)
+    assert out is not None and out["source"] == "own" and (out["before_mib"], out["after_mib"]) == (6300, 4250)
+    assert st.recognizer.rebuilt == 1 and st.gpu_base_mib == 4250
+    assert st.stamps[-1]["stage"] == "gpu_recycled" and st.stamps[-1]["source"] == "own"
+
+
+def test_without_the_counter_it_falls_back_to_the_whole_gpu_and_says_so(st, monkeypatch):
+    _sources(monkeypatch, own=[None, None, None], whole=[4415, 5439, 4380])
+    server.gpu_recycle_tick(st, now=1000.0)
+    assert st.gpu_base_source == "whole"
+    out = server.gpu_recycle_tick(st, now=5000.0)
+    assert out is not None and out["source"] == "whole"
+
+
+def test_a_switch_between_own_and_whole_starts_a_new_base_and_never_compares_them(st, monkeypatch):
+    """Our own 4,200 against the whole GPU's 9,000 is not growth: it is every other program."""
+    _sources(monkeypatch, own=[4200, None], whole=[9000])
+    server.gpu_recycle_tick(st, now=1000.0)
+    assert server.gpu_recycle_tick(st, now=5000.0) is None and st.recognizer.rebuilt == 0
+    assert (st.gpu_base_mib, st.gpu_base_source) == (9000, "whole")
+
+
+def test_a_reading_after_the_recycle_from_the_other_source_is_not_taken_as_the_new_base(st, monkeypatch):
+    """The counter went away between the reload and the after-reading: the whole GPU's 9,000 is not our new base."""
+    _sources(monkeypatch, own=[4200, 6300, None], whole=[9000])
+    server.gpu_recycle_tick(st, now=1000.0)
+    out = server.gpu_recycle_tick(st, now=5000.0)
+    assert out is not None and out["after_mib"] is None
+    assert (st.gpu_base_mib, st.gpu_base_source) == (4200, "own")
 
 
 def test_another_programs_memory_raises_the_base_instead_of_recycling_again(st):

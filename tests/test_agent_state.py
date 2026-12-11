@@ -1,12 +1,17 @@
-"""Command Bridge reads what every agent is doing from an optional agent-state file and derives none of it.
+"""TNI spec 002 FR11/FR12 (stage 5): Command Bridge reads what every agent is doing from the gatherer's
+agent-state file and derives none of it.
 
-JJ, 2026-11-03 10:51: "I would like Command Bridge to also leverage that agent state file." The file
-is a fixture (`tests/fixtures/agent-state.json`, in the documented format); each test copies it
-to a temporary path, so no server or process is involved. Expected values are written out
+JJ: "I would like Command Bridge to also leverage that agent state file." The file
+is a recorded fixture (`tests/fixtures/agent-state.json`, in the gatherer's shape); each test copies it
+to a temporary path, so no gatherer, server or process is involved. Expected values are written out
 by hand from the fixture, not recomputed the module's way.
 """
 import json
 import pathlib
+import re
+import subprocess
+
+import pytest
 
 from command_bridge import agent_state, config
 
@@ -21,6 +26,12 @@ def write_fixture(tmp_path, t=T):
     p = tmp_path / "agents.json"
     p.write_text(json.dumps(doc), encoding="utf-8")
     return p
+
+
+@pytest.fixture(autouse=True)
+def _no_autostart(monkeypatch):
+    monkeypatch.setitem(agent_state.AUTOSTART, "on", False)
+    monkeypatch.setitem(agent_state.AUTOSTART, "last", 0.0)
 
 
 # ------------------------------------------------------------------ the field mapping
@@ -82,7 +93,7 @@ def test_a_missing_or_broken_file_is_unavailable(tmp_path):
 
 
 def test_a_refused_open_mid_rename_is_retried(tmp_path, monkeypatch):
-    """Windows refuses an open while the writer's rename replaces the file."""
+    """Windows refuses an open while the gatherer's rename replaces the file (spec 002 stage 1)."""
     p = write_fixture(tmp_path)
     real = pathlib.Path.read_text
     refusals = [PermissionError(13, "in use"), PermissionError(13, "in use")]
@@ -112,19 +123,97 @@ def test_snapshot_shapes_lanes_or_says_unavailable(tmp_path):
     assert "error" in agent_state.snapshot(["kepler"], now=T + 60, file=p)
 
 
-def test_the_file_is_a_setting_with_a_default(monkeypatch, tmp_path):
-    assert "COMMAND_BRIDGE_AGENT_STATE_FILE" in {s["key"] for s in config.SETTINGS}
-    monkeypatch.delenv("COMMAND_BRIDGE_AGENT_STATE_FILE", raising=False)
-    assert agent_state.path() == pathlib.Path.home() / ".agent-state" / "agents.json"
-    p = write_fixture(tmp_path)
-    monkeypatch.setenv("COMMAND_BRIDGE_AGENT_STATE_FILE", str(p))
-    assert agent_state.path() == p
-    assert agent_state.snapshot(["kepler"], now=T + 1)["lanes"]["kepler"]["state"] == "working"
+# ------------------------------------------------------------------ starting the gatherer (FR12)
 
 
-def test_no_file_says_how_to_provide_one(tmp_path):
-    got = agent_state.read(tmp_path / "none.json", now=T)
-    assert "COMMAND_BRIDGE_AGENT_STATE_FILE" in got["remedy"]
+class _Popen:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, argv, **kw):
+        self.calls.append((argv, kw))
+        return type("P", (), {"pid": 4242})()
+
+
+def test_an_unavailable_read_on_a_serve_starts_the_gatherer_once_per_window(tmp_path, monkeypatch):
+    started = []
+    monkeypatch.setattr(agent_state, "start_gatherer", lambda now=None: started.append(now))
+    agent_state.snapshot(["kepler"], now=T, file=tmp_path / "none.json")
+    assert started == []                                  # not a serve: never spawns
+    monkeypatch.setitem(agent_state.AUTOSTART, "on", True)
+    agent_state.snapshot(["kepler"], now=T, file=tmp_path / "none.json")
+    assert started == [T]
+    agent_state.snapshot(["kepler"], now=T, file=write_fixture(tmp_path))
+    assert started == [T]                                 # fresh: nothing to start
+
+
+def test_a_serve_restarts_a_gatherer_that_dies_with_nothing_reading(tmp_path, monkeypatch):
+    """Found in the AC18 run: CB started 2 s after the gatherer died, saw a still-fresh
+    file, and with no page and no alerts nothing looked again. The serve's own check must."""
+    import asyncio
+    import types
+
+    from command_bridge import server
+    p = write_fixture(tmp_path, t=T)
+    monkeypatch.setattr(agent_state, "path", lambda: p)
+    monkeypatch.setitem(agent_state.AUTOSTART, "on", True)
+    ticks = iter(T + 1 + 6 * i for i in range(1000))     # 6 s of the file's life per look: fresh, fresh, stale
+    monkeypatch.setattr(agent_state, "time", types.SimpleNamespace(time=lambda: next(ticks), sleep=lambda s: None))
+    started = []
+    monkeypatch.setattr(agent_state, "start_gatherer", lambda now=None: started.append(now))
+
+    async def run():
+        try:
+            await asyncio.wait_for(server._agent_state_loop(0.01), timeout=0.5)
+        except asyncio.TimeoutError:
+            pass
+    asyncio.run(run())
+    assert started and started[0] is None                 # the first stale look started it
+
+
+def test_no_test_can_start_the_real_gatherer():
+    """A server under test that finds no agent state starts the gatherer. Under the suite that must not be the real
+    one: it took 8792 in a gatherer restart gap and TNI was down for 5 minutes."""
+    pop = _Popen()
+    agent_state.start_gatherer(now=1e12, popen=pop)
+    argv, _kw = pop.calls[0]
+    assert argv == ["tni-agents-never-started-by-a-test"], argv
+
+
+def test_start_gatherer_runs_the_configured_command_detached_and_rate_limited(monkeypatch):
+    monkeypatch.setenv("COMMAND_BRIDGE_AGENTS_CMD", "node D:/tni/dist/agents.js")
+    pop = _Popen()
+    got = agent_state.start_gatherer(now=1000.0, popen=pop)
+    assert got["started"] == 4242
+    argv, kw = pop.calls[0]
+    assert argv[1:] == ["D:/tni/dist/agents.js"] and re.search(r"node", argv[0], re.I)
+    assert kw["stdout"] is subprocess.DEVNULL
+    assert agent_state.start_gatherer(now=1000.0 + config.AGENT_STATE_RESTART_S - 1, popen=pop) == {
+        "skipped": "started recently"}
+    agent_state.start_gatherer(now=1000.0 + config.AGENT_STATE_RESTART_S, popen=pop)
+    assert len(pop.calls) == 2
+
+
+def test_no_gatherer_to_start_is_an_error_with_a_remedy(monkeypatch):
+    monkeypatch.setattr(config, "agents_cmd", lambda: "")
+    got = agent_state.start_gatherer(now=5000.0, popen=_Popen())
+    assert got["code"] == "no_gatherer" and "COMMAND_BRIDGE_AGENTS_CMD" in got["remedy"]
+
+
+def test_the_setting_defaults_to_the_tni_checkout_then_path(monkeypatch):
+    monkeypatch.delenv("COMMAND_BRIDGE_AGENTS_CMD", raising=False)
+    monkeypatch.setattr(config, "_resolve_env", lambda n: "")
+    monkeypatch.setattr(config, "isolated", lambda: False)   # the default on a real serve (a test is isolated)
+    monkeypatch.setattr(config.os.path, "isfile", lambda p: p == config.DEFAULT_TNI_AGENTS_JS)
+    assert config.agents_cmd() == f"node {config.DEFAULT_TNI_AGENTS_JS}"
+    monkeypatch.setattr(config.os.path, "isfile", lambda p: False)
+    monkeypatch.setattr(config.shutil, "which", lambda n: "C:/npm/tni-agents.cmd" if n == "tni-agents" else None)
+    assert config.agents_cmd() == "tni-agents"
+    assert config.agents_argv() == ["C:/npm/tni-agents.cmd"]
+
+
+def test_the_setting_is_registered():
+    assert "COMMAND_BRIDGE_AGENTS_CMD" in {s["key"] for s in config.SETTINGS}
 
 
 # ------------------------------------------------------------------ AC19: no derivation left

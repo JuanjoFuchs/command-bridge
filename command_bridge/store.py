@@ -191,7 +191,7 @@ def read_turns(session: str, base: str | None = None) -> list[dict[str, Any]]:
     """Every turn in the log, in id order. Malformed lines are skipped rather than fatal —
     a partially-written final line must never make the whole log unreadable.
 
-    🔴 **INCREMENTAL, BECAUSE THE WHOLE-FILE READ STALLED THE SERVER (JJ, 2026-10-07).** Every
+    🔴 **INCREMENTAL, BECAUSE THE WHOLE-FILE READ STALLED THE SERVER (JJ).** Every
     `/status` re-parsed the entire log twice (`last_turn_id`, `lane_unanswered`), and with seven
     agents polling a 2.9 MB, 10,000-turn log, py-spy put 92% of the event loop's samples in
     `handle_status`. Everything else queued behind it: a clip's 0.8 s pre-speech grace measured
@@ -200,18 +200,56 @@ def read_turns(session: str, base: str | None = None) -> list[dict[str, Any]]:
     is left for the next read, exactly as the full read skipped it. The cache resets when the file
     shrinks, is replaced, or its first bytes change (a test rewriting a log in place).
     The returned list is new on every call; the turn dicts are shared, and no caller mutates them."""
+    c, tail = _turns_cache(session, base)
+    if c is None:
+        return []
+    out = list(c["turns"])
+    if tail is not None:
+        out.append(tail)
+    return out
+
+
+def read_turns_shared(session: str, base: str | None = None) -> list[dict[str, Any]]:
+    """`read_turns` without the copy: the parse cache's own list when the log ends on a complete line, which it nearly
+    always does. READ ONLY: the caller must not change the list (`read_turns` hands out a new one for that). For a
+    reader asked many times a second over a day's log (lane_unanswered, on every status)."""
+    c, tail = _turns_cache(session, base)
+    if c is None:
+        return []
+    return c["turns"] if tail is None else [*c["turns"], tail]
+
+
+def _turn_id(t: dict) -> int:
+    try:
+        return int(t.get("id", -1))
+    except (TypeError, ValueError):
+        return -1
+
+
+def _turns_cache(session: str, base: str | None = None) -> tuple[dict | None, dict | None]:
+    """The log's parse cache brought up to date (None when there is no log), and its unfinished final line parsed if it
+    already parses (never cached). The cache also keeps the largest turn id seen, `max_id`, so `last_turn_id` costs a
+    lookup, not a pass over every turn: every status and watch asks it, and a day's log is ~20,000 turns."""
     path = log_path(session, base)
     try:
         st = os.stat(path)
     except FileNotFoundError:
         _READ_CACHE.pop(path, None)
-        return []
+        return None, None
+    # 🔴 AN UNCHANGED LOG IS NOT OPENED AT ALL (py-spy on the live server, 120 s idle on 81f8413): every /status
+    # opened and read the log twice (last_turn_id, lane_unanswered) to learn that nothing was appended, a fifth of
+    # the status snapshot's samples. The same file, size and modification time as at the last read: nothing new, and
+    # its unfinished final line is the one parsed then.
+    key = (st.st_ino, st.st_size, st.st_mtime_ns)
+    c = _READ_CACHE.get(path)
+    if c is not None and c.get("stat") == key:
+        return c, c.get("tail_turn")
     with open(path, "rb") as fh:
         head = fh.read(_HEAD_BYTES)
         c = _READ_CACHE.get(path)
         if (c is None or c["ino"] != st.st_ino or st.st_size < c["offset"]
                 or head[:len(c["head"])] != c["head"]):
-            c = {"ino": st.st_ino, "head": head, "offset": 0, "turns": []}
+            c = {"ino": st.st_ino, "head": head, "offset": 0, "turns": [], "max_id": -1}
             _READ_CACHE[path] = c
         elif len(c["head"]) < _HEAD_BYTES and len(head) > len(c["head"]):
             c["head"] = head
@@ -226,16 +264,59 @@ def read_turns(session: str, base: str | None = None) -> list[dict[str, Any]]:
             turn = _parse_turn(line)
             if turn is not None:
                 c["turns"].append(turn)
+                c["max_id"] = max(c.get("max_id", -1), _turn_id(turn))
         c["offset"] += end + 1
-    out = list(c["turns"])
     # A final line with no newline yet: returned if it already parses (a writer that omits the
     # trailing newline), never cached, so a half-written line is re-read once it completes.
     tail = chunk[end + 1:].strip()
-    if tail:
-        turn = _parse_turn(tail)
-        if turn is not None:
-            out.append(turn)
+    c["stat"], c["tail_turn"] = key, (_parse_turn(tail) if tail else None)
+    return c, c["tail_turn"]
+
+
+def said_path(session: str, base: str | None = None) -> str:
+    """`<session>.said.jsonl`: every clip an agent spoke that reached a page (the server appends it as it sends)."""
+    validate_session(session)
+    return os.path.join(base or config.session_dir(), f"{session}.said.jsonl")
+
+
+def read_said(session: str, base: str | None = None) -> list[dict[str, Any]]:
+    """The agents' half of the conversation: one `{id, lane, text, wall}` per clip, in file order.
+
+    THE ONE READER of the said log, shared by the page's `/history` and `turns` (JJ: "what you say
+    back to me, together with what I said to you ... closes a loop"). A clip the server re-sent (a flush after a
+    reconnect) is logged again under the same id; only its first record counts, the one he heard first. A torn or
+    non-object line is skipped, as `read_turns` skips one."""
+    try:
+        with open(said_path(session, base), encoding="utf-8") as fh:
+            lines = fh.readlines()
+    except OSError:
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        key = str(rec.get("id"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(rec)
     return out
+
+
+def wall_order(wall: Any) -> float:
+    """A record's `wall` (ISO 8601 with offset) as a sortable epoch, so his turns and the clips interleave by the real
+    moment, not by string order, which misorders two offsets (a DST change). Unparseable or missing sorts first."""
+    if isinstance(wall, str) and wall:
+        try:
+            return datetime.fromisoformat(wall).timestamp()
+        except ValueError:
+            pass
+    return float("-inf")
 
 
 def next_id(session: str, base: str | None = None) -> int:
@@ -287,6 +368,7 @@ def append_turn(
     heard_via: dict[str, Any] | None = None,
     raw: str = "",
     corrected: Iterable[str] = (),
+    readings: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Append one turn and return it (with its assigned `id`).
 
@@ -332,7 +414,7 @@ def append_turn(
     # turn says so, so its lane tells him. Only when it happened.
     if vision:
         turn["vision"] = vision
-    # 2026-11-15 (JJ 11:32, vela 11:35): where he spoke it from — device, mic and output route, network path, canvas —
+    # (JJ, vela): where he spoke it from — device, mic and output route, network path, canvas —
     # kept in the log so a turn read after a restart still says it. No words; local only. Only when known.
     if heard_via:
         turn["heard_via"] = heard_via
@@ -342,6 +424,10 @@ def append_turn(
     if corrected:
         turn["raw"] = raw
         turn["corrected"] = corrected
+    # His turn with the second pass kept as an edit (brackets.py): `text` is what he saw, the final's other readings
+    # in "[or: ...]". Both readings stay beside it, whole, so either can be read on its own. Only when they differ.
+    if readings:
+        turn["readings"] = dict(readings)
     path = log_path(session, base)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(turn, ensure_ascii=False) + "\n")
@@ -401,8 +487,10 @@ def last_turn_id(session: str, base: str | None = None) -> int:
     -1 is the correct empty answer, not 0: `watch --since -1` means "from the beginning", so an
     empty log and a request for everything are the same request.
     """
-    turns = read_turns(session, base)
-    return max((int(t.get("id", -1)) for t in turns), default=-1)
+    c, tail = _turns_cache(session, base)
+    if c is None:
+        return -1
+    return max(c.get("max_id", -1), _turn_id(tail) if tail is not None else -1)
 
 
 def watch(
@@ -620,6 +708,24 @@ def read_consumed_cursor(session: str, base: str | None = None) -> int:
         return -1
 
 
+def _write_state(path: str, payload: dict) -> None:
+    """Write one restart-surviving state file whole, or not at all. Best-effort: a disk error is swallowed,
+    as each caller documents.
+
+    🔴 These files were written with `open(path, "w")`, which empties the file before the new contents land,
+    and each reader takes an empty or garbled file as "nothing": a server killed inside the cursor write came
+    back with every lane's whole history unread (lyra's code reading). The canvas's own helper
+    writes a temp file, fsyncs it and swaps it in, waiting out a reader that holds the target open on Windows.
+    Imported here, not at the top, so the store's stdlib-only read path stays so."""
+    from pathlib import Path
+
+    from .canvas.folder import _atomic_write
+    try:
+        _atomic_write(Path(path), json.dumps(payload).encode("utf-8"))
+    except OSError:
+        pass
+
+
 def _lanes_path(session: str, base: str | None = None) -> str:
     validate_session(session)
     base = base or config.session_dir()
@@ -679,11 +785,7 @@ def read_live_lane(session: str, base: str | None = None) -> str | None:
 
 def write_live_lane(session: str, lane: str, base: str | None = None) -> None:
     """Persist the live lane on every switch. Best-effort: a disk error must never block a switch."""
-    try:
-        with open(_live_lane_path(session, base), "w", encoding="utf-8") as fh:
-            json.dump({"lane": str(lane)}, fh)
-    except OSError:
-        pass
+    _write_state(_live_lane_path(session, base), {"lane": str(lane)})
 
 
 def _muted_path(session: str, base: str | None = None) -> str:
@@ -709,11 +811,7 @@ def read_muted(session: str, base: str | None = None) -> bool:
 
 def write_muted(session: str, muted: bool, base: str | None = None) -> None:
     """Persist the mute on every change. Best-effort: a disk error must never block the mute itself."""
-    try:
-        with open(_muted_path(session, base), "w", encoding="utf-8") as fh:
-            json.dump({"muted": bool(muted)}, fh)
-    except OSError:
-        pass
+    _write_state(_muted_path(session, base), {"muted": bool(muted)})
 
 
 def write_lanes(session: str, names: Iterable[str], base: str | None = None) -> None:
@@ -723,12 +821,7 @@ def write_lanes(session: str, names: Iterable[str], base: str | None = None) -> 
     call itself. The cost of failing is that the next restart asks him to re-add a lane, which is
     the behaviour this replaces rather than a new failure.
     """
-    path = _lanes_path(session, base)
-    try:
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump({"lanes": [str(n) for n in names]}, fh)
-    except OSError:
-        pass
+    _write_state(_lanes_path(session, base), {"lanes": [str(n) for n in names]})
 
 
 def _lane_colors_path(session: str, base: str | None = None) -> str:
@@ -757,11 +850,7 @@ def read_lane_colors(session: str, base: str | None = None) -> dict[str, str]:
 
 def write_lane_colors(session: str, assigned: dict[str, str], base: str | None = None) -> None:
     """Persist the assigned hues. Best-effort, like the lane set."""
-    try:
-        with open(_lane_colors_path(session, base), "w", encoding="utf-8") as fh:
-            json.dump({"assigned": dict(assigned)}, fh)
-    except OSError:
-        pass
+    _write_state(_lane_colors_path(session, base), {"assigned": dict(assigned)})
 
 
 def write_consumed_cursor(session: str, cursor: int, base: str | None = None,
@@ -772,15 +861,10 @@ def write_consumed_cursor(session: str, cursor: int, base: str | None = None,
 
     `lanes` is the per-lane read position (spec 015 FR1), kept in the same file for the same
     reason — see `read_lane_consumed`."""
-    path = _consumed_path(session, base)
     payload: dict = {"cursor": int(cursor)}
     if lanes:
         payload["lanes"] = {str(k): int(v) for k, v in lanes.items()}
-    try:
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh)
-    except OSError:
-        pass
+    _write_state(_consumed_path(session, base), payload)
 
 
 def read_lane_consumed(session: str, base: str | None = None) -> dict[str, int]:
@@ -789,7 +873,7 @@ def read_lane_consumed(session: str, base: str | None = None) -> dict[str, int]:
     🔴 **The session cursor above was persisted and the per-lane ones were not**, so a restart
     brought every lane back with no read position at all. The page reads "no cursor" as "has
     read nothing", and every turn he ever spoke came back counted as unread on every card
-    (JJ, 2026-09-30, the first turn after a restart: *"it says in all the agents that there are
+    (JJ, the first turn after a restart: *"it says in all the agents that there are
     multiple turns from me that you have not read but that is not true"*).
 
     Empty when nothing was recorded, which is a lane that genuinely has read nothing yet.

@@ -9,7 +9,7 @@ headless browser, which CI does not have. Run it by hand against the isolated sh
     python tests/deixis_visual_check.py  # → prints the timeline and PASS/FAIL, exit 0 on PASS
 
 AC6 places a frame with a target, connects a headless page, fires the cue the say→cue fusion
-produces, and asserts the target carries `.pointed` AFTER the anchor word's measured time and NOT
+produces, and asserts the target carries the pointer (`data-cb-pointed`) AFTER the anchor word's measured time and NOT
 before it — so it checks the timing, not merely that the highlight eventually lands. Verified
 2026-09-02: `{"target_found": true, "before_cue": false, "before_mark_time": false,
 "after_mark_time": true}`.
@@ -25,6 +25,8 @@ import sys
 from urllib.parse import quote
 
 from playwright.sync_api import sync_playwright
+
+from command_bridge import browser_low
 
 PY = "venv/Scripts/python.exe"
 URL = "http://127.0.0.1:8790/canvas"
@@ -44,7 +46,7 @@ cli("switch", "magnus")
 results = {}
 
 with sync_playwright() as p:
-    b = p.chromium.launch()
+    b = browser_low.launch(p)
     pg = b.new_page(viewport={"width": 800, "height": 600})
     pg.goto(URL, wait_until="networkidle")
     pg.wait_for_timeout(500)
@@ -52,7 +54,7 @@ with sync_playwright() as p:
     def lit(selector="#bar-q3", page=None):
         return (page or pg).evaluate(
             "(sel) => { const el = document.querySelector(sel);"
-            "return el ? el.classList.contains('pointed') : null; }", selector)
+            "return el ? el.hasAttribute('data-cb-pointed') : null; }", selector)
 
     before = lit()
     cli("cue", "--lane", "magnus", "--text", "look [point:#bar-q3]here",

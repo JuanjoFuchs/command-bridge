@@ -9,7 +9,7 @@ the failure this whole effort exists to end.
 
     "you need to be able to verify this yourself objectively. Because so far you have given me
      solutions, and when I hear it, it doesn't feel like there's any change at all."
-     -- JJ, 2026-08-15, stopping the de-esser work
+     -- JJ, stopping the de-esser work
 
 Three things get measured here:
 

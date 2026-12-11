@@ -8,7 +8,7 @@ blocks: []
 
 # The drawing returns — draw, point, say, and hand the render back to verify
 
-> **Implementer spec.** Refined from JJ's direct request (voice, 2026-09-16) against the codebase.
+> **Implementer spec.** Refined from JJ's direct request (voice) against the codebase.
 > Project node: Command Bridge (backlog item "Merge draw + cue + point + say + RETURN-THE-SCREENSHOT(S)
 > into ONE command").
 
@@ -25,7 +25,7 @@ This spec folds `shot` into that same command: a `say` that draws and/or points 
 invocation**, capture and **return the rendered screenshot(s) to the calling agent** — the drawn frame,
 and one per highlight with that mark applied — so the agent verifies its own canvas output before it
 matters. The motivation is reliability by design: make the verify step part of the draw, not a discipline
-the agent has to remember. JJ, 2026-09-16: *"that command should return to the agent with the image ...
+the agent has to remember. JJ: *"that command should return to the agent with the image ...
 for them to validate and verify what they just drew ... a screenshot or a set of screenshots with the
 pointing ... on a single command so that they don't have to remember to use it."*
 
@@ -213,7 +213,7 @@ call alone, and `legibility` is simply omitted rather than guessed. Captures lan
   `readable: false` legibility reading rides the capture in the SAME call.
 - **AC4** — `test_verify_still_captures_while_the_agent_is_off_lane`: a `held_off_lane` say still
   returns `verify.captured: true` with both captures, alongside the untouched `deixis.armed`.
-- **AC5** — **PASS, verified live on the real `magnus` lane (2026-09-16, JJ-authorized) after a
+- **AC5** — **PASS, verified live on the real `magnus` lane (JJ-authorized) after a
   fix.** See "Live verification and the bug it found" below for the full account: the first
   implementation captured the WHOLE canvas rather than the just-drawn frame, and its per-mark
   highlight silently never applied on a busy lane. Both are fixed; a second live run confirms the
@@ -248,7 +248,7 @@ to include it; the test now passes.
 consequence of TC3/FR5's "degrade honestly, per item" design: a bad selector on one mark reports
 `{selector, error}` on that entry alone, and does not sink the base frame or the other mark.
 
-**Live verification and the bug it found (2026-09-16, JJ-authorized on the real `magnus` lane).**
+**Live verification and the bug it found (JJ-authorized on the real `magnus` lane).**
 A first pass shipped `?point=<selector>` firing once at a fixed fraction of `settle`, and never
 passed `look=` to `shot.capture` at all. Live testing on `dev`/`magnus` (a real lane already
 carrying four other frames) exposed two compounding failures the stubbed unit suite — a fresh,
@@ -311,3 +311,4 @@ corpus (one real turn now resolves to a refusal). Not touched by this spec.
 - Spec `002-screenshot-harness` — `shot --lane` headless lane rendering, the capture path this reuses.
 - Spec `017-queue-off-lane-camera-moves` — off-lane hand-raise + held-focus (why verify must work off-lane).
 - Spec `019-font-legibility-feedback-on-draw` — the legibility reading returned per capture.
+- The written rules for specs, which this spec follows.

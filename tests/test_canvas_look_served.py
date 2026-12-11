@@ -23,8 +23,10 @@ import zlib
 
 import pytest
 
+from command_bridge import browser_low
 from command_bridge.canvas import aio
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 LANE = "_lookserved"
 VIEW = {"width": 1280, "height": 800}
@@ -124,9 +126,9 @@ def _skew(seconds: int) -> str:
 
 def _browser(p):
     try:
-        return p.chromium.launch()
+        return browser_low.launch(p)
     except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"no chromium: {exc}")
+        no_chromium(exc)
 
 
 @pytest.mark.parametrize("skew", [0, 30])   # a page clock AHEAD would drop a look sent just after serving
@@ -178,7 +180,7 @@ def test_a_look_made_before_the_tab_was_served_is_not_news_to_it(base_url, board
 
 
 def test_a_look_made_while_the_tab_was_away_lands_when_it_comes_back(base_url, board):
-    """The ruling the served stamp must not break (JJ, 2026-11-07, his phone asleep: "You didn't focus the
+    """The ruling the served stamp must not break (JJ, his phone asleep: "You didn't focus the
     frame"): a look sent while his page was gone replays when it comes back, because the tab's `looks.from`,
     kept in sessionStorage, is from its FIRST load. The UI frame re-points the canvas on wake, which is a new
     load of the page in the same tab, so a stamp re-seeded on every load would call that look old (mizar)."""

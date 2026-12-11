@@ -198,7 +198,7 @@ def test_show_accepts_a_bare_frame_id(monkeypatch):
 
 
 def test_show_without_marks_still_brings_the_frame_on_screen(monkeypatch):
-    """JJ, 2026-10-15: "whenever you say something, you want to show something, you need to open the
+    """JJ: "whenever you say something, you want to show something, you need to open the
     canvas and focus whatever you wanted to see" — `say --show` was silently ignored without marks."""
     ops = []
     _stub_say(monkeypatch, {"running": True})

@@ -237,7 +237,7 @@ def resolve(text: str, lanes: Iterable[str], current: str) -> Resolution:
 def is_bare_summons(text: str, lanes: Iterable[str]) -> bool:
     """Is this utterance ONLY a summons — a leading greeting and an exact lane name, nothing after?
 
-    JJ, 2026-10-05: *"switching lanes with the wake word, but that not triggering the agent to
+    JJ: *"switching lanes with the wake word, but that not triggering the agent to
     respond"* — "hey rigel" on its own is him walking over to rigel's desk, not a question for rigel.
     The switch still happens (`resolve` decides that); this only says there is no instruction in it
     for anyone to answer. Exact name only, the same evidence a switch needs: a mangled name is a

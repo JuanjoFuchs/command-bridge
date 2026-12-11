@@ -1,0 +1,5 @@
+#!/bin/sh
+# A commit message follows the same rule as a new comment (scripts/who_when_check.py).
+# python3 where there is no python (macOS, most Linux)
+PY=python; command -v python >/dev/null 2>&1 || PY=python3
+exec "$PY" scripts/who_when_check.py --message "$1"

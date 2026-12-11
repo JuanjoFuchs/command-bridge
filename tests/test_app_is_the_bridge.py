@@ -1,6 +1,6 @@
 """Spec 033 — the app is the bridge, not a browser in a box.
 
-JJ on app 0.3.0, 2026-10-09: his wave never moved, two titles, no output caret on the mic, no
+JJ on app 0.3.0: his wave never moved, two titles, no output caret on the mic, no
 transcript caret, a pair button and a cog that don't belong in the app, a light page on a dark phone,
 and no way to see which build he is on. These pin the page's and the app's halves of each fix; what
 only the phone can show (route, look, screen awake) is his manual check.

@@ -14,7 +14,7 @@ blocks: []
 The app's voice service opens a VOICE_COMMUNICATION recorder and puts Android in
 MODE_IN_COMMUNICATION with a communication device. To the phone, and to a car over Bluetooth HFP,
 that IS a phone call. Turning the orb off only flipped the channel flag, so the call stayed up: JJ,
-voice, 2026-10-10: *"whenever I turn off the orb on the new Android app, it's still holding like an
+voice,: *"whenever I turn off the orb on the new Android app, it's still holding like an
 audio channel or something because the phone still thinks I'm on a call. And the car Bluetooth
 infotainment system still thinks I'm on a call. But when I turn the orb off, what I want is to close
 all those channels. So that I can continue listening to music or doing other stuff in the car."*

@@ -1,6 +1,6 @@
 """A low voiceprint score ends a turn the conversation WINDOW granted, at 0.20.
 
-JJ, 2026-11-06, turn 19882, about turn 19880 ("Oh shit.", scored 0.156): *"picking up bad words from from
+JJ, turn 19882, about turn 19880 ("Oh shit.", scored 0.156): *"picking up bad words from from
 time to time when I'm silent."* The window kept it by 0.006 over the old 0.15. Replayed over every
 turn since per-mic profiles (10-30, 2,314 turns, the real WakeGate + should_address): 0.20 changes four
 turns, all window grants, and no later turn loses its window because of them.

@@ -1,8 +1,8 @@
 """An utterance that ASR returns EMPTY keeps its audio, so the next one can be diagnosed.
 
-JJ, 2026-10-27 10:51: "sometimes this speech to text does not properly grab my words". At 10:52:41 a
+JJ: "sometimes this speech to text does not properly grab my words". A
 4.9 s utterance reached ASR and came back with no text, and there was nothing to replay: the session WAV
-is rewritten on every server start. magnus, 2026-10-28: keep empty-result audio, local only under
+is rewritten on every server start. magnus: keep empty-result audio, local only under
 sessions/ (gitignored), capped at the last 20 clips or 7 days, oldest pruned.
 
 Through the REAL `_emit`, with the recognizer stubbed to return nothing (as test_utterance_lane.py).

@@ -1,6 +1,6 @@
 """The canvas's libraries come from this repo, and a broken one cannot take its stream down.
 
-JJ, 2026-11-06 10:31:34: "So the canvas is open, but it says nothing drawn yet." A page that loaded while jsDelivr could
+JJ: "So the canvas is open, but it says nothing drawn yet." A page that loaded while jsDelivr could
 not be reached threw at `mermaid.initialize`, before it opened its stream, and the page's static "Nothing drawn yet"
 stood over a full board. magnus, 16:07: "Serve them from the repo. It removes the cause rather than handling each
 failure." What it takes to see the rest in a browser is `scripts/canvasempty.py`; these are the structural facts that

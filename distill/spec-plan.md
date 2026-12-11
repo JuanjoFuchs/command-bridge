@@ -3,7 +3,7 @@
 > **Status: SUPERSEDED as the authority — kept as the reasoning trail.** The authoritative roadmap now
 > lives in the project note `Command Bridge`, and the specs themselves are being written
 > in `../specs/cb-*.md`. This file is the scratch that generated them; where it disagrees with the
-> note or a written spec, they win. **JJ ruled on sequencing 2026-09-01: rename first (spec 001), then
+> note or a written spec, they win. **JJ ruled on sequencing: rename first (spec 001), then
 > the screenshot harness (spec 002) as the UI-verification prerequisite, then the server merge.** The
 > spec numbering below reflects that order.
 >
@@ -76,7 +76,7 @@ surface*, so the foundational specs are about union, not new features:
 - **spec 010 · Publish.** Open source under the Command Bridge name — PyPI (npm optional per JJ); GitHub
   repo. voice-tunnel's remote stays frozen and untouched.
 
-## Sequencing (settled by JJ 2026-09-01)
+## Sequencing (settled by JJ)
 
 **Rename first (spec 001)**, then **the screenshot harness (spec 002)** because the UI can't be iterated
 to a *verified* outcome without full-page shots, then the rest of the foundation (spec 003 the server

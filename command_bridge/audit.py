@@ -1,6 +1,6 @@
 """command_bridge.audit — a verbatim audit log of every CLI invocation.
 
-**Why this exists.** JJ, 2026-09-15: "I would like us to have logs where we can see verbatim what
+**Why this exists.** JJ: "I would like us to have logs where we can see verbatim what
 commands the agents are using." None of the existing logs answer that: the turn log holds the
 CONVERSATION, the timing log holds STAGES, and `watch` polls the log from disk while `--reply` is a
 CLI-side flag — so which command an agent actually ran, with which flags, was nowhere on disk. This
@@ -16,7 +16,10 @@ REDACTION is the one thing done to the verbatim argv, and it is not optional:
     a log that exists to be read and shared;
   * a very long VALUE — a base64 canvas blob passed to `set --content/--html/--svg/...` — is
     truncated to a head plus its length, so the log stays readable while the command SHAPE stays
-    exact (the flag is still there, only the megabyte body is summarised).
+    exact (the flag is still there, only the megabyte body is summarised);
+  * an ID number in the words of a `say` is masked as the refusal masks it (`spoken_ids.mask`). Such a
+    say is refused so the number reaches only a frame, and this line is written before the command
+    runs, so without the mask the log would keep the number the refusal kept out of the room.
 """
 from __future__ import annotations
 
@@ -82,10 +85,38 @@ def redact(argv: list[str]) -> list[str]:
     return out
 
 
+def mask_message(argv: list[str], message: list[str]) -> list[str]:
+    """`argv` with any ID number in the message words masked.
+
+    The words are masked as the ONE message `say` joins them into, so a number the shell split across
+    several arguments (unquoted words, or PowerShell splitting a quoted message at an apostrophe) is
+    still seen whole. The mask keeps every position, so the joined result splits back into the same
+    words, and each replaces its argument in order.
+    """
+    if not message:
+        return argv
+    from . import spoken_ids
+    masked = spoken_ids.mask(" ".join(message))
+    pieces, at = [], 0
+    for word in message:
+        pieces.append(masked[at:at + len(word)])
+        at += len(word) + 1
+    out, k = list(argv), 0
+    for i, tok in enumerate(out):
+        if k < len(message) and tok == message[k]:
+            out[i] = pieces[k]
+            k += 1
+    return out
+
+
 def record(argv: list[str], *, session: str, verb: str | None = None,
-           lane: str | None = None) -> None:
-    """Append one invocation. Never raises — the audit trail must not break the command it records."""
+           lane: str | None = None, message: list[str] | None = None) -> None:
+    """Append one invocation. Never raises — the audit trail must not break the command it records.
+
+    `message` is a `say`'s words as given (`args.text_parts`); any ID number in them is masked."""
     try:
+        if verb == "say" and message:
+            argv = mask_message(list(argv), [str(w) for w in message])
         entry = {
             "wall": datetime.datetime.now().astimezone().isoformat(timespec="milliseconds"),
             "verb": verb,

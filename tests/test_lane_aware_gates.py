@@ -367,6 +367,140 @@ def test_a_clip_for_the_live_lane_still_flushes_normally(state):
     assert not state.lane_held.get("magnus")
 
 
+def test_a_flushed_clip_can_be_talked_over(state, his_voice):
+    """JJ: he talked over five clips a reconnect flushed, and the log shows ten
+    `floor_taken` and no `barge_in`. `_flush_undelivered` never set `speaking_lane`, the barge gate, so
+    `_maybe_barge` returned at once on every one of them.
+
+    Mutation: drop the `speaking_lane` assignment in `_flush_undelivered` and this goes red."""
+    state.lanes.switch("magnus")
+    say_off_lane(state, "magnus", "first, said while the phone slept")
+    say_off_lane(state, "magnus", "second, said while the phone slept")
+    assert len(state.undelivered) == 2, "both must have been queued, or this proves nothing"
+
+    sock = _Sock()
+    state.clients.add(sock)
+    assert asyncio.run(server._flush_undelivered(state)) == 2
+    assert state.speaking_lane == "magnus", "the flushed clips are on the speaker, so magnus is speaking"
+    assert state.lane_states.get("magnus") == "speaking"
+
+    state.user_speaking = True
+    asyncio.run(server._maybe_barge(state, _loud()))
+
+    assert state.barges == 1, "he talked over a flushed clip, so it must stop"
+    assert any(h.get("type") == "stop_playback" and h.get("reason") == "barge_in" for h in sock.headers)
+    assert state.speaking_lane is None and state.lane_states.get("magnus") == "idle"
+
+
+def _played(state, sock, clip_id):
+    asyncio.run(server._on_control(state, json.dumps({"type": "played", "id": clip_id}), sock))
+
+
+def test_after_the_first_flushed_clip_ends_the_rest_can_still_be_talked_over(state, his_voice):
+    """mizar's M2 on 0697812: flush five on magnus, clip 1's receipt, he talks over clip 2: no barge, because the
+    receipt released magnus by LANE while four of its clips were still on the page.
+
+    Mutation: release on every receipt again (drop `still_on_air`) and this goes red."""
+    state.lanes.switch("magnus")
+    for i in range(5):
+        say_off_lane(state, "magnus", f"clip {i}, said while the phone slept")
+    sock = _Sock()
+    state.clients.add(sock)
+    assert asyncio.run(server._flush_undelivered(state)) == 5
+    first = state.lane_inflight["magnus"][0]["header"]["id"]
+
+    _played(state, sock, first)
+    assert state.speaking_lane == "magnus", "four of magnus's clips are still on the page"
+    assert state.lane_states.get("magnus") == "speaking"
+
+    state.user_speaking = True
+    asyncio.run(server._maybe_barge(state, _loud()))
+    assert state.barges == 1, "he talked over clip 2, so it must stop"
+
+
+def test_a_reply_of_two_live_clips_can_be_talked_over_after_the_first(state, sock, his_voice):
+    """mizar's M6, the same on main 07f901a for two live clips: any reply longer than one clip was unbargeable
+    after its first."""
+    first = say_on(state, "magnus", "first half")
+    say_on(state, "magnus", "second half")
+    _played(state, sock, first["id"])
+    assert state.speaking_lane == "magnus"
+    state.user_speaking = True
+    asyncio.run(server._maybe_barge(state, _loud()))
+    assert state.barges == 1
+
+
+def test_the_last_receipt_still_releases_the_lane(state, sock):
+    """The other half: the gate does not stay open forever. Once nothing of magnus is on the air, idle."""
+    a = say_on(state, "magnus", "first half")
+    b = say_on(state, "magnus", "second half")
+    _played(state, sock, a["id"])
+    _played(state, sock, b["id"])
+    assert state.speaking_lane is None and state.lane_states.get("magnus") == "idle"
+
+
+def test_a_clip_with_no_receipt_releases_the_lane_when_it_comes_back(state, sock):
+    """A receipt that never comes: `_return_overdue` puts the clip back, and with nothing of magnus left on the air the
+    lane is released there, or it would read speaking with the barge gate open."""
+    say_on(state, "magnus", "never receipted")
+    assert state.speaking_lane == "magnus"
+    asyncio.run(server._return_overdue(state, now=9e12))
+    assert state.speaking_lane is None and state.lane_states.get("magnus") == "idle"
+
+
+def test_a_flush_pushes_one_speaking_cue_not_one_per_clip(state, monkeypatch):
+    """mizar's green plant (a): dropping the flush's cue left every test green. One cue announces the reply."""
+    cues = []
+
+    async def cue(_state, kind, **_kw):
+        cues.append(kind)
+    monkeypatch.setattr(server, "_push_cue", cue)
+    state.lanes.switch("magnus")
+    say_off_lane(state, "magnus", "one")
+    say_off_lane(state, "magnus", "two")
+    cues.clear()                                   # only the flush's own cues count
+    state.clients.add(_Sock())
+    asyncio.run(server._flush_undelivered(state))
+    assert cues.count("speaking") == 1, cues
+
+
+def test_a_gate_cleared_mid_flush_is_set_again_for_the_next_clip(state, monkeypatch):
+    """mizar's green plant (b): setting `speaking_lane` once, before the first clip, was green. Something that clears it
+    while the flush is still sending (a receipt, a barge) must not leave the clips after it unstoppable."""
+    seen = []
+    real = server._send_clip
+
+    async def send(st, header, pcm, **kw):
+        seen.append(st.speaking_lane)
+        out = await real(st, header, pcm, **kw)
+        st.speaking_lane = None                    # cleared between two sends
+        return out
+    monkeypatch.setattr(server, "_send_clip", send)
+    state.lanes.switch("magnus")
+    say_off_lane(state, "magnus", "one")
+    say_off_lane(state, "magnus", "two")
+    sock = _Sock()
+    state.clients.add(sock)
+    asyncio.run(server._flush_undelivered(state))
+    # one at a time since the clip queue: the second goes on the first one's receipt
+    _played(state, sock, state.lane_inflight["magnus"][0]["header"]["id"])
+    assert seen == ["magnus", "magnus"], seen
+
+
+def test_a_flush_that_parks_everything_does_not_claim_to_be_speaking(state):
+    """The other half: a flush with nothing for the live lane sends nothing, so it must not open the
+    barge gate or show magnus as speaking."""
+    state.lanes.switch("magnus")
+    say_off_lane(state, "magnus", "said while the phone slept")
+    sock = _Sock()
+    state.clients.add(sock)
+    state.lanes.switch("atlas")
+
+    assert asyncio.run(server._flush_undelivered(state)) == 0
+    assert state.speaking_lane is None
+    assert state.lane_states.get("magnus") != "speaking"
+
+
 # ---------------------------------------------------------------- AC-6: FR6
 
 

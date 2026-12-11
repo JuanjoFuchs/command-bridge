@@ -2,7 +2,7 @@
 
     python scripts/uipreview.py [--out DIR] [--no-shot]
 
-WHAT THIS IS FOR. JJ dictated a revamp on 2026-08-24 (verbatim in Command Bridge) and asked the
+WHAT THIS IS FOR. JJ dictated a revamp (verbatim in Command Bridge) and asked the
 right question before anyone built it: *"Is there any way you can build that without functionality
 in a different like in a preview HTML so that I can see it? … Or do you think does it make sense to
 invoke codex for image generation of this UI?"*
@@ -37,6 +37,8 @@ import pathlib
 import re
 import subprocess
 import sys
+
+import browser_low
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGE = ROOT / "command_bridge" / "web" / "index.html"
@@ -413,7 +415,7 @@ def main() -> int:
         return 0
 
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = browser_low.launch(p)
         ctx = browser.new_context(viewport={"width": 1400, "height": 950}, device_scale_factor=2)
         page = ctx.new_page()
         page.goto(html.as_uri(), wait_until="load")

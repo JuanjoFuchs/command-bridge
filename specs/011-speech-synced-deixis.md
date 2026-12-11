@@ -8,7 +8,7 @@ blocks: []
 
 # Speech-synced deixis — one command that says, shows, and points
 
-> **Implementer spec.** Drafted strategist-side and then, at JJ's direction 2026-09-02 (*"you are the
+> **Implementer spec.** Drafted strategist-side and then, at JJ's direction (*"you are the
 > implementing agent"*), refined against the codebase into the full spec below — concrete command
 > contract, implementation tasks and test cases. Project node: Command Bridge.
 
@@ -25,7 +25,7 @@ This spec makes **deixis** — pointing at the thing while you name it — a **s
 invocation that speaks the text, optionally shows a canvas frame, and fires highlights on named canvas
 targets **anchored to words or phrases in that same text**, using the say's own **measured** timings.
 The point is not brevity; it is that the differentiator becomes the **default path** an agent takes,
-not a discipline it must remember. JJ, by voice 2026-09-02: *"the agents should always leverage deixis …
+not a discipline it must remember. JJ, by voice: *"the agents should always leverage deixis …
 in a way that it's just one command … one command that's issued with the say that also shows me
 something, and when the say is played does the [deixis] on it."*
 
@@ -92,7 +92,7 @@ something, and when the say is played does the [deixis] on it."*
 
 - **This is one command, not a guide instruction.** A guide telling agents to cue every say relies on
   memory and rots — the same failure class as forgetting to re-arm a watch. A single command makes
-  deixis **structural**: the easy path and the correct path are the same call. (JJ, 2026-09-02.)
+  deixis **structural**: the easy path and the correct path are the same call. (JJ.)
 - **Anchor by word/phrase in the text, not by absolute time.** The agent writes what it will say and
   what to point at *as it says it* ("highlight the Q3 bar on the word Q3"); the command resolves the
   time from the measured schedule. The agent never computes a timestamp.
@@ -236,3 +236,4 @@ asked for"), which still honours the never-a-guessed-time rule — the spec now 
   speech-synced highlight; this spec builds directly on it.
 - The shipped `say --timings` contract (`words:[{w,t}]`, `words_aligned`, `timings_unavailable`) — the
   measured-timing source this command composes.
+- The written rules for specs, which this metaspec follows.

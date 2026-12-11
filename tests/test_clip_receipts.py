@@ -1,6 +1,6 @@
 """A clip counts as heard only when a receipt says so; one sent and never confirmed comes back as unheard.
 
-JJ, 2026-11-15 18:56:52: "I didn't hear this last turn. I don't know why he didn't play." mizar's trace (clip
+JJ: "I didn't hear this last turn. I don't know why he didn't play." the trace (clip
 clip-1794786982997-1, via vela 18:59): G1, on a reopen the server flushed the held clips BEFORE broadcasting
 channel=true, so the app (its channel still false) dropped the audio with no receipt, and the WebView drops clip
 audio by design; G2, a flushed clip counted as delivered at send and nothing waited for a played receipt, so it was
@@ -113,7 +113,11 @@ def test_clips_sent_together_are_due_one_after_another(st):
     lane = st.lanes.current
     st.undelivered.extend([_clip("c1", 2.0, lane), _clip("c2", 3.0, lane)])
     _reopen(st)
-    d1, d2 = (c["due"] for c in st.lane_inflight[lane])
+    # one at a time since the clip queue: c2 goes on c1's receipt, which here lands before c1's audio could end
+    d1 = st.lane_inflight[lane][0]["due"]
+    server._clip_played(st, "c1")
+    asyncio.run(server._release_next(st, "played"))
+    d2 = st.lane_inflight[lane][0]["due"]
     assert 2.9 <= d2 - d1 <= 3.1
     assert config.RECEIPT_MARGIN_S == 8.0
 
@@ -153,10 +157,9 @@ def test_a_barge_while_a_flushed_clip_waits_for_the_lock_parks_it_once_and_never
     sends = [o["id"] for k, o in st.sock.sent if k == "json" and o.get("type") == "audio_header"]
     held = [c["header"]["id"] for c in st.lane_held.get(lane, [])]
     assert sends.count("c1") + held.count("c1") == 1, (sends, held)
-    # Parked by its sender, not sent past the barge: whether it then plays is the live-hold release's call (he is
-    # not talking in this test, so it does), which is main's rule for a handed-back clip (`_park_handed_back`).
-    parked = [kw.get("clip") for stage, kw in st.stamps if stage == "handed_back_parked"]
-    assert parked == ["c1"], ("the barge handed it back, so its sender parks it", parked, sends)
+    # Since the clip queue (one at a time) c1 never reaches the lock while c0 is on the air: it waits on the hold, so
+    # the barge has nothing of it to hand back and it can't be both parked and sent.
+    assert "c1" not in sends and held == ["c1"], ("it waits in the server behind the clip on the air", sends, held)
     inflight = [c for c in st.lane_inflight.get(lane, []) if c["header"]["id"] == "c1"]
     assert all(c.get("sent") for c in inflight), "an unsent record is never left in flight"
     assert not [c for c in inflight if c.get("due") is not None and not c.get("sent")]
@@ -225,7 +228,8 @@ def _connect(st, monkeypatch, script):
 
     async def ready(_state):
         return {"type": "ready"}
-    monkeypatch.setattr(server, "_ready_frame", ready)       # the real one shells git for the fleet view
+    monkeypatch.setattr(server, "_ready_frame", ready)
+    monkeypatch.setattr(server, "_start_activity_push", lambda _st, _ws: None)   # the fleet view shells git
 
     async def go():
         app = web.Application()
@@ -250,7 +254,9 @@ async def _frames(ws, seconds):
             return out
         if m.type.name == "TEXT":
             o = json.loads(m.data)
-            out.append((o.get("type"), o.get("id"), o.get("channel")))
+            # an earcon is not a reply clip: the flush announces a reply with one since 0697812 (it marks the barge gate)
+            kind = "cue" if o.get("type") == "audio_header" and o.get("cue") else o.get("type")
+            out.append((kind, o.get("id"), o.get("channel")))
         elif m.type.name == "BINARY":
             out.append(("bytes", None, None))
         else:
@@ -311,7 +317,7 @@ def test_a_barge_brings_the_play_clock_back_down(st):
     st.channel_open = True
     st.undelivered.extend([_clip("c1", 30.0, lane), _clip("c2", 30.0, lane)])
     asyncio.run(server._flush_undelivered(st))
-    assert st.air_until > time.time() + 50
+    assert st.air_until > time.time() + 25       # c1 on the air; c2 waits in the server (one at a time)
     asyncio.run(server._return_inflight(st))
     assert st.air_until <= time.time() + 0.01
     nxt = _clip("c3", 2.0, lane)
@@ -346,7 +352,8 @@ def test_a_client_that_never_says_hello_gets_them_after_the_bound_and_a_stamp(st
         await st.awaiting_hello[st.sock]
 
     asyncio.run(go())
-    assert [o.get("id") for k, o in st.sock.sent if k == "json" and o.get("type") == "audio_header"] == ["c1"]
+    assert [o.get("id") for k, o in st.sock.sent
+            if k == "json" and o.get("type") == "audio_header" and not o.get("cue")] == ["c1"]
     stamp = [kw for stage, kw in st.stamps if stage == "undelivered_flush_no_hello"]
     assert stamp and stamp[0]["bound_s"] == 0.01 and stamp[0]["client"]["client"] == "page"
     assert st.sock not in st.awaiting_hello
@@ -390,7 +397,9 @@ def test_a_live_clip_said_before_the_hello_waits_and_plays_after_the_older_held_
     assert not [k for k, _ in st.sock.sent if k == "bytes"]
 
     asyncio.run(_hello(st))
-    ids = [o.get("id") for k, o in st.sock.sent if k == "json" and o.get("type") == "audio_header"]
+    # one at a time since the clip queue: the new one follows on the old one's receipt
+    asyncio.run(server._on_control(st, json.dumps({"type": "played", "id": "old"}), st.sock))
+    ids = [o.get("id") for k, o in st.sock.sent if k == "json" and o.get("type") == "audio_header" and not o.get("cue")]
     assert ids == ["old", body["id"]], ("in the order they were said", ids)
 
 

@@ -129,7 +129,22 @@ class UtteranceBuffer:
         max_ms: int = config.MAX_UTTERANCE_MS,
         grace_ms: int = config.INITIAL_GRACE_MS,
         turn_detector=None,
+        turn_prob=None,
+        latest_words=None,
     ) -> None:
+        self.turn_prob = turn_prob
+        """Optional `() -> float | None`: the turn model's probability for its last answer, read right after each
+        ask so every close can stamp what the model said and when. Injected, like the model itself."""
+        self.latest_words = latest_words
+        """Optional `() -> str | None`: the latest preview text of the utterance in flight. When it ends on a word in
+        config.TURN_HOLD_WORDS the EARLY exit is not taken (the turn waits for the normal end silence, never longer).
+        Injected so this class stays pure: the server owns the preview."""
+        self._asks: list[dict] = []
+        """Each turn-model ask this utterance: {kind: early|end, silence_ms, prob, verdict}."""
+        self._held_for: str | None = None
+        """The hold word that kept the early exit from closing this utterance, if one did."""
+        self.last_close: dict | None = None
+        """The facts of the last close, captured before the buffer resets: {asks, trailing_silence_ms, held_for}."""
         self.turn_detector = turn_detector
         """Optional `(samples) -> True | False | None` — does this sound finished?
 
@@ -203,15 +218,20 @@ class UtteranceBuffer:
         return self._buf.size / float(self.sr)
 
     def snapshot(self) -> np.ndarray | None:
-        """A copy of the audio buffered so far, or None if there isn't speech in it yet.
+        """A copy of the in-flight utterance so far, from its onset (`onset_index`: speech onset
+        minus the preroll, the same trim `feed` gives the finished turn), or None if there isn't
+        speech in it yet.
 
         For live partial transcription: the in-flight utterance can be transcribed repeatedly
         while it is still being spoken, without disturbing the buffer that will become the
-        final turn.
+        final turn. NEVER the whole buffer: it also holds the silent run-up since the last turn
+        (up to MAX_UTTERANCE_MS), and the preview decodes this every PARTIAL_INTERVAL_S, so a
+        two-second utterance after a quiet minute was decoded as 70 s of audio again and again,
+        and that long decode alone grew the recognizer's GPU memory by 1 GiB.
         """
         if not self._seen_speech or self._buf.size == 0:
             return None
-        return self._buf.copy()
+        return self._buf[self.onset_index():].copy()
 
     @property
     def utterance_id(self) -> int:
@@ -264,7 +284,7 @@ class UtteranceBuffer:
 
         `speech_active` already reads False in that stretch, and nothing is `speech_pending` yet
         because nothing has closed, so a reply held only on those two played into his mid-turn pause
-        (JJ, 2026-10-05: a clip played while "there is a bunch of text already recognized from me
+        (JJ: a clip played while "there is a bunch of text already recognized from me
         because … you haven't read what I … have just said or I am saying")."""
         return self._seen_speech
 
@@ -304,6 +324,7 @@ class UtteranceBuffer:
                 self._seen_speech = True
                 self._trailing_silence = 0
                 self._voiced_samples += chunk.size
+                self._held_for = None        # he spoke again: a hold stands only for the pause it was made in
             elif self._seen_speech:
                 self._trailing_silence += chunk.size
 
@@ -337,7 +358,7 @@ class UtteranceBuffer:
                 # turn that never closes is a tunnel that never answers.
                 self.last_end_reason = "model-exhausted"
             else:
-                verdict = self.turn_detector(self._buf)
+                verdict = self._ask("end")
                 if verdict is False:
                     # Still going. Buy him more room and re-ask after another stretch of quiet,
                     # rather than on the next chunk — the answer cannot change that fast.
@@ -371,9 +392,17 @@ class UtteranceBuffer:
             and self._trailing_silence - self._last_asked_silence >= self._incomplete_delay_samples
         ):
             self._last_asked_silence = self._trailing_silence
-            if self.turn_detector(self._buf) is True:
-                ended = True
-                self.last_end_reason = "model-early"
+            if self._ask("early") is True:
+                hold, words_so_far = self._hold_word()
+                # each ask carries the words it was judged against, so a missed hold can be traced from the log
+                self._asks[-1].update(held_for=hold, preview=words_so_far)
+                if hold is None:
+                    ended = True
+                    self.last_end_reason = "model-early"
+                else:
+                    # HE IS MID-THOUGHT: the words so far end on a filler or a joining word (config.TURN_HOLD_WORDS).
+                    # No early close: the turn goes on as if this ask had said "not finished".
+                    self._held_for = hold
 
         if not (ended or too_long):
             # Deliberately NOT cleared here. It is the reason the LAST turn ended, and `feed` runs
@@ -386,9 +415,36 @@ class UtteranceBuffer:
         # as a turn (regression: test_a_click_shorter_than_the_minimum_is_discarded).
         return self._close(self._buf, self._trailing_silence if ended else 0, self._total_fed)
 
+    def _ask(self, kind: str):
+        """Ask the turn model about the buffer, and record the ask: its kind, the silence so far, the model's
+        probability (when a reader was given) and its verdict."""
+        verdict = self.turn_detector(self._buf) if self.turn_detector is not None else None
+        prob = None
+        if self.turn_prob is not None:
+            try:
+                prob = self.turn_prob()
+            except Exception:  # a diagnostic must never break segmenting
+                prob = None
+        self._asks.append({"kind": kind, "silence_ms": round(1000 * self._trailing_silence / self.sr),
+                           "prob": None if prob is None else round(float(prob), 3), "verdict": verdict})
+        return verdict
+
+    def _hold_word(self) -> tuple[str | None, str | None]:
+        """(the hold word the latest preview ends on, or None; the preview text read). No reader, no words yet, or
+        any other last word: no hold."""
+        if self.latest_words is None:
+            return None, None
+        try:
+            text = self.latest_words()
+        except Exception:  # the reader failing means no hold: today's behaviour
+            return None, None
+        parts = (text or "").split()
+        last = parts[-1].strip(".,!?;:\"'()…-—").lower() if parts else ""
+        return (last if last in config.TURN_HOLD_WORDS else None), (text or None)
+
     def close_on_voice(self, voice_end: int) -> tuple[np.ndarray, float, float] | None:
         """Close the open utterance where his voice stopped; the noise after it isn't part of his turn
-        (JJ, 2026-11-08). `voice_end` is a buffer index, from the voice check."""
+        (JJ). `voice_end` is a buffer index, from the voice check."""
         if not self._seen_speech:
             return None
         self.last_end_reason = "voice-stopped"
@@ -401,12 +457,16 @@ class UtteranceBuffer:
         t_end = end_total / float(self.sr)
         buf_start = self._buf_start_total          # capture BEFORE reset overwrites it
         onset = self._utterance_start_sample - buf_start
+        # what the turn model said at each ask and the silence the turn closed on: read at turn_logged, like
+        # last_end_reason, so a day of closes can say which were early and how sure the model was
+        self.last_close = {"asks": self._asks, "trailing_silence_ms": round(1000 * self._trailing_silence / self.sr),
+                           "held_for": self._held_for}
         self._reset_buffer()
 
         # BOTH TESTS MEASURE THE SPEECH, NOT THE BUFFER (2026-10-28). The buffer also holds the silent
         # run-up since the last turn (up to MAX_UTTERANCE_MS), and measuring that with it went wrong
         # both ways: soft speech after a quiet stretch averaged below the floor and was thrown away
-        # (turn 16295's continuation, 2026-10-27: JJ, "Somehow the transcription didn't pick that
+        # (turn 16295's continuation: JJ, "Somehow the transcription didn't pick that
         # up"), and a click after one counted the run-up as its length and became a turn. Spec 027
         # fixed the same averaging for pieces (`has_speech`); this is the whole turn.
         speech_end = out.size - trailing
@@ -439,6 +499,8 @@ class UtteranceBuffer:
         # have to start fresh, or one long thought would spend the budget for every turn after it.
         self._extended_samples = 0
         self._last_asked_silence = -10**9
+        self._asks = []          # a new list: last_close keeps the closed utterance's
+        self._held_for = None
         self._buf_start_total = self._total_fed
 
     def discard(self) -> None:
@@ -568,12 +630,24 @@ class Recognizer:
         if self._model is None:
             from faster_whisper import WhisperModel  # lazy on purpose
 
-            self._model = WhisperModel(
-                config.whisper_model(), device=self.device, compute_type=self.compute_type
-            )
+            from . import memstat
+            with memstat.loading("asr") as facts:  # (which engine owns the first-speech step: memstat.loading)
+                facts.update(model=config.whisper_model(), provider=self.device)
+                self._model = WhisperModel(
+                    config.whisper_model(), device=self.device, compute_type=self.compute_type
+                )
         return self._model
 
     def _ensure_parakeet(self):
+        if self._model is None:
+            from . import memstat
+            with memstat.loading("asr") as facts:  # (which engine owns the first-speech step: memstat.loading)
+                self._load_parakeet()
+                facts.update(model=getattr(self, "model_name", None),
+                             provider=getattr(self, "provider_effective", None))
+        return self._model
+
+    def _load_parakeet(self):
         if self._model is None:
             import os
 
@@ -596,7 +670,7 @@ class Recognizer:
             # with modified_beam_search + bpe.vocab but NO hotwords_file; the phrases ride on the
             # final's stream and never the preview's. See _transcribe_parakeet.
             # provider: cpu (default) / cuda / directml — moves the 0.6B decode off the CPU
-            # (JJ, 2026-09-21). 🔴 A CUDA/cuDNN mismatch SILENTLY falls back to cpu — verify with nvidia-smi.
+            # (JJ). 🔴 A CUDA/cuDNN mismatch SILENTLY falls back to cpu — verify with nvidia-smi.
             provider = config.asr_provider()
             # Force-greedy bypasses hotword biasing, which needs modified_beam_search — documented to
             # hallucinate / return empty ~20% on NeMo TDT (sherpa-onnx#3267) and heavier on CPU than greedy.
@@ -634,6 +708,9 @@ class Recognizer:
                 # fast on, with the reason in the serve log and on `provider_note`.
                 self.provider_note = f"cuda unavailable, on cpu: {why}"
                 print(f"command-bridge ASR: {self.provider_note}", file=sys.stderr, flush=True)
+                # AND SAID ONCE (degraded.py; magnus: "GPU to CPU = one alert per start")
+                from . import degraded
+                degraded.note("transcriber GPU", "the CPU", why)
                 return cpu_model()
 
             if self._provider_override == "cpu":
@@ -686,10 +763,16 @@ class Recognizer:
 
     # -- the interface ------------------------------------------------------
     def _run(self, samples: np.ndarray, final: bool, piece: bool = False) -> str:
-        if self.engine == "parakeet":
-            text = self._transcribe_parakeet(samples, final)
-        else:
-            text = self._transcribe_whisper(samples)
+        from . import gpu_own, memstat
+        # (loaded first, so its own `load` stamp doesn't fall inside the first decode's span and read as overlapped)
+        self._ensure_parakeet() if self.engine == "parakeet" else self._ensure_whisper()
+        # ...and our own GPU around the decode: a step of 100 MiB or more is stamped `gpu_step` (gpu_own.step).
+        with memstat.first_use(self, "asr"), gpu_own.step("asr", audio_s=round(len(samples) / 16000, 2),
+                                                          final=final, piece=piece):
+            if self.engine == "parakeet":
+                text = self._transcribe_parakeet(samples, final)
+            else:
+                text = self._transcribe_whisper(samples)
         text = " ".join(text.split())
         # The artifact filter judges a WHOLE utterance ("so" alone is junk, "so what" is not).
         # A mid-turn piece is not one: "Yeah." followed by a pause is a real word of a longer
@@ -729,6 +812,22 @@ class Recognizer:
             gc.collect()
             if self.engine == "parakeet":
                 self._ensure_parakeet()
+
+    def try_transcribe_whole(self, samples: np.ndarray) -> str | None:
+        """A whole-utterance decode, exactly as `transcribe` does it, but only if the model is free: None if busy.
+
+        For the shadow re-decode (server._shadow_redecode), which must never make a live decode wait to START: it
+        takes the lock only when nobody holds it, as the partial preview does."""
+        if samples is None or samples.size == 0:
+            return ""
+        if is_silent(samples):
+            return ""
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            return self._run(np.asarray(samples, dtype=np.float32), final=True)
+        finally:
+            self._lock.release()
 
     def try_transcribe(self, samples: np.ndarray) -> str | None:
         """Transcribe only if the model is free; return None if it is busy.

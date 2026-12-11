@@ -11,7 +11,7 @@ blocks: []
 ## Overview
 
 The fleet view (spec 021) draws a box for every repo the agents touched, private work repos
-included. JJ, voice, 2026-10-13, before a public demo: *"just a way to ask you to clean the ribbon,
+included. JJ, voice, before a public demo: *"just a way to ask you to clean the ribbon,
 say which boxes to remove. Just that."* The liaison agent hides named boxes deterministically, and
 shows them again, through the CLI. No model, no page control: a persisted list of names the server
 drops from the page's fleet payload.

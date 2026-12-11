@@ -8,6 +8,7 @@ an act that changes anything moves the version as before (`changed: true`). Ligh
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -64,11 +65,16 @@ def test_new_data_moves_the_version_and_says_changed(lane):
 def test_the_same_data_keeps_the_version_and_writes_nothing(lane):
     _act(lane, "a")
     path = live.folder_of(lane, "board") / live.DATA
-    before = path.stat().st_mtime_ns
+    before = path.read_bytes()
+    os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns - 10**10))   # 10 s ago
+    old = path.stat().st_mtime_ns
     r = _act(lane, "a")
     assert r["ok"] and r["version"] == 1 and r["changed"] is False, r
     assert r["data"] == {"ran": True}                       # its result still comes back
-    assert path.stat().st_mtime_ns == before, "an unchanged act rewrote data.json"
+    assert path.read_bytes() == before, "an unchanged act rewrote data.json"
+    # ...but it was confirmed current, so the frame counts fresh from now (JJ: a board "that is
+    # recent"): a touch, which the canvas's freshness reads, never a write.
+    assert path.stat().st_mtime_ns > old, "an unchanged refresh left the frame's age where it was"
 
 
 def test_a_change_after_an_unchanged_one_moves_it_again(lane):

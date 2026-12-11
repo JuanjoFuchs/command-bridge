@@ -15,7 +15,7 @@ When JJ barges in on an agent's clip — his voiceprint talking over a reply —
 audio (`_maybe_barge`, `server.py`) and the agent finds out only that its next `watch` returned. It
 is not told **which** of its clips he cut into, or **how much of it he heard** before cutting in. So
 the agent cannot tell a reply he heard in full from one he heard the first three seconds of, and it
-re-covers either everything or nothing. JJ, 2026-09-04, turn 1060: *"when your next watch resolves …
+re-covers either everything or nothing. JJ, turn 1060: *"when your next watch resolves …
 you know that I barged in and on which one of your turns I barged in … maybe we can have that
 barge-in with a timestamp so you may know how much of your turn did I hear."*
 

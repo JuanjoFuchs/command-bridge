@@ -10,13 +10,13 @@ blocks: []
 
 ## Overview
 
-Spec 054 cut `serve` from ~22,600 to ~2,300 file operations a second (live, measured after the
-14:43 restart, a page connected). JJ, 2026-10-15 14:47-14:49, approved three further steps, and on
+Spec 054 cut `serve` from ~22,600 to ~2,300 file operations a second (live, measured after a
+restart, a page connected). JJ approved three further steps, and on
 the dependency: *"Yes, I would use watchdog too. I don't know why we chose not to."*
 
-And at 14:50, on the strip and the cards: *"I see Atlas as idle. But I don't think it's idle. It's
+And, on the strip and the cards: *"I see Atlas as idle. But I don't think it's idle. It's
 executing something and waiting for that to finish."* herdr said `done`, and atlas had three shells
-running in the background (its session log shows two real jobs launched 18:45 UTC and ending 18:52, plus a
+running in the background (its session log shows two real jobs launched and ending, plus a
 backgrounded `command-bridge watch`).
 
 ## Functional requirements
@@ -36,7 +36,7 @@ backgrounded `command-bridge watch`).
   (The broadcast already runs only while a page is connected.)
 - **FR5 — A background job of its own is work.** The session log's `bg_work`: a backgrounded Bash job
   or async subagent still running (no task-notification yet, within `_BG_PENDING_MAX_S`). A job that
-  only listens (`... watch` / `... wait` subcommands such as `work_watch.py watch` or
+  only listens (`... watch` / `... wait` subcommands such as `mail_watch.py watch` or
   `agent-mail wait`, `tail -f`, `Get-Content -Wait`, `command-bridge watch`) is not work, and no
   longer counts in `work_pending` either. On the card, herdr idle/done plus `bg_work` reads as working.
 - **Not done: the session-log pass on watchdog.** Its remaining cost after FR3 is ~570 operations per

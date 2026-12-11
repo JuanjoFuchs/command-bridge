@@ -17,6 +17,8 @@
 
 bin/command-bridge  text eol=lf
 *.sh              text eol=lf
+# (the git hooks are sh scripts too: "#!/bin/sh\r" is no interpreter)
+.githooks/*       text eol=lf
 
 *.cmd             text eol=crlf
 *.bat             text eol=crlf

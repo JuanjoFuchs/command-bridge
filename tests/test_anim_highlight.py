@@ -1,7 +1,7 @@
 """A point reaches INSIDE an animation: the frame lights the element it names (vela's design, approved 2026-11-19 15:38).
 
 Why: on 2026-11-19 at 15:01 magnus narrated the stack animation with [point:#v3-mic] marks and nothing lit, because a
-selector cannot reach into a sandboxed iframe. JJ 15:01:23: "You are not highlighting. I would like you to highlight.
+selector cannot reach into a sandboxed iframe. JJ: "You are not highlighting. I would like you to highlight.
 Can you highlight in animations?" The fix that night made every stop a BEAT, which also moves the clock. This is the
 general one: an animation may declare what it can light, and a point at that name lights it without touching time.
 
@@ -74,7 +74,7 @@ const html = %s;
 process.stdout.write(JSON.stringify({ posted, calls }));
 """ % (file_js, _driver_js(), after_load)
     assert NODE is not None
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 

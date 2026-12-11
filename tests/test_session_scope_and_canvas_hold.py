@@ -7,8 +7,8 @@
    at 0) made `addRow`'s dedup swallow the new session's turns.
 
 2. What opens the canvas: an explicit show, never an edit. (This file also held the rule that a camera move
-   stayed up until his next turn closed it, JJ's 2026-10-13 "until I give you that ruling". He retired it on
-   2026-11-06, so those tests went with it: see tests/test_canvas_stays.py.)
+   stayed up until his next turn closed it, JJ's "until I give you that ruling". He retired it,
+   so those tests went with it: see tests/test_canvas_stays.py.)
 
 The page's own functions are pulled out of `index.html` and run under node (skipped without node).
 """
@@ -33,7 +33,7 @@ def _function_source(name: str) -> str:
 
 def _node(prog: str):
     assert NODE is not None
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20, check=True)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True)
     return json.loads(out.stdout)
 
 
@@ -67,7 +67,7 @@ def test_an_empty_history_still_clears_the_saved_rows():
 
 
 # --- 2. what counts as a camera move, and what opens the canvas -----------------------------------
-# The rules that closed it on a clip's end and on his next turn are gone (JJ, 2026-11-06): that the canvas
+# The rules that closed it on a clip's end and on his next turn are gone (JJ): that the canvas
 # stays through both is tests/test_canvas_stays.py and scripts/canvasstays.py on the real page.
 
 _SIM = r"""
@@ -99,7 +99,7 @@ process.stdout.write(JSON.stringify([
 
 @needs_node
 def test_a_plain_edit_never_opens_the_canvas_for_a_clip():
-    # JJ, 2026-10-13: "whenever Phoenix speaks, its canvas opens, and there's nothing recent it
+    # JJ: "whenever Phoenix speaks, its canvas opens, and there's nothing recent it
     # should show me". Only an explicit look (or `canvas open`) opens it now. An edit sets no flag.
     trace = _run("""
 const trace = [];
@@ -121,7 +121,7 @@ canvasShow({lane: "atlas", action: "close"}); trace.push(open);
     assert trace == [False, True, True, False]
 
 
-# --- 3. an explicit show opens the canvas by itself (JJ, 2026-10-15) ------------------------------
+# --- 3. an explicit show opens the canvas by itself (JJ) ------------------------------
 # "whenever you say something, you want to show something, you need to open the canvas and focus
 # whatever you wanted to see. And I would like to make sure that that is part of the tooling so you
 # don't have to remember to do it." Live miss: `canvas close`, `point week-kanban --look`, `say --now`
@@ -225,16 +225,16 @@ def test_explicit_moves_are_remembered_and_an_edit_never_clears_them():
     calls = src.count("rememberExplicit(el, ") - src.count("function rememberExplicit(")
     assert calls == 3   # lookAt (point --look and look), cue --look, a click on a link to another frame
     frame = src[src.index('es.addEventListener("frame"'):src.index('es.addEventListener("relayout"')]
-    assert "explicitTarget" not in frame   # edits never move the camera (JJ, 2026-10-22)
+    assert "explicitTarget" not in frame   # edits never move the camera (JJ)
 
 
 def test_pointing_at_a_frame_outlines_it_and_never_recolours_its_insides():
-    # JJ, 2026-10-13: "you're highlighting every word and every line inside of the frame".
+    # JJ: "you're highlighting every word and every line inside of the frame".
     import re
 
     from command_bridge.canvas import page
     css = page.PAGE[:page.PAGE.index("</style>")]
-    descendant = re.findall(r"\.pointed[^,{]*\s+(?:rect|polygon|circle|path|text|tspan)\b", css)
+    descendant = re.findall(r"\[data-cb-pointed\][^,{]*\s+(?:rect|polygon|circle|path|text|tspan)\b", css)
     assert descendant, "the descendant recolour rules moved — update this test"
     for sel in descendant:
         assert ":not([data-frame])" in sel, sel

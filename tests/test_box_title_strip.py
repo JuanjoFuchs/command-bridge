@@ -3,7 +3,7 @@
 Found rendering the sunflower stills (procyon, 2026-11-15; backlogged in the CB note, vela 17:39: fix it, red first):
 `cap = (rf + 9) * sc` where `rf = round(11 * sc)` is already scaled, so the strip is about 11 sc^2 px. At 3.9x the `⌘ git`
 box was mostly an empty band with its title pushed off the top of a still. The title font grows linearly with the zoom
-(spec: "sizes scale WITH the zoom", JJ 2026-09-18), so the strip that holds it must too.
+(spec: "sizes scale WITH the zoom", JJ), so the strip that holds it must too.
 
 `repoBoxStrip` is pure and run here in node.
 """
@@ -33,7 +33,7 @@ def _block(src, marker):
 def _strip(*zooms):
     js = (_block(INDEX, "function repoBoxStrip(") +
           f"\nconsole.log(JSON.stringify({json.dumps(list(zooms))}.map(repoBoxStrip)));")
-    return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
 
 @needs_node
@@ -64,7 +64,7 @@ const top = a1.box.y1 + 8 + s1.cap + 2;                          // B's content 
 const B = {{x0: 0, y0: top, x1: 100, y1: top + 40}};
 const sc = {zoom}, a = at(A, sc), b = at(B, sc);
 console.log(JSON.stringify(pinShown([0, 0], b.core, [0, 0], [a.core], sc).off));"""
-    return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
 
 @needs_node

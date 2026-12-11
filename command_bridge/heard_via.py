@@ -1,5 +1,5 @@
-"""WHERE HE IS SPEAKING FROM, per socket and per utterance (JJ, 2026-11-15 11:32:15: "I would actually expect
-Command Bridge to give you all this telemetry. You should know. How am I speaking to you?" · 11:32:27: "like through
+"""WHERE HE IS SPEAKING FROM, per socket and per utterance (JJ: "I would actually expect
+Command Bridge to give you all this telemetry. You should know. How am I speaking to you?" · "like through
 the phone or the computer or ... my headset or the speaker phone ... Over the internet or the Wi-Fi").
 
 Pure: the server hands it what each source actually reported, and it returns one `heard_via` dict. The rule (vela,
@@ -157,14 +157,19 @@ def compact(via: Any) -> str | None:
     if not isinstance(via, dict):
         return None
     head = str(via.get("client") or "unknown") + (f" {via['app_version']}" if via.get("app_version") else "")
-    mic = _d(via.get("mic"))
-    route = str(mic.get("route") or "unknown")
-    if mic.get("source") == "label" and route != "unknown":
-        route += " (label)"
-    parts = [head, route]
-    out = _d(via.get("output"))
-    if out.get("route") not in (None, "unknown", mic.get("route")):
-        parts.append(f"out {out['route']}")
+    if via.get("input") == "typed":
+        # A line he typed on that device (`input`, set only on a typed turn): no microphone carried it, so the line
+        # says `typed` where the mic's route would be, and names no audio route at all.
+        parts = [head, "typed"]
+    else:
+        mic = _d(via.get("mic"))
+        route = str(mic.get("route") or "unknown")
+        if mic.get("source") == "label" and route != "unknown":
+            route += " (label)"
+        parts = [head, route]
+        out = _d(via.get("output"))
+        if out.get("route") not in (None, "unknown", mic.get("route")):
+            parts.append(f"out {out['route']}")
     net = _d(via.get("network"))
     path = str(net.get("path") or "unknown")
     if net.get("front"):

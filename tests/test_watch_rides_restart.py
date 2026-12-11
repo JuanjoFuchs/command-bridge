@@ -1,7 +1,7 @@
-"""A `watch` rides through a server restart instead of returning (JJ, 2026-10-27).
+"""A `watch` rides through a server restart instead of returning (JJ).
 
-JJ, 15:47: *"I don't know if a graceful restart should resolve the watches from all the agents. What
-would be the reason behind that?"* · 15:48: *"Yes, let's go ahead and build that."* A graceful
+JJ: *"I don't know if a graceful restart should resolve the watches from all the agents. What
+would be the reason behind that?"* · *"Yes, let's go ahead and build that."* A graceful
 `stop --restart` used to end every open watch with `server_restarting`, so every agent woke, spent a
 turn and re-armed the very same watch. Now the watch waits for the server to come back on the same
 port with the same token, re-registers, and returns only for something real.

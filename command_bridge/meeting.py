@@ -49,7 +49,7 @@ def _canvas_is_shared() -> bool:
 def _orb(name: str, colour: str, live: bool, size: int = 34) -> str:
     """One participant orb: a lane-hued disc, its name, and a status line, driven by CSS off the
     `--c`/`--sz` custom properties and the `.live` class so the client can re-mark the live lane on a
-    switch without re-rendering. The orb IS the count-and-who-is-live indicator (JJ, 2026-09-01:
+    switch without re-rendering. The orb IS the count-and-who-is-live indicator (JJ:
     'no need to say [N] in the bridge and which one's live … that's understood by the orbs')."""
     cls = "orb live" if live else "orb"
     status = "live" if live else "idle"
@@ -145,7 +145,7 @@ html,body{margin:0;height:100%;background:#0e0e14;font-family:'Segoe UI',system-
 .transcript{background:#17171e;padding:14px;display:flex;flex-direction:column;min-height:0;
   overflow:hidden}
 iframe{display:block}
-/* PHONE (JJ, 2026-09-01: validate phone-size rendering too). The side-by-side body stacks: the
+/* PHONE (JJ: validate phone-size rendering too). The side-by-side body stacks: the
    canvas over the transcript, so neither is squeezed to a sliver on a narrow screen. */
 @media (max-width:640px){
   .header{padding:9px 12px;flex-wrap:wrap}

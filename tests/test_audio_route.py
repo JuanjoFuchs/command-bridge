@@ -57,11 +57,6 @@ def page() -> str:
     return PAGE.read_text(encoding="utf-8")
 
 
-def _first_script(raw: str) -> str:
-    start = raw.index("<script>") + len("<script>")
-    return raw[start : raw.index("</script>", start)]
-
-
 def script() -> str:
     """Only the `<script>` blocks — the shell's, then the UI frame's main one.
 
@@ -69,12 +64,13 @@ def script() -> str:
     the HTML comments in this page are full of prose apostrophes ("the transcript's OWN header")
     which it would read as an unterminated string and blank half the file behind.
     """
-    return _first_script(SHELL.read_text(encoding="utf-8")) + "\n" + _first_script(page())
+    return page_script(SHELL.read_text(encoding="utf-8")) + "\n" + page_script(page())
 
 
 # Comments, string bodies and regex literals blanked, so brace counting sees only code (tests/js_blank.py).
 # `test_the_extractor_is_reading_balanced_code` is the tripwire for a quoting shape it doesn't know.
 from tests.js_blank import blanked  # noqa: E402
+from tests.page_script import page_script  # noqa: E402
 
 
 def span_of(code: str, name: str) -> tuple[int, int]:

@@ -1,6 +1,6 @@
 """Spec 039 follow-up — the gap between sentences shrinks with the speed.
 
-JJ, 2026-10-09, at speed 1.6: the gaps "should shrink proportionally to the speed you are applying."
+JJ, at speed 1.6: the gaps "should shrink proportionally to the speed you are applying."
 So the stored pause is the gap at NATIVE pace (1.0x), and a clip at speed s uses pause / s, never
 below PAUSE_FLOOR_S (sentences must not run together) unless the stored pause is itself smaller.
 """

@@ -1,6 +1,6 @@
 """A live frame folder on the canvas: found as a frame, re-sent when its data or page changes, its files served.
 
-JJ 2026-11-19 12:26:02: "the frame itself should be self-contained into a single thing." The folder `<id>.live/` is one
+JJ: "the frame itself should be self-contained into a single thing." The folder `<id>.live/` is one
 frame of kind `live`; its record carries the page's URL (cache-busted by the page's bytes), the data and its version.
 Its own web files are served under /canvas/live/<lane>/<id>/..., never its manifest, data or scripts, with a CSP that
 gives the page no network: the channel is the only way out. Light: the store and the watcher scan with an explicit

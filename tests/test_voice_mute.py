@@ -1,7 +1,7 @@
 """Muting and unmuting by voice (spec 064), with muted still meaning nothing he says is kept.
 
-JJ, 2026-10-28 16:53: "I would like to be able to mute you and unmute you by talking. I would like to
-say 'hey Magnus, mute' or 'hey Magnus, unmute'." 16:55: "the only thing you have to listen for while
+JJ: "I would like to be able to mute you and unmute you by talking. I would like to
+say 'hey Magnus, mute' or 'hey Magnus, unmute'." · "the only thing you have to listen for while
 muted is hey Magnus unmute."
 
 The tension with 7eb12c1 (a muted server drops every frame) is resolved like this. While muted, audio
@@ -19,7 +19,8 @@ import os
 import numpy as np
 import pytest
 
-from command_bridge import config, server, store, voice_mute
+from command_bridge import browser_low, config, server, store, voice_mute
+from tests.no_chromium import no_chromium
 
 # --------------------------------------------------------------------------------- the matcher
 NAMES = ["magnus", "vela", "dexter"]
@@ -29,7 +30,7 @@ NAMES = ["magnus", "vela", "dexter"]
     ("Hey Magnus, unmute.", "magnus"), ("hey magnus unmute", "magnus"), ("Hey, Magnus. Un-mute!", "magnus"),
     ("hey magnus un mute", "magnus"), ("Hey Magnus on mute", "magnus"), ("ok vela unmute", "vela"),
     ("Hey Magnes, unmute.", "magnus"),                     # dictation near-miss on the name
-    ("Hey Magnus, listen.", "magnus"), ("hey vela listen", "vela"),   # his second phrase (16:55)
+    ("Hey Magnus, listen.", "magnus"), ("hey vela listen", "vela"),   # his second phrase
 ])
 def test_unmute_phrase_matches(text, lane):
     assert voice_mute.unmute_target(text, NAMES) == lane
@@ -85,7 +86,7 @@ def test_mute_phrase_matches(text, lane):
 
 @pytest.mark.parametrize("text", ["Hey Magnus and Mute.", "hey magnus end mute", "Hey Magnus, an mute.", "hey vela and mute"])
 def test_unmute_as_the_recogniser_writes_it(text):
-    """JJ, 2026-11-18 12:37:24-52 (via magnus): 'I said Hey Magnus unmute four times. The first three while the microphone
+    """JJ: 'I said Hey Magnus unmute four times. The first three while the microphone
     was muted and nothing happened ... it reached you as end mute.' Turn 23689 is 'Hey Magnus and Mute.'; the three muted
     tries were stamped voice_unmute_missed, greeting and name heard, no verb, four words each. Each is unmute, not mute."""
     names = NAMES
@@ -270,9 +271,9 @@ def test_the_cli_mutes_and_unmutes_and_says_so(tmp_path):
         pw = pytest.importorskip("playwright.sync_api")
         with pw.sync_playwright() as p:
             try:
-                b = p.chromium.launch()
+                b = browser_low.launch(p)
             except Exception as exc:  # noqa: BLE001 — playwright without its browser (a CI runner): skip, as elsewhere
-                pytest.skip(f"no chromium: {exc}")
+                no_chromium(exc)
             pg = b.new_page()
             pg.goto(f"http://127.0.0.1:{port}/?token=probe")
             pg.wait_for_function("window.__voiceTunnel && window.__voiceTunnel.connected", timeout=20000)
@@ -317,7 +318,7 @@ def test_unmuted_speech_is_still_a_turn(state):
     assert _turn_texts(state) == ["pass the salt"]
 
 
-# ------------------------------------------------------- JJ, 2026-11-09 09:54: "I was testing the unmute
+# ------------------------------------------------------- JJ: "I was testing the unmute
 # thing and it didn't work. I said it multiple times." The log couldn't say why.
 def _stamps(monkeypatch):
     stamps = []
@@ -345,7 +346,7 @@ def test_over_the_limit_of_speech_is_still_never_recognised(state):
     assert state.heard == [] and state.muted is True
 
 
-# JJ, 2026-11-14 11:39:14 (via magnus), on raising the cap from 3.5 s to 5 s: "I agree."
+# JJ, on raising the cap from 3.5 s to 5 s: "I agree."
 @pytest.mark.parametrize("seconds", [3.9, 4.8])
 def test_a_slower_phrase_up_to_five_seconds_still_unmutes(state, seconds):
     state.muted = True

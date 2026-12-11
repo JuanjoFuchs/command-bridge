@@ -63,3 +63,35 @@ def test_every_publishing_job_waits_for_the_tests(workflow):
             dep_needs = jobs.get(dep, {}).get("needs") or []
             chain.update([dep_needs] if isinstance(dep_needs, str) else dep_needs)
         assert "test" in chain, f"job `{name}` can publish without the suite passing"
+
+
+def _needs(job):
+    needs = job.get("needs") or []
+    return [needs] if isinstance(needs, str) else needs
+
+
+def test_every_publishing_job_waits_for_the_windows_bundle(workflow):
+    """PyPI has no unpublish, so a bundle that doesn't start stops the release before anything is public."""
+    for name, job in _publishing_jobs(workflow).items():
+        assert "build-windows-bundle" in _needs(job), f"job `{name}` can publish before the Windows bundle is proven"
+    assert _needs(workflow["jobs"]["create-release"]) == list(_publishing_jobs(workflow))
+
+
+def test_the_windows_bundle_is_started_before_it_is_zipped(workflow):
+    steps = [str(s.get("run", "")) for s in workflow["jobs"]["build-windows-bundle"]["steps"]]
+    at = {what: next(i for i, s in enumerate(steps) if what in s) for what in ("PyInstaller", "bundle_smoke.py", "Compress-Archive")}
+    assert at["PyInstaller"] < at["bundle_smoke.py"] < at["Compress-Archive"]
+    assert not any("|| true" in s for s in steps if "bundle_smoke.py" in s)
+
+
+def test_the_windows_bundle_takes_the_files_our_page_and_its_engines_open(workflow):
+    """PyInstaller never packs a file a package opens itself unless the package is named."""
+    build = next(str(s["run"]) for s in workflow["jobs"]["build-windows-bundle"]["steps"] if "PyInstaller" in str(s.get("run")))
+    for package in ("command_bridge", "faster_whisper", "kokoro_onnx", "piper_tts"):
+        assert f"--collect-data {package} " in build
+    assert "--collect-all espeakng_loader " in build           # (a library of its own beside its data)
+
+
+def test_the_windows_bundle_is_made_to_speak_with_each_voice_it_holds(workflow):
+    said = next(str(s["run"]) for s in workflow["jobs"]["build-windows-bundle"]["steps"] if "bundle_smoke.py" in str(s.get("run")))
+    assert "--speak kokoro" in said and "--speak piper" in said

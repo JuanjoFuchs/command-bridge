@@ -143,11 +143,19 @@ def test_every_optional_import_in_the_package_is_in_the_table_above():
         # rather than failing silently — so the silent-unusable-feature this file exists to catch
         # cannot happen for it.
         "playwright",
+        # pip (its vendored distlib), or a standalone distlib: what `setup` builds the Windows exe launcher with
+        # (launcher.py). Present wherever `setup` runs, since setup installs with pip; and a launcher that cannot be
+        # built is a `setup` step reported failed, with the .cmd still working, never a silent unusable feature.
+        "pip", "distlib",
     }
     # Hard dependencies, read from pyproject's [project].dependencies rather than a row kept by hand: deferred only to
     # keep CLI startup cheap, they need no extra because a floor install has them. A hand row went stale when psutil
     # and mss became core (mizar's triage, vela 2026-11-18 10:26, item 7).
     exempt |= hard_dependency_modules()
+    # The standard library, read from the interpreter rather than the hand list above: a deferred stdlib import needs
+    # no extra, and the hand list went stale when a fetch began importing contextlib.
+    import sys
+    exempt |= set(sys.stdlib_module_names)
     offenders = []
     for path in sources():
         tree = ast.parse(path.read_text(encoding="utf-8"))

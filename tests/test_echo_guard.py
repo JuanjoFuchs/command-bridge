@@ -1,5 +1,5 @@
 """The echo guard (echo.py): an agent's own clip coming back through his desk mic must not become
-his turn — and his own short replies must never be mistaken for one (JJ, 2026-09-30)."""
+his turn — and his own short replies must never be mistaken for one (JJ)."""
 
 import asyncio
 import time
@@ -113,7 +113,7 @@ def test_a_held_clip_is_echo_when_it_finally_plays(state):
     state.recent_spoken.append({"id": "clip-9", "text": HELD, "sent_at": now - 16 * 60,
                                 "played_at": None})
     server._echo_on_air(state, {"id": "clip-9", "text": HELD})   # the orb reopens: it goes on the air
-    state.recognizer.transcribe = lambda _samples: "Design note and draft transcript are in the notes folder. Uncommitted."
+    state.recognizer.transcribe = lambda _samples: "Exact note and draft transcript are in the notes folder. Uncommitted."
 
     async def go():
         await server._emit(state, (None, 848.58, 852.48), asyncio.get_running_loop())

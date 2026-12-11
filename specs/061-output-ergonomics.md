@@ -14,8 +14,8 @@ Agents read every `watch`, `say` and `status` result into their context, and mos
 results carry is prose they have already seen. So agents started cutting the output short, and on
 2026-10-27 a cut hid a refused `say`: JJ asked "can you hear me?" twice before magnus answered.
 
-JJ, voice, 2026-10-27 10:55: *"I have been noticing for a while that you are piping the watch command
-into other commands. Why? What's driving you to do this?"* · 10:57: *"we should approach this more
+JJ, voice: *"I have been noticing for a while that you are piping the watch command
+into other commands. Why? What's driving you to do this?"* · *"we should approach this more
 systematically. I think you should run an audit of all the outputs of all the commands, and we should
 do an agent ergonomics pass on all the commands. And we should rethink even the JSON output if
 necessary to make sure that the outputs are stripped down to what's critical and necessary only. And we

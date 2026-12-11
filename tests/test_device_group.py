@@ -41,6 +41,7 @@ import re
 
 import pytest
 
+from tests.page_script import page_script
 from tests.test_audio_route import blanked, body_of, page, script, span_of
 
 
@@ -148,12 +149,51 @@ def test_the_combined_handler_moves_the_sink_before_it_restarts_capture():
 
 def test_the_combined_handler_writes_the_same_preferences_the_single_pickers_do():
     """Reusing both keys is what keeps persistence, `start()`'s restore path and the fallback
-    layout working unchanged. A third stored preference is a third thing to go stale."""
-    body = listener_source("$dev")
-    assert 'command-bridge.sinkId' in body and 'command-bridge.micId' in body, (
-        "the grouped picker stores its choice somewhere else, so a reload or a fallback to the "
-        "two-picker layout will not see it"
+    layout working unchanged. A third stored preference is a third thing to go stale.
+
+    The microphone half goes through `rememberMic`, the one writer both pickers share, because the
+    remembered mic is two keys (its id and its label): a picker that wrote only the id left an older
+    pick's label behind, and when the browser re-salted the id the shell found that OLDER microphone
+    by its name and captured from it."""
+    dev = listener_body("$dev")
+    mic = listener_body("$mic")
+    spk = listener_body("$spk")
+    assert re.search(r"\brememberSink\(\s*group\.out\s*\)", dev), (
+        "the grouped picker no longer remembers its speaker through rememberSink, so a reload, a fallback to "
+        "the two-picker layout or a re-salt will not find it"
     )
+    assert re.search(r"\brememberSink\(\s*\$spk\.value\s*\)", spk), "the speaker picker no longer goes through rememberSink"
+    assert re.search(r"\brememberMic\(\s*group\.in\s*\)", dev), (
+        "the grouped picker no longer remembers its microphone through rememberMic, so it can leave "
+        "the mic picker's older label behind"
+    )
+    assert re.search(r"\brememberMic\(\s*\$mic\.value\s*\)", mic), "the mic picker no longer goes through rememberMic"
+
+
+@pytest.mark.parametrize("fn,kind", [("rememberMic", "mic"), ("rememberSink", "sink")])
+def test_one_writer_keeps_each_remembered_device_and_its_label_together(fn, kind):
+    """Both keys are written in one place, together, and nowhere else in the UI (the shell's own
+    re-salt lookups, `start()` for the mic and `applySink` for the speaker, are the restore path, not a
+    picker, and are not counted here)."""
+    raw = page_script(page())
+    writes = re.findall(r"localStorage\.(?:setItem|removeItem)\(\s*[\"']command-bridge\." + kind + r"(?:Id|Label)[\"']", raw)
+    lo, hi = span_of(blanked(raw), fn)
+    body = raw[lo:hi]
+    assert len(writes) == 3, f"the remembered {kind} is written {len(writes)} times in the UI, not only in {fn}"
+    assert body.count(f"command-bridge.{kind}Id") == 1 and body.count(f"command-bridge.{kind}Label") == 2, (
+        f"{fn} no longer writes the id and the label (or clears the label) together"
+    )
+
+
+def test_a_speaker_that_fails_is_looked_up_by_its_label_before_the_default():
+    """The shell's `applySink`: an unknown speaker id is tried by its remembered label first, and only a speaker
+    that is truly gone falls to the system default (the error, then setSinkId(''))."""
+    body = body_of("applySink")
+    by_name, fallback = body.find("sinkByLabel()"), body.find('setSinkId("")')
+    assert by_name != -1, "applySink no longer looks a failed speaker up by its label"
+    assert fallback == -1 or by_name < fallback, "the default is chosen before the label lookup"
+    look = script()[slice(*span_of(blanked(script()), "sinkByLabel"))]
+    assert "command-bridge.sinkLabel" in look and "audiooutput" in look
 
 
 def test_grouping_requires_the_platform_to_be_able_to_route_output():

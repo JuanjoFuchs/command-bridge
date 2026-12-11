@@ -36,6 +36,8 @@ import tempfile
 import time
 import urllib.request
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 8796                     # NOT the default 8765 — a live session must be untouched
 TOKEN = "framefit-check"
@@ -158,7 +160,7 @@ def main() -> int:
         ]
 
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
             for cid, (w, h), content, kind, expect in cases:
                 # a clean canvas per case
                 _post("/canvas/clear", {"lane": live})

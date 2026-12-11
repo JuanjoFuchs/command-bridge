@@ -1,6 +1,6 @@
 """A picture on the canvas warns when it has too few pixels to zoom into.
 
-JJ, 2026-11-13 12:03 (via magnus): *"the goal of having a canvas is to be able to zoom in, and there's no
+JJ: *"the goal of having a canvas is to be able to zoom in, and there's no
 point on zooming in into a pixelated picture ... So we need to include high resolution ones."*
 
 The on-screen size is only knowable on the page, so it rides spec 019's path: the page measures each
@@ -36,7 +36,7 @@ def _image_need(imgs, fit, dpr):
     consts = next(ln for ln in PAGE.splitlines() if "const LOW_RES_ZOOM" in ln)
     js = (consts + "\n" + _block(PAGE, "function imageNeed(") +
           f"\nconsole.log(JSON.stringify(imageNeed({json.dumps(imgs)}, {fit}, {dpr})));")
-    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     return json.loads(out)
 
 

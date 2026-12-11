@@ -1,4 +1,4 @@
-"""The verbatim command-audit log (JJ, 2026-09-15: "logs where we can see verbatim what commands
+"""The verbatim command-audit log (JJ: "logs where we can see verbatim what commands
 the agents are using"). These pin the two things that make it safe and useful: it captures the argv
 as typed, and it NEVER writes the token to disk."""
 from __future__ import annotations

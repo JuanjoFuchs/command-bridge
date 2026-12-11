@@ -1,9 +1,9 @@
 """Spec 025: a returning watch shows which lanes are working and which are idle.
 
 The liaison (JJ talks only to magnus) missed an agent that had gone idle — JJ spotted it first. `watch
---fleet` puts each other lane's state on every return. That state is the optional
+--fleet` puts each other lane's state on every return. Since TNI spec 002 stage 5 that state is the
 agent-state file's (`agent_state.py`; its mapping is pinned in tests/test_agent_state.py): the endpoint
-is driven in-process against a fixture file (no server), and the CLI wrapper with a
+is driven in-process against a fixture file (no server, no gatherer), and the CLI wrapper with a
 stubbed wait and a stubbed snapshot.
 """
 import asyncio
@@ -117,6 +117,7 @@ class _Req:
 def state(monkeypatch, tmp_path):
     """Three lanes, and the recorded agent-state fixture written fresh where the reader looks."""
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
+    monkeypatch.setitem(agent_state.AUTOSTART, "on", False)
     # The reader's clock 1 s after the document: the fixture's times stay exactly as recorded.
     monkeypatch.setattr(agent_state, "time", types.SimpleNamespace(time=lambda: NOW + 1, sleep=time.sleep))
     p = write_fixture(tmp_path, t=NOW)

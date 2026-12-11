@@ -1,9 +1,9 @@
 """`command-bridge history`: a lane's past sessions, filtered by kind, small enough to read at boot.
 
-JJ, 2026-11-17 13:38-13:49 (via magnus): new sessions instead of resumed ones need "a way ... per lane, per agent,
+JJ: new sessions instead of resumed ones need "a way ... per lane, per agent,
 to show a structured way to filter prompts, agent responses, and filter out tool calls, tool responses" so an
 agent "wakes up with history without filling up its context window dramatically", built on the parser the fleet
-view already has.
+view already has ("I would like to reuse as much as possible all the logic that we have done for the gatherer").
 Deterministic: no model here (AGENTS.md); a model over this output is the caller's own tooling.
 """
 import json
@@ -175,4 +175,4 @@ def test_the_answer_fits_the_cap_keeps_each_sessions_newest_and_says_what_it_cut
 
 def test_no_sessions_is_an_error_with_a_remedy(tmp_path):
     out = history.build("nobody", registry=[])
-    assert out["code"] == "no_sessions" and "register" in out["remedy"]
+    assert out["code"] == "no_sessions" and "fleet register script" in out["remedy"]

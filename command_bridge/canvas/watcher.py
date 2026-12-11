@@ -40,7 +40,7 @@ POLL = 0.2
 SETTLE = 0.15
 # Spec 055: with OS change notifications (watchdog) a scan runs when something changed, every POLL
 # while a change is settling, and otherwise only every FALLBACK_POLL — the safety net for a drive that
-# delivers no events (a network share, WSL's /mnt/c). JJ, 2026-10-15: "Yes, I would use watchdog too."
+# delivers no events (a network share, WSL's /mnt/c). JJ: "Yes, I would use watchdog too."
 FALLBACK_POLL = 5.0
 COALESCE = 0.05   # a save is several events (temp, rename, chmod): one scan after the first settles
 
@@ -79,6 +79,7 @@ class Watcher:
         self._stop = threading.Event()
         self._wake = threading.Event()       # set by a change notification
         self._observer = None                # the watchdog Observer, when one started
+        self._events = {"woke": 0, "quiet": 0}   # notifications that woke a scan, and those `wakes` let pass
         self._thread: threading.Thread | None = None
         self.ingested = 0          # counters `status` can surface; also what the tests assert on
         self.removed = 0
@@ -157,7 +158,7 @@ class Watcher:
             kk = fs.kind_of(path.name)
             if self.on_touched and kk:
                 try:
-                    self.on_touched(lane, kk[1], path.stat().st_mtime)
+                    self.on_touched(lane, kk[1], _touched_at(path))
                 except OSError:
                     pass
             return
@@ -196,10 +197,17 @@ class Watcher:
         except ImportError:
             return
         wake = self._wake
+        root = str(self.store.root)
+        counts = self._events
 
         class _Wake(FileSystemEventHandler):
-            def on_any_event(self, event) -> None:   # noqa: ARG002 — any change means "look"
-                wake.set()
+            def on_any_event(self, event) -> None:
+                dest = getattr(event, "dest_path", None) or None
+                if wakes(root, event.event_type, os.fsdecode(event.src_path), os.fsdecode(dest) if dest else None):
+                    counts["woke"] += 1
+                    wake.set()
+                else:
+                    counts["quiet"] += 1
         try:
             self.store.root.mkdir(parents=True, exist_ok=True)
             obs = Observer()
@@ -243,7 +251,45 @@ class Watcher:
     def status(self) -> dict:
         return {"engine": "watchdog" if self._observing() else "poll", "poll_s": self._interval(),
                 "alive": bool(self._thread and self._thread.is_alive()),
-                "ingested": self.ingested, "removed": self.removed}
+                "ingested": self.ingested, "removed": self.removed, "events": dict(self._events)}
+
+
+# A CHANGE WAKES A SCAN ONLY IF A SCAN COULD MAKE A FRAME OF IT. Every event under the canvas root used to wake a listing
+# of every lane folder, and agents keep their own bookkeeping there (`_msgs/`, `_runs/`, `_plants/`, `_history.md`),
+# written all the time and never a frame: the watcher thread was the server's third-largest CPU user. The rule is the
+# scan's own (`_listing`): a lane folder appearing or going, a file at a lane's top level that is not ignored, not
+# bookkeeping and of a known kind, or anything inside a live frame folder. A path it can't place wakes it.
+def wakes(root: str, kind: str, src: str, dest: str | None = None) -> bool:
+    return _wakes_one(root, kind, src) or (dest is not None and _wakes_one(root, kind, dest))
+
+
+def _wakes_one(root: str, kind: str, path: str) -> bool:
+    try:
+        rel = os.path.relpath(path, root)
+    except ValueError:                           # another drive
+        return True
+    parts = [p for p in rel.replace("\\", "/").split("/") if p and p != "."]
+    if not parts or parts[0] == "..":
+        return True
+    if len(parts) == 1:
+        # A lane folder's own "modified" is its listing changing, and the file that changed has an event of its own.
+        return kind != "modified"
+    name = parts[1]
+    if fs.ignored(name) or fs.bookkeeping(name) or not fs.kind_of(name):
+        return False
+    return len(parts) == 2 or name.endswith(fs.LIVE_SUFFIX)
+
+
+def _touched_at(path: Path) -> float:
+    """When a frame's file was last touched, as its frame's `mtime` counts it: a file's own mtime, or for a live frame
+    folder the newest of its manifest, page and data (live.signature, as live.frame_record stamps it). A folder's own
+    mtime moves only when a file is added or removed, so a refresh that touched data.json never counted."""
+    if path.name.endswith(fs.LIVE_SUFFIX) and path.is_dir():
+        from .. import live
+        sig = live.signature(path)
+        if sig:
+            return sig[0] / 1e9
+    return path.stat().st_mtime
 
 
 def claim(store: fs.FolderStore, lane: str, path: Path) -> dict | None:

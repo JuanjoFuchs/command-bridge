@@ -1,6 +1,6 @@
 """Slice a markdown document by heading, so a summary is an EXTRACT.
 
-The rule this exists to enforce, stated by JJ on 2026-08-25 while reviewing a
+The rule this exists to enforce, stated by JJ while reviewing a
 summary an agent had written of its own draft issue:
 
     "what I get rendered in summary … shouldn't never be your interpretation of

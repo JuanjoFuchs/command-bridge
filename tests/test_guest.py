@@ -1,6 +1,6 @@
 """Spec 042 — guest mode: on a guest lane, a voice that is not his still reaches the agent.
 
-JJ, 2026-10-09, playing a game with a guest on the `genie` lane: "[the guest] just spoke on that
+JJ, playing a game with a guest on the `genie` lane: "[the guest] just spoke on that
 turn, but Command Bridge did not recognize [them] because it's tuned to my voice." Turns 11958-11969
 were all `addressed:false` (`not-owner:0.00` / `not-addressed`), so `watch --lane genie` never woke.
 """

@@ -1,6 +1,6 @@
 """Spec 021 — a reply that expires tells the AGENT, and waits half an hour before it does.
 
-**The two halves came from one turn.** JJ, 2026-08-26, after losing replies to a bound he had
+**The two halves came from one turn.** JJ, after losing replies to a bound he had
 never agreed to:
 
     "But why are replies expiring after ten minutes? I haven't made that call."
@@ -18,7 +18,7 @@ import time
 
 import pytest
 
-from command_bridge import config, server
+from command_bridge import server
 
 
 @pytest.fixture()
@@ -36,104 +36,19 @@ def hold(state, lane, text, age_s=0.0, clip="clip-1"):
     })
 
 
-# ================================================================ the bound he actually chose
+# ================================================ no clip expires any more (JJ)
 
 
-def test_a_reply_waits_a_working_day():
-    """FR1. Raised to 8h by JJ, 2026-09-14: expiry was net-negative because the re-issue path never
-    fired on its own, so an expired clip was simply lost until he asked for it. Thirty minutes was
-    still shorter than an absence (a 45-min gap lost a report), so the hold now matches
-    WATCH_DISCONNECTED_MAX_S — one duration for "the wait for him to come back". The count cap
-    (UNDELIVERED_MAX) stays the stale-stack safety."""
-    assert config.LANE_HELD_MAX_AGE_S == 28800.0   # 8h, matching cli.WATCH_DISCONNECTED_MAX_S
-
-
-def test_a_reply_said_to_nobody_also_waits_a_working_day():
-    """🔴 JJ, 2026-09-29, overruling the ten-minute `undelivered` bound (and the old test that kept
-    the two bounds apart): *"we don't need a connected page for clips to be held … they can survive
-    restarts or toggles."* Both of an agent's morning clips, said before any page connected, expired
-    unheard — and the voice rules then told agents to re-say, which he heard as duplicates. A clip
-    said to nobody now waits as long as one held for another lane; the count cap stays the
-    stale-stack safety."""
-    assert config.UNDELIVERED_MAX_AGE_S >= config.LANE_HELD_MAX_AGE_S
-
-
-def test_a_reply_younger_than_the_bound_is_kept(state):
-    hold(state, "atlas", "still good", age_s=config.LANE_HELD_MAX_AGE_S - 60)
+def test_no_reply_expires_by_age_and_none_is_reported_expired(state):
+    """The age bounds this file used to pin (10 min, 30 min, then 8 h) are retired: *"I don't want a expiration. I
+    want you To you know get a reminder and have the ability to edit the queueed up turns."* A clip three days old is
+    still waiting, and nothing tells the agent it expired; it is reminded instead (tests/test_clip_reminders.py).
+    The `expired` notice itself stays, for a `say --now` that failed and a clip dropped as it would start into him."""
+    hold(state, "atlas", "three days old", age_s=3 * 86400)
     server._prune_lane_held(state, "atlas")
 
     assert len(state.lane_held.get("atlas", [])) == 1
-    assert not state.lane_expired.get("atlas"), "nothing expired, so nothing to report"
-
-
-def test_a_reply_older_than_the_bound_is_dropped(state):
-    hold(state, "atlas", "too old", age_s=config.LANE_HELD_MAX_AGE_S + 1)
-    server._prune_lane_held(state, "atlas")
-
-    assert not state.lane_held.get("atlas"), "it must not still be waiting to play"
-
-
-def test_a_reply_that_would_have_survived_the_old_bound_now_lives(state):
-    """The regression guard for the number itself: 11 minutes is dead under the old 600 s and
-    alive under the new one, so reverting the constant turns this red."""
-    hold(state, "atlas", "eleven minutes old", age_s=660)
-    server._prune_lane_held(state, "atlas")
-
-    assert len(state.lane_held.get("atlas", [])) == 1, (
-        "at 11 minutes this used to be gone; that is the loss he reported"
-    )
-
-
-# ==================================================== the notice, which is the half that was new
-
-
-def test_an_expiry_is_recorded_against_the_lane_that_lost_it(state):
-    """🔴 FR2. The whole point: the agent finds out. Before this, an expiry was recorded nowhere
-    and the agent went on believing its reply had been delivered."""
-    hold(state, "atlas", "the answer he never heard", age_s=config.LANE_HELD_MAX_AGE_S + 1, clip="clip-77")
-    server._prune_lane_held(state, "atlas")
-
-    notice = state.lane_expired.get("atlas") or []
-    assert len(notice) == 1, "an expiry that tells nobody is the defect this spec exists to fix"
-    assert notice[0]["text"] == "the answer he never heard", (
-        "the TEXT is what makes it actionable — the agent has to know what to restate"
-    )
-    assert notice[0]["clip"] == "clip-77"
-    assert notice[0]["waited_s"] >= 2000
-
-
-def test_the_notice_does_not_leak_to_another_lane(state):
-    hold(state, "atlas", "atlas lost this", age_s=config.LANE_HELD_MAX_AGE_S + 1)
-    hold(state, "kepler", "kepler keeps this", age_s=5)
-    server._prune_lane_held(state, "atlas")
-    server._prune_lane_held(state, "kepler")
-
-    assert list(state.lane_expired) == ["atlas"], "only the lane that lost a reply is told"
-    assert len(state.lane_held.get("kepler", [])) == 1
-
-
-def test_the_notice_is_bounded_like_the_queue_it_replaces(state):
-    """A lane nobody ever visits must not grow this without limit — it is held in memory for an
-    agent that may never come back."""
-    for i in range(config.UNDELIVERED_MAX + 5):
-        hold(state, "atlas", f"reply {i}", age_s=config.LANE_HELD_MAX_AGE_S + 1, clip=f"clip-{i}")
-    server._prune_lane_held(state, "atlas")
-
-    assert len(state.lane_expired["atlas"]) == config.UNDELIVERED_MAX
-    assert state.lane_expired["atlas"][-1]["text"] == f"reply {config.UNDELIVERED_MAX + 4}", (
-        "keep the most recent, which are the ones still worth restating"
-    )
-
-
-def test_the_text_is_read_from_the_header_not_the_hold_record(state):
-    """The hold wraps `{header, pcm, at}`, so reading `text` off the top level yields an empty
-    string — a notice that says something expired without saying what, which is barely better
-    than the silence it replaces."""
-    hold(state, "atlas", "specific words", age_s=config.LANE_HELD_MAX_AGE_S + 1)
-    server._prune_lane_held(state, "atlas")
-
-    assert state.lane_expired["atlas"][0]["text"] == "specific words"
-    assert state.lane_expired["atlas"][0]["clip"] is not None
+    assert not state.lane_expired.get("atlas")
 
 
 def test_a_single_agent_session_never_populates_this(state):
@@ -149,7 +64,7 @@ def test_a_single_agent_session_never_populates_this(state):
 
 
 def test_the_next_hint_leads_with_the_reissue_when_a_reply_expired():
-    """JJ, 2026-09-09: recording the notice was not enough — the `expired` field alone was read as
+    """JJ: recording the notice was not enough — the `expired` field alone was read as
     FYI and walked past (*"you haven't reissued it ... improve the next hint telling you to
     reissue"*). So when a watch carries expired replies, `next` — the field the agent acts on — LEADS
     with the restate, ahead of the wait it displaced, and still names the wait."""

@@ -12,7 +12,7 @@ blocks: []
 ## Overview
 
 In the liaison experiment (his notes, 2026-10-07/08) JJ talks only to magnus, and
-magnus keeps the other lane agents busy through briefs. On 2026-10-08 JJ noticed an idle agent before
+magnus keeps the other lane agents busy through briefs. On JJ noticed an idle agent before
 the liaison did: *"But I see Kepler is idle."* The liaison sits in `watch` and only learns an agent
 went quiet if that agent briefs it — an agent that finished and stopped says nothing, so it stays idle
 until JJ spots it on the fleet view. The page already knows: the fleet home view (spec 021) marks a

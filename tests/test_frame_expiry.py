@@ -1,6 +1,6 @@
 """A frame last edited more than a day ago is not rendered; showing it brings it back.
 
-JJ, 2026-11-06 10:41: *"Twenty-four hour old frames should archive automatically."* 10:42: *"Or like we
+JJ: *"Twenty-four hour old frames should archive automatically."* · *"Or like we
 should f maybe not archive, we should filter out frames that are older than twenty-four hours and not
 render them."* The canvas page held every lane's frames (1,344 files, 62,000 DOM nodes, 215 MB of heap in
 the iframe), and his long-open page sat at "Nothing drawn yet" until a full refresh.
@@ -140,8 +140,10 @@ def snapshot(root: Path) -> dict[str, tuple[int, bytes]]:
 
 
 def status(lane: str | None = None, clients: bool = False) -> dict:
-    """`GET /canvas/status` through the real handler."""
-    req: Any = types.SimpleNamespace(query={"lane": lane} if lane else {})
+    """`GET /canvas/status` through the real handler, with a real (mocked) request: the handler reads `request.app`
+    for the pages showing a lane, which a bare stand-in for the query does not have."""
+    from aiohttp.test_utils import make_mocked_request
+    req: Any = make_mocked_request("GET", "/canvas/status" + (f"?lane={lane}" if lane else ""))
     resp: Any = asyncio.run(aio.handle_canvas_status(req))
     return json.loads(resp.text)
 

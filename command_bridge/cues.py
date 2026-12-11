@@ -35,7 +35,7 @@ CUES: dict[str, tuple[tuple[float, float], float]] = {
     "thinking": ((520.0, 520.0), 0.09),
     "tool": ((320.0, 320.0), 0.06),
     "speaking": ((880.0, 590.0), 0.13),
-    # JJ, 2026-09-14: he asked for a sound at transcribing and when synthesis FINISHES, so the
+    # JJ: he asked for a sound at transcribing and when synthesis FINISHES, so the
     # silent gap after he speaks is legible and — the point he clarified — from ANOTHER lane he
     # hears that an agent's reply is ready. `synthesized` fires on every lane when synthesis
     # completes: on his live lane the reply plays right after (that IS the done signal), but OFF his
@@ -73,7 +73,7 @@ def names() -> list[str]:
 
 
 # ---- a "reply ready" sound per agent ---------------------------------------------------------------
-# JJ, 2026-09-23: "I would like to be able to recognize who is the one raising their hand ... right now,
+# JJ: "I would like to be able to recognize who is the one raising their hand ... right now,
 # all the sounds are the same ... if I would somehow hear a cue that's unique for Orion, I would know that
 # Orion just spoke." Only `synthesized` (the audible hand-raise, it fires on every lane) becomes per-lane;
 # it keeps its meaning, RISING = a reply arrived. A two-note motif on a pentatonic ladder (calm, never

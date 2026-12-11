@@ -1,4 +1,4 @@
-"""Verbose is the only mode, page half (slice 3). JJ, 2026-09-02: *"This mode should be the only mode."*
+"""Verbose is the only mode, page half (slice 3). JJ: *"This mode should be the only mode."*
 
 The page's button went that day; its plumbing stayed "so `command-bridge verbose …` and the server's
 ready frame still drive behaviour". Slices 1 and 2 removed both of those, so nothing on the page can

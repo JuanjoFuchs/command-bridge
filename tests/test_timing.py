@@ -108,6 +108,134 @@ def test_exchanges_split_on_each_new_utterance(session):
     assert [round(e["total_s"], 1) for e in report["exchanges"]] == [0.5, 0.4]
 
 
+# ---- overlapping turns (found on dd322b7, vela) ----------------------------------------------------------------
+# With the turn queue, two sentences with a short pause overlap: the second closes while the first is still being
+# transcribed. Cut at each utterance_end, her log read as an empty 0.01 s exchange, then "turn 1" holding both turns'
+# steps, and turn 2's wait never showed. Each turn's stamps now carry the id it was given at its close (`utt`).
+
+MIZAR_INTERLEAVED = [            # her scratch tdir/main.timing.jsonl, with the ids the server now stamps
+    ("utterance_end", 1000.0, {"socket": "s1", "utt": 1}),
+    ("turn_started", 1000.01, {"waited_ms": 10, "utt": 1}),
+    ("utterance_end", 1001.0, {"socket": "s1", "utt": 2}),
+    ("transcribed", 1001.5, {"utt": 1}),
+    ("turn_logged", 1001.6, {"turn": 1, "text": "first", "utt": 1}),
+    ("turn_started", 1001.6, {"waited_ms": 600, "utt": 2}),
+    ("transcribed", 1002.1, {"utt": 2}),
+    ("turn_logged", 1002.2, {"turn": 2, "text": "second", "utt": 2}),
+]
+
+
+def test_overlapping_turns_are_each_their_own_exchange(session):
+    _write(session, MIZAR_INTERLEAVED)
+    first, second = timing.report(session)["exchanges"]
+    assert (first["turn"], first["text"], second["turn"], second["text"]) == (1, "first", 2, "second")
+    assert [(s["to"], s["seconds"]) for s in first["steps"]] == [
+        ("turn_started", 0.01), ("transcribed", 1.49), ("turn_logged", 0.1)]
+    assert [(s["to"], s["seconds"]) for s in second["steps"]] == [
+        ("turn_started", 0.6), ("transcribed", 0.5), ("turn_logged", 0.1)], "turn 2's wait in the queue is its own step"
+    assert first["total_s"] == 1.6 and second["total_s"] == 1.2
+
+
+def test_a_reply_stage_with_no_id_joins_the_turn_last_logged(session):
+    """consumed / say_requested / spoken come from the agent's side and carry no turn id: they answer the turn the
+    agent read, which is the one logged last, even when another utterance has already closed."""
+    _write(session, MIZAR_INTERLEAVED[:5] + [("consumed", 1001.7, {})] + MIZAR_INTERLEAVED[5:]
+           + [("consumed", 1002.3, {}), ("say_requested", 1004.0, {})])
+    first, second = timing.report(session)["exchanges"]
+    assert [s["to"] for s in first["steps"]][-1] == "consumed"
+    assert [s["to"] for s in second["steps"]][-2:] == ["consumed", "say_requested"]
+
+
+def test_a_log_with_no_ids_keeps_cutting_at_each_utterance_end(session):
+    """Logs written before the ids still read as they always did."""
+    _write(session, [(stage, mono, {k: v for k, v in extra.items() if k != "utt"})
+                     for stage, mono, extra in MIZAR_INTERLEAVED])
+    assert len(timing.report(session)["exchanges"]) == 2
+
+
+def test_a_stamp_inside_a_turn_carries_its_id(session):
+    token = timing.CURRENT_UTT.set(7)
+    try:
+        timing.stamp(session, "transcribed", chars=3)
+    finally:
+        timing.CURRENT_UTT.reset(token)
+    timing.stamp(session, "consumed")
+    a, b = timing.read(session)
+    assert a["utt"] == 7 and "utt" not in b
+
+
+# ---- across a restart (found on 29d1a9f, vela) -----------------------------------------------------------------
+# The turn counter starts again in each server process, while the timing file appends across restarts: "utt 1" before
+# and after a restart merged into one 200 s exchange with a false slowest step.
+
+MIZAR_TWO_BOOTS = [              # her scratch tdir3/main.timing.jsonl
+    ("utterance_end", 1000.0, {"utt": 1}),
+    ("transcribed", 1000.5, {"utt": 1}),
+    ("turn_logged", 1000.6, {"utt": 1, "turn": 1, "text": "before restart"}),
+    ("server_start", 1100.0, {}),
+    ("utterance_end", 1200.0, {"utt": 1}),
+    ("transcribed", 1200.4, {"utt": 1}),
+    ("turn_logged", 1200.5, {"utt": 1, "turn": 2, "text": "after restart"}),
+]
+
+
+def test_a_restart_never_joins_two_turns_with_the_same_id(session):
+    _write(session, MIZAR_TWO_BOOTS)
+    before, after = timing.report(session)["exchanges"]
+    assert (before["text"], before["total_s"]) == ("before restart", 0.6)
+    assert (after["text"], after["total_s"]) == ("after restart", 0.5)
+
+
+def test_a_change_of_server_process_is_a_boundary_too(session):
+    """The SERVER stamps `server_boot` on every event it writes, so a restart is seen even with no server_start line."""
+    rows = [(s, m, {**x, "server_boot": "a" if m < 1100 else "b"}) for s, m, x in MIZAR_TWO_BOOTS if s != "server_start"]
+    _write(session, rows + [("consumed", 1300.0, {"server_boot": "c"})])
+    exchanges = timing.report(session)["exchanges"]
+    assert [e["total_s"] for e in exchanges] == [0.6, 0.5], "a reply stage from a later server joins neither"
+
+
+MIZAR_CLI_INSIDE_A_TURN = [      # her scratch tdir4: a CLI process (`say` refused) writes into the turn
+    ("utterance_end", 1000.0, {"utt": "a1b2-6900.1", "boot": "a1b2-6900"}),
+    ("turn_started", 1000.01, {"utt": "a1b2-6900.1", "boot": "a1b2-6900"}),
+    ("say_refused", 1000.2, {"boot": "c3d4-6901", "by": "cli", "code": "user_speaking"}),
+    ("transcribed", 1000.5, {"utt": "a1b2-6900.1", "boot": "a1b2-6900"}),
+    ("turn_logged", 1000.6, {"utt": "a1b2-6900.1", "boot": "a1b2-6900", "turn": 1, "text": "first"}),
+    ("consumed", 1000.8, {"boot": "a1b2-6900"}),
+    ("say_requested", 1003.0, {"boot": "a1b2-6900"}),
+]
+
+
+def test_a_cli_stamp_inside_a_turn_neither_cuts_it_nor_is_dropped(session):
+    """found on 99b9267 (vela): `live trust` and the `say` fallback stamp from the CLI's own process. Only the
+    server's process marks a run, so the turn stays one exchange (a CLI stamp with no id joins the latest turn)."""
+    _write(session, MIZAR_CLI_INSIDE_A_TURN)
+    (only,) = timing.report(session)["exchanges"]
+    assert [s["to"] for s in only["steps"]] == ["turn_started", "say_refused", "transcribed", "turn_logged",
+                                               "consumed", "say_requested"], only["steps"]
+
+
+def test_only_a_server_process_names_itself_on_its_stamps(session, monkeypatch):
+    monkeypatch.setattr(timing, "SERVER_BOOT", None)
+    timing.stamp(session, "say_refused")                 # a CLI process
+    monkeypatch.setattr(timing, "SERVER_BOOT", timing.BOOT)
+    timing.stamp(session, "consumed")                    # the server, after `run` marked it
+    cli, srv = timing.read(session)
+    assert "server_boot" not in cli and srv["server_boot"] == timing.BOOT
+
+
+def test_the_server_marks_its_process_before_it_serves():
+    import inspect
+
+    from command_bridge import server
+    src = inspect.getsource(server.run)
+    assert src.index("timing.mark_server()") < src.index("build_app("), "stamps made while building the app count too"
+
+
+def test_turn_ids_never_repeat_across_server_processes(monkeypatch):
+    monkeypatch.setattr(timing, "BOOT", "other")
+    assert timing.turn_id(1) == "other.1"
+
+
 def test_a_turn_the_agent_did_not_answer_has_no_reply_stages(session):
     """Staying silent is correct behaviour (guide Rule 3), not a missing measurement."""
     _write(session, [("utterance_end", 0.0, {}), ("transcribed", 0.3, {}),

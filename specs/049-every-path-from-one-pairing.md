@@ -14,7 +14,7 @@ blocks: []
 Spec 034 gave the app two stored addresses, a tunnel `base` and a home-Wi-Fi `lan`, both learnt only
 from a pairing link. Any new tunnel address (a new free ngrok URL on every start, or Tailscale Serve
 turned on later) means pairing again, and the dev session's device list holds six pairings of the same
-phone. JJ, voice, 2026-10-14: *"Wi-Fi, and ngrok is the fallback, and then Tailscale. ... I would like
+phone. JJ, voice: *"Wi-Fi, and ngrok is the fallback, and then Tailscale. ... I would like
 the app to not force me to pair or re-pair on each of those, it should try all of them, ... I just open
 the app and it works, right? I'm still secure."*
 

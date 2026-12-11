@@ -16,10 +16,10 @@ live lane are loaded once at `serve`, and every route reads that one state. Show
 in public (a demo) therefore means a graceful restart onto it, with every working agent committed and
 torn down first (the agent-facing "public demo mode" steps), and everything brought back afterwards.
 
-JJ, voice, 2026-10-21 12:01: *"I would like us to prepare Command Bridge so that it's easier to switch
+JJ, voice: *"I would like us to prepare Command Bridge so that it's easier to switch
 sessions. Right now, it takes restarting the server, and you do a bunch of stuff ... maybe a default
 session, but the ability to specify a different session if necessary ... what I don't want is that we
-have to tear down all the agents and start them up to flip sessions."* 12:06-12:09: *"the agents do not
+have to tear down all the agents and start them up to flip sessions."* · *"the agents do not
 belong to a particular session. The agents are my agents. And they should know which session to speak
 to. The CLI needs a way to inform the agents what sessions are there, and what are they for ... maybe
 the watch should resolve when I switch sessions, with the detail of what session I switched to."* ·
@@ -86,7 +86,7 @@ flag a call goes to the default session, `main`; the agents he takes into anothe
 - **FR10 — Every return says where the agent is.** `watch`, `say`, `brief`, `point` and `status`
   results carry `session` and `lane`, and `describe` explains sessions vs lanes in one place: a lane
   is an agent, a session is a conversation (its transcript and canvas); every lane lives in each
-  session it is used in. JJ, 12:14: *"when we introduced multiple lanes there was a lot of issues
+  session it is used in. JJ: *"when we introduced multiple lanes there was a lot of issues
   with state ... and the CLI had no clear way to allow the agents to understand that now there were
   multiple lanes and what belonged in what lane. And I assume that the same issue will happen for the
   sessions."*
@@ -148,7 +148,7 @@ lane's hand in that session) and is delivered when that session is active and he
 
 Expand → migrate → contract (never a breaking change in one step), each stage shippable on its own, behind a baseline taken first.
 
-- [ ] **Stage 0, baseline end-to-end (before any change).** JJ, 12:15: *"I want to make sure we have
+- [ ] **Stage 0, baseline end-to-end (before any change).** JJ: *"I want to make sure we have
   a full end-to-end coverage of the current state so that we can monitor regressions."* A suite that
   starts a real isolated server and drives it only through the CLI, as agents do, covering today's
   multi-lane behaviour: register lanes; a turn routed to the live lane and returned by that lane's

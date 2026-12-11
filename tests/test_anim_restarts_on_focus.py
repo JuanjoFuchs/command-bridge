@@ -1,6 +1,6 @@
 """An animation starts over when his view lands on it, by his arrows or an agent's look.
 
-JJ 2026-11-19 15:38:21-47: "I have been flicking back and forth between them and they just continue playing what they
+JJ: "I have been flicking back and forth between them and they just continue playing what they
 were playing." · "I think the animation should start playing, or restart playing, as soon as I flick into them, as soon
 as we focus them, either you or me through the arrows." magnus: his typing animation must start when he lands on it.
 
@@ -35,7 +35,7 @@ const animCard = id => ({ querySelector: () => ({ _anim: { restart() { restarts.
 const cards = { "talk-01": animCard("talk-01"), "talk-02": animCard("talk-02"), notes: { querySelector: () => ({}) } };
 function cardEl(id) { return cards[id] || null; }
 """ + _fn("setFocused") + "\n" + steps + "\nprocess.stdout.write(JSON.stringify(restarts));"],
-                         capture_output=True, text=True, timeout=20)
+                         capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 

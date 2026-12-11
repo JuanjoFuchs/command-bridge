@@ -1,6 +1,6 @@
 """The canvas plays video and audio: a frame's <video>/<audio> files are served from its lane folder.
 
-JJ, 2026-10-22 09:58: "let's add to the backlog the ability to play videos. We used to have that."
+JJ: "let's add to the backlog the ability to play videos. We used to have that."
 dexter's `reel-music.html` frame had three <video> players and none loaded: `GET /canvas/file/<lane>/<name>`
 served only image types, so an .mp4 404'd; a relative src resolved against the page, not the lane
 folder; and a frame copied to another lane pointed at files left behind in the source lane.
@@ -20,10 +20,11 @@ import wave
 
 import pytest
 
-from command_bridge import cli, config
+from command_bridge import browser_low, cli, config
 from command_bridge.canvas import aio
 from command_bridge.canvas import server as canvas
 from command_bridge.canvas.server import canvas_root
+from tests.no_chromium import no_chromium
 
 LANE = "_media"
 
@@ -109,10 +110,15 @@ def test_a_content_addressed_image_is_cached_and_a_bare_name_is_not(base_url, la
 
 
 def _two_lanes_with_pictures(lane_dir):
+    """Each lane: an image frame (`<name>.png`) and a markdown frame drawing ANOTHER picture (`<name>-2.png`), so
+    both kinds of picture are on the page. Not the same file: since 1ba5b8e (magnus) an image a
+    document embeds shows only inside it, never as a frame of its own, so one file in both drew one picture and this
+    test, still counting two, timed out on main from then on (procyon)."""
     other = canvas.state().store.lane_dir(LANE + "b")
     other.mkdir(parents=True, exist_ok=True)
-    for d, name in ((lane_dir, "shown.png"), (other, "hidden.png")):
-        (d / name).write_bytes(_PNG)
+    for d, name in ((lane_dir, "shown"), (other, "hidden")):
+        (d / f"{name}.png").write_bytes(_PNG)
+        (d / f"{name}-2.png").write_bytes(_PNG)
     canvas.set_live(LANE)
     for lane, name in ((LANE, "shown"), (LANE + "b", "hidden")):
         code, body = canvas.apply("/frame", {"id": name, "kind": "image", "lane": lane,
@@ -120,7 +126,7 @@ def _two_lanes_with_pictures(lane_dir):
                                              "content": f"/canvas/file/{lane}/{name}.png?v=1"})
         assert code == 200, body
         code, body = canvas.apply("/frame", {"id": name + "-md", "kind": "markdown", "lane": lane,
-                                             "content": f"![x]({name}.png)"})
+                                             "content": f"![x]({name}-2.png)"})
         assert code == 200, body
 
 
@@ -130,7 +136,7 @@ _PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000
 
 
 def test_a_hidden_lanes_pictures_load_only_when_its_lane_opens(base_url, lane_dir):
-    """JJ, 2026-11-04 18:54: "Now your canvas is empty." Every lane's <img> downloaded on page load,
+    """JJ: "Now your canvas is empty." Every lane's <img> downloaded on page load,
     hidden or not, so the shown lane's pictures queued behind dexter's and `shot` timed out. Now the
     shown lane loads, a hidden one asks for nothing, and opening it loads it."""
     pw = pytest.importorskip("playwright.sync_api")
@@ -138,9 +144,9 @@ def test_a_hidden_lanes_pictures_load_only_when_its_lane_opens(base_url, lane_di
     try:
         with pw.sync_playwright() as p:
             try:
-                b = p.chromium.launch()
+                b = browser_low.launch(p)
             except Exception as exc:  # noqa: BLE001
-                pytest.skip(f"no chromium: {exc}")
+                no_chromium(exc)
             pg = b.new_page()
             asked: list[str] = []
             pg.on("request", lambda r: asked.append(r.url.split("?")[0].rsplit("/", 2)[-2] + "/" +
@@ -158,8 +164,38 @@ def test_a_hidden_lanes_pictures_load_only_when_its_lane_opens(base_url, lane_di
     finally:
         canvas.state().lanes.pop(LANE + "b", None)
         canvas.set_live(LANE)
-    assert sorted(set(before)) == [f"{LANE}/shown.png"], before
-    assert f"{LANE}b/hidden.png" in asked
+    assert sorted(set(before)) == [f"{LANE}/shown-2.png", f"{LANE}/shown.png"], before
+    assert f"{LANE}b/hidden.png" in asked and f"{LANE}b/hidden-2.png" in asked
+
+
+def test_one_file_as_an_image_frame_and_an_embed_draws_exactly_one_picture(base_url, lane_dir):
+    """THE RULE OF 1ba5b8e ITSELF (magnus): an image a document on the same lane embeds is
+    its media, shown inside it, never also a frame of its own. The old shape of the hidden-lane test (one file both an
+    image frame and a markdown frame's ![]) is this rule's case: one picture, inside the document (vela: "a test
+    that pins the 1ba5b8e rule itself")."""
+    pw = pytest.importorskip("playwright.sync_api")
+    (lane_dir / "both.png").write_bytes(_PNG)
+    canvas.set_live(LANE)
+    code, body = canvas.apply("/frame", {"id": "both", "kind": "image", "lane": LANE, "file": "both.png",
+                                         "content": f"/canvas/file/{LANE}/both.png?v=1"})
+    assert code == 200, body
+    code, body = canvas.apply("/frame", {"id": "both-md", "kind": "markdown", "lane": LANE,
+                                         "content": "![x](both.png)"})
+    assert code == 200, body
+    with pw.sync_playwright() as p:
+        try:
+            b = browser_low.launch(p)
+        except Exception as exc:  # noqa: BLE001
+            no_chromium(exc)
+        pg = b.new_page()
+        pg.goto(base_url + "/canvas")
+        pg.wait_for_function("() => [...document.querySelectorAll('.canvas[data-lane=\"_media\"] img')]"
+                             ".some(i => i.complete && i.naturalWidth > 0)", timeout=20000)
+        pg.wait_for_timeout(500)
+        got = pg.evaluate("""() => [...document.querySelectorAll('.canvas[data-lane="_media"] img')].map(i => ({
+            frame: i.closest('[data-frame]') && i.closest('[data-frame]').dataset.frame, w: i.naturalWidth }))""")
+        b.close()
+    assert got == [{"frame": "both-md", "w": 1}], got
 
 
 def _wide_png(w: int, h: int) -> bytes:
@@ -193,9 +229,9 @@ def test_a_look_right_after_a_switch_frames_the_card_once_its_picture_lands(base
     try:
         with pw.sync_playwright() as p:
             try:
-                b = p.chromium.launch()
+                b = browser_low.launch(p)
             except Exception as exc:  # noqa: BLE001
-                pytest.skip(f"no chromium: {exc}")
+                no_chromium(exc)
             pg = b.new_page(viewport={"width": 1280, "height": 800})
             pg.goto(base_url + "/canvas")
             pg.wait_for_timeout(1500)
@@ -263,9 +299,9 @@ def test_an_html_frames_relative_audio_loads_from_its_lane_folder(base_url, lane
     assert code == 200, body
     with pw.sync_playwright() as p:
         try:
-            b = p.chromium.launch()
+            b = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         pg = b.new_page()
         pg.goto(base_url + "/canvas")
         pg.wait_for_function("() => document.querySelector('[data-frame=\"player\"] audio')", timeout=20000)

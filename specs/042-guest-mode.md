@@ -11,7 +11,7 @@ blocks: []
 
 ## Overview
 
-JJ, 2026-10-09, playing a game with a guest through the `genie` liaison lane: *"[the guest] just
+JJ, playing a game with a guest through the `genie` liaison lane: *"[the guest] just
 spoke on that turn, but Command Bridge did not recognize [them] because it's tuned to my voice."* Turns
 11958-11969 on `genie` were all `addressed:false` (`not-owner:0.00` / `not-addressed`): the voiceprint
 knows only JJ, so `watch --lane genie` never woke and the genie missed the guest's wishes.

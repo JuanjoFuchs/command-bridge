@@ -1,6 +1,6 @@
 """`brief` and `say` take the message without shell-quoting traps, and a failed brief cannot be missed.
 
-JJ, 2026-11-03 12:02: *"Send this feedback to Magnus. What's happened and why you ignored it, and all
+JJ: *"Send this feedback to Magnus. What's happened and why you ignored it, and all
 of that, because we need to improve. A brief command and command bridge in general."*
 
 What happened, at least five times: an agent relayed his words in quotes, inline, from PowerShell —

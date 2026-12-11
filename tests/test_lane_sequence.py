@@ -1,6 +1,6 @@
 """A lane's arrow order: `canvas sequence` names the frames Left/Right walk, in order.
 
-JJ 2026-11-19 15:47:21: "Can you reorganize the frames so that the whole talk, including the agenda, I can follow
+JJ: "Can you reorganize the frames so that the whole talk, including the agenda, I can follow
 through the arrows." magnus's lane holds ~600 frames in creation order; the talk is nine of them. `canvas sequence`
 writes `_sequence.txt` in the lane folder (a text frame by extension, so the running watcher carries it to the page
 with no restart); the page reads it, never draws it, and steps exactly those ids that are on the lane and sized.
@@ -84,7 +84,7 @@ def _fn(name: str) -> str:
 
 def _node(prog: str):
     assert NODE is not None
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -112,13 +112,33 @@ def test_without_a_sequence_the_arrows_walk_creation_order_as_before():
 
 
 @needs_node
-def test_with_a_sequence_the_arrows_walk_exactly_it_skipping_what_is_not_there():
+def test_with_a_sequence_the_arrows_walk_it_first_then_the_rest_of_the_lane():
+    # vela: the sequence's frames that are on the lane, in its order, then the rest of the lane in
+    # creation order, so a sequence can never leave a frame out of reach.
     out = _node(_STEP + _fn("steppable") + r"""
 sequences.set("magnus", ["talk-plan", "talk-01", "missing-one", "talk-02", "unsized"]);
 const a = steppable(); live = "vela"; const b = steppable();
 process.stdout.write(JSON.stringify([a, b]));""")
-    assert out[0] == ["talk-plan", "talk-01", "talk-02"]
+    assert out[0] == ["talk-plan", "talk-01", "talk-02", "old-thing"]
     assert out[1] == ["old-thing", "talk-02", "talk-plan", "talk-01"]   # another lane: its own order
+
+
+@needs_node
+def test_a_stale_sequence_whose_frames_are_all_gone_still_leaves_the_arrows():
+    # JJ: "I have noticed that the arrows to navigate frames are gone. Why?" magnus's
+    # _sequence.txt named art-1..art-6, none still on his lane: the walk was empty and the bar hid.
+    out = _node(_STEP + _fn("steppable") + r"""
+sequences.set("magnus", ["art-1", "art-2", "art-3", "art-4", "art-5", "art-6"]);
+process.stdout.write(JSON.stringify(steppable()));""")
+    assert out == ["old-thing", "talk-02", "talk-plan", "talk-01"]
+
+
+@needs_node
+def test_a_sequence_may_still_name_a_background_frame_but_the_rest_skip_them():
+    out = _node(_STEP + _fn("steppable") + r"""
+sequences.set("magnus", ["talk-01", "_status"]);
+process.stdout.write(JSON.stringify(steppable()));""")
+    assert out == ["talk-01", "_status", "old-thing", "talk-02", "talk-plan"]
 
 
 def test_the_page_never_draws_the_sequence_and_forgets_it_when_it_goes():

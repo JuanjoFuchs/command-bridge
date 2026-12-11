@@ -27,7 +27,7 @@ him, for the expiry below: written here, never onto the file's mtime, because to
 the "file changed since read" guard of whichever agent is about to edit it and reads as an edit to
 everything else that goes by the mtime.
 
-**A frame nobody has edited or shown for a day is hidden, never moved** (JJ, 2026-11-06). The file and its
+**A frame nobody has edited or shown for a day is hidden, never moved** (JJ). The file and its
 index entry stay; the server just does not send it to the page. `expired` is the one rule.
 
 **Writes are atomic** (NFR3): same-directory temp, fsync, `os.replace` — for the index and for every
@@ -102,7 +102,7 @@ IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 
 MEDIA_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
                ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4"}
-"""Video and audio a frame plays (JJ, 2026-10-22: "the ability to play videos. We used to have that").
+"""Video and audio a frame plays (JJ: "the ability to play videos. We used to have that").
 SIDECARS, never frames: they are not in KINDS, so a dropped .mp4 is served to the <video> that names it
 and never becomes a card of its own."""
 
@@ -134,7 +134,7 @@ def bookkeeping(name: str) -> bool:
     (`_history.md`, `_claims.md`, `_audit-*.webp`, ...). It never becomes a frame, but unlike an `ignored` file it is
     still SERVED, because a frame may show a `_` image (regulus's overlays load `_ov-still.jpg`).
 
-    JJ, 2026-11-20 12:35:37: "Why is there this long frame?" It was magnus's `_history.md` (herdr-grid's archive of
+    JJ: "Why is there this long frame?" It was magnus's `_history.md` (herdr-grid's archive of
     old resume points) drawn as a card on his canvas. vela 12:38 chose this rule over a named list, so the next
     `_whatever` an agent keeps is off his page by default."""
     if not name.startswith("_"):
@@ -153,6 +153,19 @@ def kind_of(name: str) -> tuple[str, str] | None:
     return None
 
 
+def frame_id(name: str) -> str:
+    """The frame a name means: a frame file's id (`plan.mmd` -> `plan`, compound kinds too), else the name itself,
+    dots and all (`release-0.1.0-phone`). A name is a file only when it ends in a frame kind's extension, so an id
+    with dots is never cut at its last dot. The one reader every verb that names a frame uses."""
+    kk = kind_of(name)
+    return kk[1] if kk else name
+
+
+def is_frame_file(name: str) -> bool:
+    """True when the name ends in a frame kind's extension, so it names a file rather than an id."""
+    return kind_of(name) is not None
+
+
 def safe_name(s: str) -> str:
     """A frame id or lane name as a filesystem name: no separators, no traversal, never empty."""
     out = re.sub(r"[^A-Za-z0-9._-]", "_", str(s)).strip(".")
@@ -161,7 +174,7 @@ def safe_name(s: str) -> str:
 
 WALL_OF_TEXT_WORDS = 60
 """A markdown/text canvas frame past this many words with little structure reads as a wall of text
-(JJ, 2026-09-15). Advisory only — `status` nudges toward a diagram; a genuine document extract is a
+(JJ). Advisory only — `status` nudges toward a diagram; a genuine document extract is a
 legitimate exception the agent judges."""
 
 
@@ -171,7 +184,7 @@ _MD_CODE = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`", re.DOTALL)
 
 def needs_script(content: str, kind: str) -> str | None:
     """Does this frame need a <script> to draw? A frame's html is inserted into the page and RUNS NO
-    SCRIPTS, so whatever the script would draw never appears (JJ, 2026-10-15: "The things have not
+    SCRIPTS, so whatever the script would draw never appears (JJ: "The things have not
     rendered, I only see the titles and the legends"). Read from the source, so it needs no page.
     Returns the render error to carry, or None. `anim` is the one kind that runs its script (in its
     sandboxed iframe); markdown's code spans and fences are text, not tags."""
@@ -250,7 +263,7 @@ def fresh_at(frame: dict) -> float:
 
 
 def expired(frame: dict, now: float, max_age_s: float) -> bool:
-    """THE RULE (JJ, 2026-11-06 10:42): "filter out frames that are older than twenty-four hours and not
+    """THE RULE (JJ): "filter out frames that are older than twenty-four hours and not
     render them." Strictly older: a frame exactly at the line still renders. A `_`-prefixed frame is an
     agent's background status board and always renders. `max_age_s` 0 is off. A frame with no timestamp
     is not guessed old."""
@@ -402,7 +415,7 @@ class FolderStore:
                 st = p.stat()
                 # The full path, as `/frame` sets it for a watched edit: without it a frame loaded at
                 # boot fell back to the bare file name on the page's "copy path" button (JJ,
-                # 2026-10-21: "It only copies the file path, not the full path").
+                # "It only copies the file path, not the full path").
                 frame["path"] = str(p)
                 frame["created"] = st.st_ctime
                 frame["updated"] = st.st_mtime
@@ -674,14 +687,18 @@ def migrate(legacy: Path, root: Path) -> dict | None:
             "retired_to": str(retired)}
 
 
-# ---- the archive (JJ, 2026-10-09: "some sort of routine that cleans the canvas and archives stuff") ----
+# ---- the archive (JJ: "some sort of routine that cleans the canvas and archives stuff") ----
 
 ARCHIVE_LOG = "archived.jsonl"
 """One line per move, in `<session>.canvas-archive/<lane>/`: what went where and when, and what came back.
 A restore reads it to find a frame's newest archived copy, so nothing about the archive is guessed from
 folder names."""
 
-_REF_ATTR = re.compile(r"""(?:src|poster|href)\s*=\s*["']\s*(?:\./)?([^"'/\\:?#]+)\s*["']""")
+# A query or fragment after the name (`_shot.jpg?v=2`, the usual way to make a browser fetch a changed picture) is
+# read past: the file is the name before it. Without that, a frame naming its picture with ?v=2 had no media, so
+# `canvas copy` neither brought nor refreshed the picture and the lead's lane kept the old one.
+_QUERY = r"""(?:[?#][^"']*)?"""
+_REF_ATTR = re.compile(r"""(?:src|poster|href)\s*=\s*["']\s*(?:\./)?([^"'/\\:?#]+)""" + _QUERY + r"""\s*["']""")
 _REF_MD = re.compile(r"""!?\[[^\]]*\]\(\s*(?:\./)?([^)\s/\\:?#]+)""")
 
 
@@ -693,7 +710,7 @@ def media_refs(text: str) -> set[str]:
     return set(_REF_ATTR.findall(text or "")) | set(_REF_MD.findall(text or ""))
 
 
-_EMBED_ATTR = re.compile(r"""(?:src|poster)\s*=\s*["']\s*(?:\./)?([^"'/\\:?#]+)\s*["']""")
+_EMBED_ATTR = re.compile(r"""(?:src|poster)\s*=\s*["']\s*(?:\./)?([^"'/\\:?#]+)""" + _QUERY + r"""\s*["']""")
 _EMBED_MD = re.compile(r"""!\[[^\]]*\]\(\s*(?:\./)?([^)\s/\\:?#]+)""")
 
 

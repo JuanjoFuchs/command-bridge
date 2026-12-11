@@ -11,7 +11,7 @@ blocks: []
 
 ## Overview
 
-JJ, voice, 2026-10-14: *"as soon as I open the Command Bridge app on the phone, I still see the old
+JJ, voice: *"as soon as I open the Command Bridge app on the phone, I still see the old
 version for a while until this new version loads ... we should no longer see the old version
 anywhere."*
 

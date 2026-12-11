@@ -1,6 +1,6 @@
 """The transcript shows only the lane he is on, with a dropdown to show every lane (spec 026).
 
-JJ, 2026-10-08, by voice: *"I would like to make it less wide. And I would like it to filter to the
+JJ, by voice: *"I would like to make it less wide. And I would like it to filter to the
 agent that I am on. Instead of showing every transcript for every agent."* · *"like a drop down next to
 the [transcript] button like we do with the microphone and the speaker."*
 
@@ -33,7 +33,7 @@ NODE = shutil.which("node")
 def _scope(**m) -> bool:
     src = _function_source("logScopeView")
     prog = src + "\nprocess.stdout.write(JSON.stringify(logScopeView(" + json.dumps(m) + ")));"
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20, check=True)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True)
     return json.loads(out.stdout)
 
 

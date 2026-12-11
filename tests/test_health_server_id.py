@@ -1,10 +1,10 @@
 """`/health` says it is Command Bridge and WHICH one, with nothing secret, and `/status` gives the same id.
 
-mizar (vela, 2026-11-14 14:42): a client probes a known address's `/health` to tell "the same Command Bridge, only busy"
-from "gone", and "a Command Bridge is back" during a restart. `{"ok": true}` proved neither: any process on the port
-answered it, so a stale address kept a client still-looking forever. `/health` stays no-auth and leak-free (this
+mizar on TNI's restart watch (vela): TNI probes a known address's `/health` to tell "the same Command
+Bridge, only busy" from "gone", and "a Command Bridge is back" during a restart. `{"ok": true}` proved neither: any process
+on the port answered it, so a stale address kept TNI still-looking forever. `/health` stays no-auth and leak-free (this
 server's own rule): `service` names the program, and `server_id` is random per process, so it says which server without
-saying anything about it (a pid would). `/status`, behind the token, carries the same id for a client to compare.
+saying anything about it (a pid would). `/status`, behind the token, carries the same id for TNI to compare.
 """
 import asyncio
 import json

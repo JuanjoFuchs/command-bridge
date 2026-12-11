@@ -1,4 +1,4 @@
-"""Graceful shutdown: a RESTART must not look like a crash to the other agents (JJ, 2026-09-22,
+"""Graceful shutdown: a RESTART must not look like a crash to the other agents (JJ,
 dev.jsonl turns 6251-6253).
 
 The other agents don't hold a live push — they poll HTTP and read turns off disk — so the signal is
@@ -28,7 +28,7 @@ class _Talker:
 
 
 def test_a_restart_waits_for_him_to_stop_speaking(monkeypatch):
-    """JJ, 2026-10-05: *"Magnus restarted the server so that whole thing was lost."* The wait holds
+    """JJ: *"Magnus restarted the server so that whole thing was lost."* The wait holds
     while he is talking and only releases after a quiet stretch, so his sentence is not cut."""
     import asyncio
 

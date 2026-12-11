@@ -1,6 +1,6 @@
 """A real voice check decides whether an open utterance can refuse a `say` or hold a clip.
 
-JJ, 2026-11-06, soldering at the desk: *"So I am not speaking, but there's noise around it. I don't know
+JJ, soldering at the desk: *"So I am not speaking, but there's noise around it. I don't know
 why Command Bridge keeps refusing your speak. This is just noise."* The refusal read the energy count, and
 sharp sounds in a row add up to it.
 
@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from command_bridge import cli, config, server, store, timing, voicecheck
+from command_bridge import cli, config, live, server, store, timing, voicecheck
 
 SR = config.TARGET_SR
 
@@ -116,6 +116,7 @@ def hear(state, samples: np.ndarray, each=None) -> None:
             await server._on_audio(state, raw, loop)
             if each:
                 each()
+        await server._turns_settled(state)            # a closed turn is logged by the session's worker
 
     asyncio.run(go())
 
@@ -392,6 +393,7 @@ def _while_transcribing(state, first, then, on_busy=None):
         verdict = state.voice_check.verdict(state.buffer)
         release.set()
         await closing
+        await server._turns_settled(state)            # the turn the recognizer held is logged by the worker
         return held, open_now, verdict
 
     return asyncio.run(go())
@@ -845,7 +847,8 @@ def test_serve_loads_the_model_and_says_so(tmp_path):
                COMMAND_BRIDGE_ENV_FILE=str(tmp_path / "no-such.env"))
     proc = subprocess.Popen([sys.executable, os.path.join(root, "bin", "command-bridge-run.py"), "serve",
                              "--port", str(port), "--token", "probe"],
-                            cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+                            cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
+                            start_new_session=os.name != "nt")   # its own group, so _kill_tree's killpg reaches all of it
     try:
         described = None
         for _ in range(240):
@@ -859,7 +862,9 @@ def test_serve_loads_the_model_and_says_so(tmp_path):
             time.sleep(0.25)
         assert described and described["available"] is True, described
     finally:
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        # live's tree kill: taskkill on Windows, its process group elsewhere. A bare taskkill raised on Linux
+        # (no such program) and left the server running (cloud run).
+        live._kill_tree(proc)
 
 
 # ============================================================ the contract

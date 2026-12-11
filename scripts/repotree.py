@@ -31,6 +31,8 @@ import socketserver
 import sys
 import threading
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "command_bridge", "web")
 VERBOSE = "-v" in sys.argv
@@ -191,7 +193,7 @@ GAP = 4   # TREE.GAP in index.html
 
 
 def slack(L):
-    """LEVEL SPACING SCALES TO THE CONTENT, not a fixed large step (JJ, 2026-10-14: "the distance
+    """LEVEL SPACING SCALES TO THE CONTENT, not a fixed large step (JJ: "the distance
     between the different depths of the tree ... is too big"). Every ring must be BOUND by something:
     either it sits at the minimum that clears the ring inside it (its own and the inner ring's biggest
     dots + GAP), or two neighbours on it are touching-close (the chord forced it out). A ring with
@@ -216,7 +218,7 @@ def slack(L):
         if band > 4 * (2 * rmax[d] + GAP) * s + 1:
             out.append(f"ring {d}'s rows spread {band:.1f}, more than five rows a dot-width apart")
         gap = lo[d] - hi[d - 1]
-        # THE FLOOR IS 0.7 of the blanket clearance (JJ, 17:33: "shortened a bit more"); anything
+        # THE FLOOR IS 0.7 of the blanket clearance (JJ: "shortened a bit more"); anything
         # wider must be FORCED by a real pair — two dots on this ring, or one here and one on either
         # of the two rings inside, touching-close.
         sep = 0.7 * (rmax[d - 1] + rmax[d] + GAP)
@@ -411,7 +413,9 @@ def retention_checks(page):
     old = sorted(p for p, t in tmax.items() if t < since)
     new = sorted(p for p, t in tmax.items() if t >= since)
     drawn = """() => window.__voiceTunnel.fleet.nodes.filter(n => n.type === 'file').map(n => n.path)"""
-    for mode in ("tree", "sunflower"):
+    # The tree only: the old `sunflower` tab, the other view `lane_activity` fed, was retired, and its
+    # successor `sunflower ²` (mode "gatherer") draws only what `/fleet/gatherer` hands over, so this rule isn't its.
+    for mode in ("tree",):
         page.evaluate("(m) => window.__voiceTunnel.setRepoLayout(m)", mode)
         page.evaluate("(m) => window.__voiceTunnel.deliver(m)", {**act, "retain_since": since})
         page.wait_for_timeout(200)
@@ -457,7 +461,7 @@ BAND = """() => {
 
 
 def phone_band_checks(browser, url_base):
-    """The work view on a phone in portrait (JJ, 2026-10-28 11:20: "your idea of using dots? With the
+    """The work view on a phone in portrait (JJ: "your idea of using dots? With the
     colours, but on horizontal mode"; 12:23: "I would like to see the dots below the top bar, so in the
     repo canvas, so that the lines can draw"): the tree is one row of dots along the top of the repo
     canvas, the header is the header again, the repos fit below the row, and each agent's file lines
@@ -468,7 +472,10 @@ def phone_band_checks(browser, url_base):
     errs = []
     page.on("pageerror", lambda e: errs.append(str(e)))
     page.goto(url_base + "?mock=workview", wait_until="load")
-    page.wait_for_timeout(800)
+    # THE TREE VIEW: the default is `sunflower ²`, which draws only what the gatherer hands over, so
+    # on a mock it drew no repo at all and the repo checks below passed on nothing (repo x0 1e9).
+    page.evaluate("() => window.__voiceTunnel.setRepoLayout('tree')")
+    page.wait_for_timeout(1200)
     s = page.evaluate(BAND)
     check(s["band"] and s["onStage"] and not s["inHead"] and s["wvleft"] == "0px",
           "phone portrait: the dots sit on the repo canvas, not in the top bar, --wv-left 0",
@@ -480,7 +487,7 @@ def phone_band_checks(browser, url_base):
     mids = [(p["y0"] + p["y1"]) / 2 for p in bx]
     check(max(mids) - min(mids) < 1.5, "phone portrait: twelve agents on ONE row", f"centres {min(mids):.0f}..{max(mids):.0f}")
     check(s["headH"] <= 64, f"phone portrait: the bar keeps the old header's height ({s['headH']:.0f}px)")
-    # THE LIVE CARD HAS A FIXED WIDTH (JJ, 2026-10-28 15:13: "it's too wide and it's pushing sometimes some
+    # THE LIVE CARD HAS A FIXED WIDTH (JJ: "it's too wide and it's pushing sometimes some
     # agents on a new line"): a longer state word must not resize it or wrap the row.
     live_w = page.evaluate("() => { const e = document.querySelector('#orbs .laneorb.live');"
                            " return e ? e.getBoundingClientRect().width : null; }")
@@ -503,12 +510,14 @@ def phone_band_checks(browser, url_base):
     check(w["phoenix"][0] == "waiting" and w["phoenix"][3] == "2" and w["rigel"][0] == "idle"
           and w["dexter"][0] == "working" and w["magnus"][2],
           "phone portrait: each dot carries its card's state, the lead's held clips and the live lane", json.dumps(w))
-    check(s["canvasTop"] >= s["headBottom"] - 1 and s["repoX0"] < 60,
-          "phone portrait: the repo canvas is below the bar and starts at the left edge",
+    # FULL-BLEED GLASS (JJ): the canvas is the whole page, under the glass bar, so it starts at the
+    # page's top; what must sit below the bar is the dot row and the repos (the two checks after this one).
+    check(abs(s["canvasTop"]) <= 1 and s["repoX0"] < 60,
+          "phone portrait: the repo canvas fills the page under the glass and its repos start at the left edge",
           f"canvas top {s['canvasTop']:.0f}, head bottom {s['headBottom']:.0f}, repo x0 {s['repoX0']:.0f}")
     row_top, row_bot = min(p["y0"] for p in bx), max(p["y1"] for p in bx)
-    check(row_top >= s["canvasTop"] - 1, "phone portrait: the dot row is on the canvas, below the bar",
-          f"row top {row_top:.0f}, canvas top {s['canvasTop']:.0f}")
+    check(row_top >= s["headBottom"] - 1, "phone portrait: the dot row is on the canvas, below the bar",
+          f"row top {row_top:.0f}, head bottom {s['headBottom']:.0f}")
     # repo boxes are in canvas coordinates, the dots in the viewport's
     check(s["repoY0"] >= row_bot - s["canvasTop"] - 1, "phone portrait: every repo sits below the dot row",
           f"top repo {s['repoY0']:.0f}, row bottom {row_bot - s['canvasTop']:.0f} (canvas px)")
@@ -629,7 +638,7 @@ def reach(cdp, page, lane, drift):
 
 def landscape_column_checks(browser, url_base):
     """THE TREE COLUMN SCROLLS ON A LANDSCAPE PHONE (mizar, 2026-11-07: with many agents up, the lanes below
-    the fold could not be reached). JJ's rules: "never cover the agent cards"; magnus 2026-11-06: "the open
+    the fold could not be reached). JJ's rules: "never cover the agent cards"; magnus: "the open
     canvas must leave the lane row visible and tappable". Real touch through CDP, so the browser decides
     what a finger scrolls. Every lane is a lead here (no liaisons), so every card is a lane he can switch to."""
     for shape, w, h in (("844x390", 844, 390), ("915x412", 915, 412), ("667x375", 667, 375)):
@@ -760,6 +769,85 @@ def unchanged_checks(browser, url_base):
         ctx.close()
 
 
+VIEWS_STATE = """() => { const c = document.getElementById('fleetcanvas'), d = window.__voiceTunnel;
+  let inked = 0;
+  try { const t = document.createElement('canvas'); t.width = c.width; t.height = c.height;
+        const x = t.getContext('2d'); x.drawImage(c, 0, 0);
+        const px = x.getImageData(0, 0, t.width, t.height).data;
+        for (let i = 3; i < px.length; i += 4) if (px[i]) inked++; } catch (_) { inked = -1; }
+  const f = document.querySelector('#colony iframe'), w = f && f.contentWindow;
+  return { open: document.body.classList.contains('canvasopen'), colony: document.body.classList.contains('colony'),
+           draws: Object.assign({}, d.viewDraws || {}), frames: d.fleetFrames || 0, inked, tni: w && w.__cbHeard ? w.__cbHeard.slice() : null }; }"""
+# what the colony frame is told (pause / resume), heard inside it: the frame is a 404 page on this static server, so
+# a listener is put in it once it has loaded
+TNI_EARS = """() => { const f = document.querySelector('#colony iframe'), w = f && f.contentWindow;
+  if (!w || w.__cbHeard) return !!w; w.__cbHeard = [];
+  w.addEventListener('message', (e) => { if (e.data && e.data.tni) w.__cbHeard.push(e.data.tni); }); return true; }"""
+# the canvas opened the way an agent's `canvas open` does, on whichever lane is live
+OPEN_CANVAS = """() => { for (const b of document.querySelectorAll('button[data-lane]')) {
+    window.dispatchEvent(new CustomEvent('cb-canvas-show', { detail: { lane: b.dataset.lane, action: 'open' } }));
+    if (document.body.classList.contains('canvasopen')) return b.dataset.lane; } return null; }"""
+CLOSE_CANVAS = "() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); }"
+
+
+def views_checks(browser, url_base):
+    """A VIEW THAT IS NOT SHOWN DRAWS NOTHING (`viewShown` in index.html). JJ, on the phone app: with the colony picked,
+    opening the canvas showed the sunflower rendering underneath (its lines to the agent dots) and the frames
+    flickered; then: "I would like to make sure that the same is not happening with the tree". The sunflower drew at
+    the full frame rate on the colony tab, only hidden by CSS that stopped matching once the canvas opened. Every tab
+    (sunflower ², tree, colony), the canvas closed and open, phone and desktop: over 1.5 s, the page's own count of
+    each repo view's frames (`diag.viewDraws`) moves only for the view shown, the colony is told to pause whenever it
+    isn't shown, and nothing is left on the hidden canvas on the colony tab. The shown view drawing is the control."""
+    for vw, vh, shape in ((390, 844, "phone"), (1440, 900, "desktop")):
+        for tab in ("gatherer", "tree", "colony"):
+            ctx = browser.new_context(viewport={"width": vw, "height": vh})
+            ctx.add_init_script(f"localStorage.setItem('command-bridge.repoLayout', '{tab}');")
+            page = ctx.new_page()
+            console = []
+            page.on("pageerror", lambda e, console=console: console.append(str(e)))
+            page.goto(url_base + "?mock=fleet", wait_until="load")
+            page.wait_for_timeout(600)
+            page.evaluate("(m) => window.__voiceTunnel.deliver(m)", activity())
+            page.wait_for_timeout(800)
+            if tab == "colony":
+                check(page.evaluate(TNI_EARS), f"{shape} {tab}: (fixture) the colony frame is there to listen in")
+            for state in ("closed", "open", "closed again"):
+                if state == "open":
+                    lane = page.evaluate(OPEN_CANVAS)
+                    check(lane is not None, f"{shape} {tab}: (fixture) the canvas opens on lane {lane}")
+                elif state == "closed again":
+                    page.evaluate(CLOSE_CANVAS)
+                page.wait_for_timeout(400)
+                a = page.evaluate(VIEWS_STATE)
+                page.wait_for_timeout(1500)
+                b = page.evaluate(VIEWS_STATE)
+                # (every key the page counts under: a frame of the repo view counted under anything but the view
+                # shown, the open canvas included, is a hidden view drawing)
+                keys = set(a["draws"]) | set(b["draws"]) | {"gatherer", "tree"}
+                moved = {v: b["draws"].get(v, 0) - a["draws"].get(v, 0) for v in keys}
+                check(b["open"] == (state == "open"), f"{shape} {tab} {state}: (fixture) the canvas is {state.split()[0]}")
+                shown = "canvas" if state == "open" else tab
+                hidden = {v: n for v, n in moved.items() if n and not (v == shown and v in ("gatherer", "tree"))}
+                check(not hidden, f"{shape} {tab} {state}: no hidden view draws a frame", json.dumps(hidden))
+                if shown in ("gatherer", "tree"):
+                    check(moved[shown] > 0, f"{shape} {tab} {state}: (control) the view shown draws", json.dumps(moved))
+                if shown == "colony":
+                    # (its canvas hidden under TNI: no frame at all, not even the agent tree's, and nothing left on it)
+                    check(b["frames"] == a["frames"], f"{shape} {tab} {state}: the hidden canvas asks for no frame",
+                          f"{b['frames'] - a['frames']} frames")
+                    check(b["inked"] == 0, f"{shape} {tab} {state}: nothing left on the hidden canvas",
+                          f"{b['inked']} inked pixels")
+                if tab == "colony":
+                    told = (b["tni"] or [])[-1:] or ["nothing"]
+                    want = "resume" if shown == "colony" else "pause"
+                    check(told[0] == want or (want == "resume" and told[0] == "nothing"),
+                          f"{shape} {tab} {state}: the colony was last told {want}", json.dumps(b["tni"]))
+                if SHOTS:
+                    page.screenshot(path=os.path.join(SHOTS, f"repotree-views-{shape}-{tab}-{state.replace(' ', '-')}.png"))
+            check(not console, f"{shape} {tab}: no page errors", "; ".join(console[:3]))
+            ctx.close()
+
+
 def main():
     try:
         from playwright.sync_api import sync_playwright
@@ -776,7 +864,15 @@ def main():
     httpd, port = serve(WEB)
     url = f"http://127.0.0.1:{port}/index.html?mock=fleet"
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = browser_low.launch(p)
+        if "--views" in sys.argv:   # only: a view that is not shown draws nothing
+            if SHOTS:
+                os.makedirs(SHOTS, exist_ok=True)
+            views_checks(browser, f"http://127.0.0.1:{port}/index.html")
+            browser.close()
+            httpd.shutdown()
+            print("ALL PASS" if not fails else f"{len(fails)} FAILURES")
+            return 0 if not fails else 1
         if "--column" in sys.argv:   # only the landscape tree column and the unchanged layouts
             if SHOTS:
                 os.makedirs(SHOTS, exist_ok=True)
@@ -831,8 +927,9 @@ def main():
         print("--- AC3: the real page and its toggle -----------------------------------------------")
         s = page.evaluate(STATE)
         check(s["visible"], "the toggle is on screen on the repo canvas", json.dumps(s["box"]))
-        check(s["mode"] == "sunflower" and s["pressed"] == ["sunflower"],
-              "sunflower is the default, and the only option pressed", f"{s['mode']} {s['pressed']}")
+        # `sunflower ²` (mode "gatherer") since the old `sunflower` tab was retired (JJ)
+        check(s["mode"] == "gatherer" and s["pressed"] == ["gatherer"],
+              "sunflower ² is the default, and the only option pressed", f"{s['mode']} {s['pressed']}")
         check(s["box"] and s["box"]["r"] <= s["vw"] and s["box"]["btm"] <= s["vh"] - 34,
               "the toggle sits inside the stage, clear of the agent-state strip", json.dumps(s["box"]))
         page.evaluate("(m) => window.__voiceTunnel.deliver(m)", activity())
@@ -859,11 +956,11 @@ def main():
         page.wait_for_timeout(600)
         s = page.evaluate(STATE)
         check(s["mode"] == "tree" and s["pressed"] == ["tree"], "the pick survives a reload", s["mode"])
-        page.click("#repolayout button[data-mode=sunflower]")
+        page.click("#repolayout button[data-mode=gatherer]")
         page.wait_for_timeout(300)
         s = page.evaluate(STATE)
-        check(s["mode"] == "sunflower" and s["treed"] == 0 and s["stored"] == "sunflower",
-              "and back to sunflower: no box keeps a tree")
+        check(s["mode"] == "gatherer" and s["treed"] == 0 and s["stored"] == "gatherer",
+              "and back to sunflower ²: no box keeps a tree")
         check(not console, "no page errors", "; ".join(console[:3]))
         ctx.close()
 
@@ -883,7 +980,7 @@ def main():
         page.wait_for_timeout(600)
         s = page.evaluate(STATE)
         check(s["stored"] == "THROWS", "(fixture) localStorage really throws in this context")
-        check(s["mode"] == "sunflower" and s["visible"], "throwing storage: the page renders, sunflower, toggle shown")
+        check(s["mode"] == "gatherer" and s["visible"], "throwing storage: the page renders, sunflower ², toggle shown")
         page.click("#repolayout button[data-mode=tree]")
         page.wait_for_timeout(500)
         s = page.evaluate(STATE)
@@ -899,6 +996,10 @@ def main():
         print()
         print("--- the work view on a phone: the tree as dots in the top bar (2026-10-28) ---------")
         phone_band_checks(browser, f"http://127.0.0.1:{port}/index.html")
+
+        print()
+        print("--- a view that is not shown draws nothing, every tab, the canvas open or closed (2026-12-05)")
+        views_checks(browser, f"http://127.0.0.1:{port}/index.html")
 
         print()
         print("--- the tree column on a landscape phone scrolls (2026-11-07) ----------------------")

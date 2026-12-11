@@ -18,7 +18,7 @@ Read https://command-bridge.juanjofuchs.com/install.md and follow it to install 
 ```
 
 **Talk to your coding agent from your phone.** One command opens a page any phone browser can
-load — no app, no App Store — and carries audio both ways.
+load — or pair the optional Android app — and carries audio both ways.
 
 I wanted my own Jarvis: to drive my coding agents by voice while out of the house, without handing
 my screen or my speech to a third party. So the premise is deliberately small — **a local CLI, so
@@ -67,13 +67,16 @@ URL. Open it on your phone, tap once, and say *"hey Claude, can you hear me?"*
 Needs **Python 3.10+ on PATH**. The installer builds a private environment inside the checkout and
 touches nothing else on your machine — removing that one directory removes all of it.
 
+**Windows and Linux are supported.** macOS is not tested or supported yet; contributions to add it
+are welcome.
+
 **The one thing your agent cannot do for you:** a phone needs HTTPS to reach a microphone at all,
 so a plain LAN address gives *no microphone* rather than a broken one. Front the port with a
 tunnel — `ngrok http 8765` is the smallest, and `command-bridge status` detects it — and use the
 https address it prints. Your agent will tell you when this applies, and `status.phone.exposure`
 tells you what it costs.
 
-Everything runs on your machine. **No GPU. No account. No speech API.**
+Everything runs on your machine. **No GPU needed. No account. No speech API.**
 
 Would rather drive it yourself? [Use it](#use-it) is the manual path.
 
@@ -142,7 +145,7 @@ when you want more. Either tool puts `command-bridge` on your PATH in its own is
 ### One line, from this repository
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JuanjoFuchs/command-bridge/main/install.sh | bash   # macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/JuanjoFuchs/command-bridge/main/install.sh | bash   # Linux
 ```
 
 ```powershell
@@ -273,8 +276,8 @@ if it is not installed the timer works exactly as it always has.
 
 ## Requirements
 
-**No GPU.** Every model here is CPU inference by construction — nothing in the codebase can use a
-graphics card. Measured on a 20-core desktop CPU:
+**No GPU needed.** Every model here runs on the CPU by default, and speech recognition and the neural
+voice can use a graphics card. Measured on a 20-core desktop CPU:
 
 | | Memory | Disk | Speech recognition |
 |---|---|---|---|
@@ -283,7 +286,7 @@ graphics card. Measured on a 20-core desktop CPU:
 
 - **Python 3.10+** on PATH — except for the Windows zip, which carries its own.
 - **A phone browser.** Android Chrome is what this is tested on. The tab must stay in the
-  foreground — background recording needs a native app, which this deliberately is not.
+  foreground — background recording needs the optional Android app.
 - **HTTPS to the phone**, via Tailscale or any tunnel. See [Privacy](#privacy).
 - A slower CPU raises the real-time factor but does not break anything; the recognizer runs
   faster than real time with a lot of headroom.
@@ -292,6 +295,9 @@ graphics card. Measured on a 20-core desktop CPU:
 
 Speech recognition, synthesis, the voiceprint, and every turn of the transcript stay on your
 machine. There is no account and nothing is sent to a speech API.
+
+Command Bridge keeps the audio of your spoken turns on your machine for 14 days, so misheard words can be replayed
+and checked. To turn this off and delete it, run `command-bridge config set COMMAND_BRIDGE_KEEP_TURN_AUDIO 0`.
 
 **The transport is your choice and they are not equivalent.** Tailscale terminates TLS on your
 own device, so nobody else can decrypt the audio. An ngrok or Cloudflare tunnel terminates it at
@@ -309,7 +315,6 @@ Your files are plain files. `command-bridge config path` says where. The voicepr
 ```bash
 command-bridge config show           # every setting, its value, and where it came from
 command-bridge rate --speed 1.4      # talk faster — applies now and every session after
-command-bridge verbose on            # narrate every action before doing it
 command-bridge timing                # where the time actually went, per exchange
 ```
 

@@ -1,6 +1,6 @@
 """A link in one frame that names ANOTHER frame flies the camera there instead of navigating.
 
-JJ, 2026-10-22 14:15: "How can I click a link that refers to another frame? And have the camera take me
+JJ: "How can I click a link that refers to another frame? And have the camera take me
 to that other frame. ... right now, when I click that full table link in that frame, I just got a 404."
 The live case: `apps-summary.md` held `[Full table](applications.md)`, `applications.md` sat beside it in
 the same lane folder, and the click opened a new tab on `/applications.md` — a 404.
@@ -22,8 +22,10 @@ import threading
 
 import pytest
 
+from command_bridge import browser_low
 from command_bridge.canvas import aio
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 pw = pytest.importorskip("playwright.sync_api")
 
@@ -92,9 +94,9 @@ def board(page_url):
         canvas.apply("/frame", {"id": fid, "kind": kind, "content": content, "lane": LANE})
     with pw.sync_playwright() as p:
         try:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         # has_touch: a TAP is how JJ hit the 404 (a touch click reaches the link); a mouse click is
         # the computer's path, which pointer capture used to swallow before the link ever saw it.
         ctx = browser.new_context(viewport={"width": 1200, "height": 800}, has_touch=True)
@@ -105,7 +107,7 @@ def board(page_url):
         try:
             page.wait_for_function("() => document.querySelector('[data-frame=\"apps-summary\"] .md a')",
                                    timeout=20000)
-        except Exception:  # noqa: BLE001
+        except pw.TimeoutError:   # (the page never rendered in time; any other error fails the test: no_chromium.py)
             browser.close()
             pytest.skip("markdown did not render (no network for marked's CDN?)")
         page.wait_for_timeout(1500)   # let the board pack and settle

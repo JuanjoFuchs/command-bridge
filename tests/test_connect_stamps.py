@@ -1,6 +1,6 @@
 """A page that goes silent is visible in the log, and a page that comes back reconnects at once (vela 2026-11-18).
 
-JJ 21:28 (phone app): "you're not focusing that frame. Multiple times this bug has happened"; 21:33: "only when Command
+JJ (phone app): "you're not focusing that frame. Multiple times this bug has happened" · "only when Command
 Bridge has been minimized". The app's page lost its socket when Android cut the minimized app, and the shell reopened
 it only `if (running)`, which in the app (the native service owns capture) is false whenever the orb is off. Nothing in
 the log could say so: no stamp for a refused socket, a refused change, or which socket said hello. The browser probe
@@ -141,10 +141,14 @@ def test_each_socket_says_hello_once_in_the_log_with_why_it_came_back(state, sta
     assert hellos[1]["client"] == "native" and hellos[1]["reconnect_why"] is None
 
 
-def test_a_made_up_reconnect_why_is_not_logged():
-    """The page's word is checked against the two it can mean."""
-    import inspect
-    assert 'why if why in ("closed", "resume") else None' in inspect.getsource(server._on_control)
+def test_a_made_up_reconnect_why_is_not_logged(state, stamps):
+    """The page's word is checked against the three it can mean: closed, resume, and silent (its own ping found the
+    socket dead). Anything else is logged as None, so a page cannot write what it likes into the log."""
+    for why in ("silent", "closed", "made-up", "resume"):
+        asyncio.run(server._on_control(state, json.dumps({"type": "hello", "sample_rate": 48000,
+                                                          "instance": f"i-{why}", "reconnect_why": why}), _Sock()))
+    hellos = [kw["reconnect_why"] for stage, kw in stamps if stage == "ws_hello"]
+    assert hellos == ["silent", "closed", None, "resume"], hellos
 
 
 def test_the_shell_reconnects_whatever_running_says_and_at_once_on_return():

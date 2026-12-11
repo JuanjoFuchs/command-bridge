@@ -16,7 +16,7 @@ turn log every 100 ms between those polls: ~120 file operations a second per wat
 process, ~740 a second across eight lanes (measured live, read-only, 2026-10-15), plus the server's
 side of every request.
 
-JJ, 2026-10-15 15:32-15:33, restating the proposal: *"the agents would still open a watch command, and
+JJ, restating the proposal: *"the agents would still open a watch command, and
 either have it wait foreground or backgrounded. What we're changing is the mechanisms within that
 watch command, which right now is a loop, and your change proposes a push from the server. Right."* ·
 *"Yes, we should definitely do that."*

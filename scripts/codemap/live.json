@@ -1,0 +1,8 @@
+{
+ "page": "index.html",
+ "size": [1400, 900],
+ "actions": {
+  "refresh": {"argv": ["{python}", "collect.py"], "args": [], "timeout_s": 40, "every_s": 60},
+  "show": {"argv": ["{python}", "collect.py"], "args": ["lane", "commit"], "timeout_s": 40}
+ }
+}

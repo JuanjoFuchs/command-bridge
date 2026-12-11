@@ -3,13 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Command Bridge: talk to your coding agents, and see what they mean</title>
-<meta name="description" content="Command Bridge is a local voice and canvas for your coding agents. You talk; they answer out loud and draw what they mean on a shared canvas. Everything runs on your own machine.">
-<meta property="og:title" content="Command Bridge">
-<meta property="og:description" content="Talk to your coding agents, and see what they mean. Local, open source, works with any agent that can run a command.">
+<title>Command Bridge: a CLI tool that gives your coding agents a voice and a canvas</title>
+<meta name="description" content="A CLI tool that gives your coding agents a voice and a canvas. You speak; they answer out loud and draw the answer while they explain it. It runs on your machine with local voice models, so there's no cost per minute of voice.">
+<meta property="og:title" content="Command Bridge: a CLI tool that gives your coding agents a voice and a canvas">
+<meta property="og:description" content="You speak; they answer out loud and draw the answer while they explain it. It runs on your machine with local voice models, so there's no cost per minute of voice.">
 <meta property="og:image" content="https://command-bridge.juanjofuchs.com/demo-thumb.png">
 <meta property="og:url" content="https://command-bridge.juanjofuchs.com/">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
@@ -29,33 +32,34 @@
 <main>
 <div class="wrap hero">
   <div>
-    <h1>Talk to your coding agents, and see what they mean.</h1>
-    <p>Command Bridge gives your agents a voice and a canvas. You speak; they answer out loud and draw the answer while they explain it. It runs on your own machine, with no account and no speech API.</p>
+    <h1>A CLI tool that gives your coding agents a voice and a canvas</h1>
+    <p>You speak; they answer out loud and draw the answer while they explain it. It runs on your machine with local voice models, so there's no cost per minute of voice.</p>
     <div class="actions">
       <a class="btn primary" href="https://github.com/JuanjoFuchs/command-bridge">Get it on GitHub</a>
       <a class="btn" href="#how">See how it works</a>
     </div>
-    <div class="install">
-      <code>curl -fsSL https://raw.githubusercontent.com/JuanjoFuchs/command-bridge/main/install.sh | bash</code>
-      <small>Then tell your agent: run <code style="display:inline;padding:0;border:0;background:none">command-bridge describe</code> and follow it. Windows and PyPI installs are in the <a href="https://github.com/JuanjoFuchs/command-bridge#install">README</a>.</small>
-    </div>
   </div>
   <figure style="margin:0">
     <video src="demo.mp4" poster="demo-thumb.png" controls muted playsinline preload="metadata"></video>
-    <figcaption>Talking to a team of Claude Code agents: the roster, the board, and an agent pointing at a diagram as it explains it.</figcaption>
+    <figcaption>Talking to a team of Claude Code agents.</figcaption>
   </figure>
+  <div class="handoff">
+    <h2 class="handoff-title">Tell your agent to install it</h2>
+    <p class="handoff-line"><code>Read <a class="handoff-link" href="install.md">https://command-bridge.juanjofuchs.com/<wbr>install.md</a> and follow it to install and start Command Bridge for me.</code><button type="button" class="copy">Copy</button></p>
+    <small>Paste it into Claude Code, Codex, or any agent that can run commands. It installs everything, starts the server and gives you the link to open.</small>
+  </div>
 </div>
 
 <section id="how">
   <div class="wrap">
     <h2>Why I built it</h2>
-    <p class="lede">I kept hitting the same wall with my agents: getting what I meant in was slow, and getting what they meant out was slower.</p>
+    <p class="lede">I'm exploring ways to increase the communication bandwidth between me and my AI agents.</p>
 
     <div class="step">
       <div class="n" aria-hidden="true">1</div>
       <div>
-        <h3>Typing to an agent</h3>
-        <p>I type a request, read a wall of text back, and type again. Most of my day with AI agents went into that loop.</p>
+        <h3>Typing is slow</h3>
+        <p>When I had to type every request to an agent, I kept my explanations short and just typed out specific instructions instead of the whole context.</p>
       </div>
       <div class="stage">
         <div class="frame" data-src="frames/typing.anim.html" data-title="Typing a request to an agent and reading the reply"></div>
@@ -67,7 +71,7 @@
       <div class="n" aria-hidden="true">2</div>
       <div>
         <h3>Talking is three times faster</h3>
-        <p>Dictation let me explain my reasoning instead of abbreviating it, and the results got closer to what I imagined.</p>
+        <p>Dictation let me explain the problem I was trying to solve, with my reasoning behind it. It allowed me to increase the amount of intent I shared with my agents, and the results I got from them got much closer to what I had in mind.</p>
       </div>
       <div class="stage">
         <div class="frame" data-src="frames/speeds.anim.html" data-title="Words per minute: typing against talking"></div>
@@ -78,8 +82,8 @@
     <div class="step">
       <div class="n" aria-hidden="true">3</div>
       <div>
-        <h3>Reading is the bottleneck</h3>
-        <p>Reading the answer back is the slow half. What if I could hear it, and see what it means? <a href="https://juanjofuchs.com/blog/intent-per-minute">Intent and understanding per minute</a></p>
+        <h3><a class="step-link" href="https://juanjofuchs.com/blog/intent-per-minute">Increasing the bandwidth with our agents</a></h3>
+        <p>How much intent can we convey to our agents and how much understanding can we get back from them? Reading a huge wall of text back is slow. What if I could have the agent explain it to me live, using its voice and showing me what it means?</p>
       </div>
       <div class="stage">
         <div class="frame" data-src="frames/bandwidth.anim.html" data-title="Intent per minute against understanding per minute"></div>
@@ -91,7 +95,7 @@
       <div class="n" aria-hidden="true">4</div>
       <div>
         <h3>So I built Command Bridge</h3>
-        <p>Each agent keeps working in its own terminal. Command Bridge carries my voice to it, and its voice and drawings back to my laptop or my phone. The agent points at the part it is talking about. <a href="https://juanjofuchs.com/blog/deixis">The agent points</a></p>
+        <p>It's a CLI tool and local voice models that let my agents transcribe my speech, and, using just command-line tools, <a href="https://juanjofuchs.com/blog/deixis">draw, point at things and talk to me</a>.</p>
       </div>
       <div class="stage">
         <div class="frame" data-src="frames/stack.anim.html" data-title="How Command Bridge works, part by part"></div>
@@ -137,8 +141,8 @@
   <div class="wrap get-it">
     <div>
       <h2>Get it</h2>
-      <p>Open source under the MIT license. One line installs it, then your agent sets up the rest.</p>
-      <code>curl -fsSL https://raw.githubusercontent.com/JuanjoFuchs/command-bridge/main/install.sh | bash</code>
+      <p>Open source under the MIT license. Give your agent this one line and it does the rest.</p>
+      <p class="handoff-line"><code>Read <a class="handoff-link" href="install.md">https://command-bridge.juanjofuchs.com/<wbr>install.md</a> and follow it to install and start Command Bridge for me.</code><button type="button" class="copy">Copy</button></p>
     </div>
     <a class="btn primary" href="https://github.com/JuanjoFuchs/command-bridge">Get it on GitHub</a>
   </div>
@@ -153,5 +157,19 @@
 </footer>
 
 <script src="play.js"></script>
+<script>
+// Copy the handoff line; the button says Copied for a moment so the press shows what happened.
+document.querySelectorAll(".handoff-line .copy").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const text = btn.previousElementSibling.textContent;
+    try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; }
+    catch {   // no clipboard access (an old browser, an insecure page): select it so a long-press copies it
+      const r = document.createRange(); r.selectNodeContents(btn.previousElementSibling);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r); btn.textContent = "Selected";
+    }
+    setTimeout(() => { btn.textContent = "Copy"; }, 1600);
+  });
+});
+</script>
 </body>
 </html>

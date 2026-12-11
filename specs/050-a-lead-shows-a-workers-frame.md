@@ -10,12 +10,13 @@ blocks: []
 
 ## Overview
 
-Specs 037/038 built liaison mode while it was an experiment. JJ, voice, 2026-10-14: *"since this
+Specs 037/038 built liaison mode while it was an experiment. JJ, voice: *"since this
 thing of you being a lead, and having agents under you who you communicate with, I think the
 liaison experiment is no longer an experiment. It seems like we need to formalize all those
 learnings into the actual command bridge guide. And tooling."*
 
-The guide half is the agent-facing liaison-mode docs. This spec is the tooling half: the smallest changes that encode what agents still did by hand, and got wrong.
+The guide half is the agent-facing liaison-mode docs. This spec is the tooling
+half: the smallest changes that encode what agents still did by hand, and got wrong.
 
 - **His page shows only a liaison's canvas** (spec 038: workers have no canvas). A frame a worker
   drew reaches him only once it is in the lead's lane folder. Agents did that three wrong ways: the

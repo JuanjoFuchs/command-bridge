@@ -1,8 +1,8 @@
 """The agent shows and hides the canvas, he can too, and `say` and `watch` say what he is looking at.
 
-JJ, 2026-11-06 16:54: "the fact that the canvas hides when I speak, after I speak ... I would like you to
+JJ: "the fact that the canvas hides when I speak, after I speak ... I would like you to
 have control on when to show or hide the canvas ... on these turns I need to go and click to open the
-canvas again." 16:55:22: "in the say or the watch, if it's possible to include feedback of whether the
+canvas again." · "in the say or the watch, if it's possible to include feedback of whether the
 canvas is open or not and what frame is focused right now so that you know what I'm seeing".
 
 The page's own functions run under node (skipped without it); the real page is `scripts/canvasstays.py`.
@@ -29,7 +29,7 @@ def _fn(src: str, name: str) -> str:
 
 def _node(prog: str):
     assert NODE is not None
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20, check=True)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True)
     return json.loads(out.stdout)
 
 
@@ -43,6 +43,7 @@ const location = { origin: "x" };
 function setTimeout() {}
 function switchLane() {}
 function paintOpenButtons() {}
+function viewsFollow() {}   // (the views follow the canvas: scripts/repotree.py --views)
 function tellCanvasLook(lane, id) { posted.push({lane, id}); }
 const SHOW_LEAD_OPEN_MS = 900, SHOW_LEAD_MOVE_MS = 650;
 const canvasLookedAt = {}, canvasLook = {}, canvasClosedAt = {}, canvasLandsAt = {};
@@ -142,7 +143,7 @@ trace.push(clipShow({lane: "atlas", show: "board"})); trace.push(open);
 
 @needs_node
 def test_each_of_the_six_ways_it_opens_reports_its_own_cause():
-    # JJ 2026-11-19 12:06:47: "I saw that you were showing me this frame, but you didn't speak. Why?" Nothing had
+    # JJ: "I saw that you were showing me this frame, but you didn't speak. Why?" Nothing had
     # recorded what opened it; the server stamps `canvas_opened` with the cause each path names here (mizar on
     # 86c573a: nothing checked the argument). His tap goes through toggleCanvasFor and his Space through canvasByKey,
     # as on the page, so a wrong cause in either shows too (mizar on 5020d19).
@@ -179,7 +180,13 @@ canvasShow({lane: "atlas", action: "close"}); trace.push(open);
 # --- the hide verb, off his lane and under a lead ------------------------------------------------
 
 def _state(live="atlas", liaisons=None):
-    return SimpleNamespace(live=live, liaisons=liaisons or {}, closed_at={})
+    """The real CanvasState, never a stand-in: a stand-in lacks every field added after it was written, so a handler
+    that starts reading one fails here for the fake, not for the code."""
+    from command_bridge.canvas import server as canvas
+    st = canvas.CanvasState("t")
+    st.live = live
+    st.liaisons = frozenset(liaisons or ())
+    return st
 
 
 def _show(monkeypatch, action, lane, live="atlas", liaisons=None):
@@ -217,8 +224,9 @@ def test_under_a_lead_a_worker_cannot_close_his_view_even_on_the_live_lane(monke
 # `[point:]` cue later still, after synthesis. Both reach the page and the canvas at once, so the check is here.
 
 def _closed_state(lane="atlas", at=None):
-    st = SimpleNamespace(live=lane, liaisons={}, closed_at={lane: at} if at else {}, shown={}, lanes={lane: {}},
-                         armed={}, session="s", last_look={})
+    st = _state(lane)
+    st.closed_at = {lane: at} if at else {}
+    st.lanes = {lane: {}}
     return st
 
 
@@ -251,7 +259,7 @@ def test_a_close_on_another_lane_says_nothing_about_this_lanes_look(monkeypatch)
 
 
 def test_a_page_connecting_is_sent_the_lanes_last_camera_move_and_only_that(monkeypatch):
-    # JJ, 2026-11-07 12:19:54, his phone's screen off: "You didn't focus the frame." A look sent to a dead stream
+    # JJ, his phone's screen off: "You didn't focus the frame." A look sent to a dead stream
     # was never sent again. The real page is `scripts/wakelook.py`.
     canvas, sent = _published(monkeypatch)
     st = canvas.CanvasState("t")
@@ -308,7 +316,7 @@ def test_say_hands_the_cue_when_it_was_sent(cli_view, monkeypatch):
         return {"ok": True}
     monkeypatch.setattr(cli_view, "_canvas", canvas)
     monkeypatch.setattr(cli_view, "_attach_canvas_check", lambda a, r: r)
-    monkeypatch.setattr(cli_view, "_frame_refusal", lambda a, about=None: None)
+    monkeypatch.setattr(cli_view, "_frame_refusal", lambda a, about=None, seen=None: None)
     monkeypatch.setattr(cli_view, "_request", lambda s, p, payload=None: (
         {"view": None} if p.startswith("/page/view") else {"delivered": True, "words": [{"word": "see", "start": 0, "end": 1}]}))
     t0 = time.time()
@@ -318,13 +326,41 @@ def test_say_hands_the_cue_when_it_was_sent(cli_view, monkeypatch):
 
 # --- what "focused" means --------------------------------------------------------------------------
 
-def _focused(rows, aim=None, port=(0, 0, 1000, 600)):
+def _focused(rows, aim=None, port=(0, 0, 1000, 600), held=False):
     from command_bridge.canvas import page
     prog = "const VIEW_WHOLE = 0.6, VIEW_RIVAL = 0.5, VIEW_MIN_SHARE = 0.05;\n" + _fn(page.PAGE, "focusedFrameOf") + f"""
 const rows = {json.dumps([{"id": r[0], "left": r[1], "top": r[2], "right": r[3], "bottom": r[4]} for r in rows])};
 const port = {json.dumps(dict(zip(("left", "top", "right", "bottom"), port, strict=True)))};
-process.stdout.write(JSON.stringify(focusedFrameOf(rows, port, {json.dumps(aim)})));"""
+process.stdout.write(JSON.stringify(focusedFrameOf(rows, port, {json.dumps(aim)}, {json.dumps(held)})));"""
     return _node(prog)
+
+
+# AN AIM HIS HAND HAS NOT MOVED holds while any of the frame is on screen: a re-pack or a copy landing can put another
+# frame at the centre while he keeps looking at the one he was brought to, so his "this frame" is read as the wrong
+# one: a look at a very tall frame lands with only a sliver on screen.
+@needs_node
+@pytest.mark.parametrize("rows,aim,held,want,why", [
+    ([("tall", 0, -9000, 1000, 280), ("copy", 400, 290, 1000, 2000)], "tall", True, "tall",
+     "brought to it, the board moved under him: off the centre, but still most of what he sees"),
+    ([("tall", 0, -9000, 1000, 280), ("copy", 400, 290, 1000, 2000)], "tall", False, "copy",
+     "...but once his own hand moved the camera, the centre decides as before"),
+    ([("tall", 0, -9000, 1000, 6), ("copy", 0, 10, 1000, 2000)], "tall", True, "copy",
+     "a 1% sliver of it beside a frame that fills the view: not what he is looking at"),
+    ([("tall", 0, -9000, 1000, -10), ("copy", 0, 0, 1000, 600)], "tall", True, "copy",
+     "none of it on screen: the aim no longer holds"),
+    ([("a", 0, 0, 1000, 600)], "gone", True, "a", "an aim at a frame no longer on the lane: the centre decides"),
+    ([("tall", 2000, 0, 3000, 600)], "tall", True, None, "the board moved it all off screen, nothing else there: none"),
+])
+def test_an_aim_his_hand_has_not_moved_holds_while_any_of_it_is_on_screen(rows, aim, held, want, why):
+    assert _focused(rows, aim, held=held) == want, why
+
+
+def test_his_hand_on_the_camera_marks_the_aim_and_a_new_aim_starts_unmoved():
+    from command_bridge.canvas import page
+    hand = _fn(page.PAGE, "handCancelsLook")
+    assert "aims[live].hand = true" in hand, "every wheel, pinch and drag runs handCancelsLook"
+    assert "hand: false" in _fn(page.PAGE, "aimAt")
+    assert "aimHeld()" in _fn(page.PAGE, "frameInView")
 
 
 @needs_node
@@ -365,16 +401,25 @@ def _rec(**k):
     ({"a": _rec(at=1000.0 - 74.9)}, {"open": True, "lane": "atlas", "frame": "f"}, "just inside it"),
     ({"a": _rec(visible=False)}, None, "a hidden tab shows him nothing"),
     ({"a": _rec(gone=True)}, None, "a page that said goodbye"),
+    # Several pages: the answer says how many, why this one, and what any other one shows that differs, so a lead
+    # reading "this frame" knows when his screens disagree.
     ({"a": _rec(frame="old", touched=800.0), "b": _rec(frame="new", touched=950.0)},
-     {"open": True, "lane": "atlas", "frame": "new"}, "the page he touched last"),
+     {"open": True, "lane": "atlas", "frame": "new", "pages": 2, "chosen": "touched last",
+      "others": [{"open": True, "lane": "atlas", "frame": "old"}]}, "the page he touched last"),
     ({"a": _rec(frame="old", touched=800.0), "b": _rec(frame="new", touched=950.0, visible=False)},
      {"open": True, "lane": "atlas", "frame": "old"}, "...unless he has hidden it"),
     ({"a": _rec(frame="old", touched=800.0), "b": _rec(frame="new", touched=950.0, at=900.0)},
      {"open": True, "lane": "atlas", "frame": "old"}, "...or it has gone stale"),
     ({"a": _rec(frame="older", touched=0, since=100.0, at=1000.0), "b": _rec(frame="newer", touched=0, since=200.0, at=990.0)},
-     {"open": True, "lane": "atlas", "frame": "newer"}, "no touch on either: the one opened last, not the last to beat"),
+     {"open": True, "lane": "atlas", "frame": "newer", "pages": 2, "chosen": "opened last",
+      "others": [{"open": True, "lane": "atlas", "frame": "older"}]},
+     "no touch on either: the one opened last, not the last to beat"),
     ({"laptop": _rec(frame="l", touched=900.0, since=100.0), "phone": _rec(frame="p", touched=0, since=950.0)},
-     {"open": True, "lane": "atlas", "frame": "l"}, "a page opening is no touch: the laptop stays the answer"),
+     {"open": True, "lane": "atlas", "frame": "l", "pages": 2, "chosen": "touched last",
+      "others": [{"open": True, "lane": "atlas", "frame": "p"}]}, "a page opening is no touch: the laptop stays the answer"),
+    ({"a": _rec(touched=800.0), "b": _rec(touched=950.0), "c": _rec(touched=0, since=10.0)},
+     {"open": True, "lane": "atlas", "frame": "f", "pages": 3, "chosen": "touched last", "others": []},
+     "three pages all showing the same frame: nothing to disagree about"),
 ])
 def test_the_page_he_is_on_answers(views, want, why):
     from command_bridge.server import page_view_now
@@ -406,7 +451,7 @@ def view_client(monkeypatch):
     from aiohttp.test_utils import TestClient, TestServer
 
     from command_bridge import server as srv
-    st = SimpleNamespace(page_views={}, session="s")
+    st = srv.TunnelState("s", token="t")   # the real state, never a stand-in that lacks the next field read
     monkeypatch.setattr(srv, "_session_of", lambda request: st)
     monkeypatch.setattr(srv, "_check", lambda request, state: (request.query.get("token") == "t", "bad token"))
     app = web.Application()
@@ -565,7 +610,7 @@ def test_a_say_result_carries_it(cli_view):
 
 def _say_show(cli, monkeypatch, view, spoke_body, lane="atlas"):
     monkeypatch.setattr(cli, "_show_frame", lambda a: {"ok": True, "id": "board", "lane": lane})
-    monkeypatch.setattr(cli, "_frame_refusal", lambda a, about=None: None)
+    monkeypatch.setattr(cli, "_frame_refusal", lambda a, about=None, seen=None: None)
     monkeypatch.setattr(cli, "_attach_canvas_check", lambda a, r: r)
     monkeypatch.setattr(cli, "_canvas_view", lambda s: dict(view) if view else None)
     monkeypatch.setattr(cli, "_request", lambda s, p, payload=None: spoke_body)

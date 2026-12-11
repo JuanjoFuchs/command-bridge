@@ -1,7 +1,7 @@
 ---
 id: "062"
 title: Where his attention goes, and which agent has waited on him longest
-status: pending          # for JJ's review before any build (magnus, 2026-10-28 14:09)
+status: pending          # for JJ's review before any build (magnus)
 blocked_by: ["052"]
 blocks: []
 ---
@@ -11,7 +11,7 @@ blocks: []
 ## Overview
 
 JJ built the lanes so that while one agent works he talks to another, and his attention never sits
-idle. He noticed the opposite happening. JJ, voice, 2026-09-22: *"the reason why I built multiple lanes
+idle. He noticed the opposite happening. JJ, voice: *"the reason why I built multiple lanes
 into Command Bridge is so that I could optimize my time and my attention so that I don't have agents
 idle most of the time. But I have noticed somehow that it's all converging into all the agents
 requiring my attention at the same time. And then all the agents get to work. And then I wait."* He
@@ -99,7 +99,7 @@ Both stay a dumb view: the tool counts and draws, and draws no conclusion about 
   they say who he *spoke* to. *Alternative:* count only his speech time per lane.
 - **KD2 — Starvation only while waiting on him.** Otherwise every agent heads-down on a long task would
   glow, and the cue would mean nothing. *Alternative:* time since last attention for every lane.
-- **KD3 — The histogram covers the repo canvas on demand, not permanently.** JJ, 2026-10-15, on the
+- **KD3 — The histogram covers the repo canvas on demand, not permanently.** JJ, on the
   strip: *"it has too much height ... it will steal from the canvases."* *Alternative:* a frame an agent
   draws on request.
 - **KD4 — 15-minute buckets over the last 8 hours by default.** Long enough to show the convergence he

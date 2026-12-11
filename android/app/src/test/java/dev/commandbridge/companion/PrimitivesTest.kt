@@ -39,10 +39,10 @@ class PrimitivesTest {
     @Test fun thePathsDirectiveKeepsOnlyValidPaths() {                      // spec 049 AC3
         val d = Primitives.parse(j("""{"type":"native","op":"paths","paths":[
             {"kind":"tailscale","url":"https://pc.tail1.ts.net"},
-            {"kind":"lan","url":"http://192.168.1.169:8765"},
+            {"kind":"lan","url":"http://192.168.1.42:8765"},
             {"kind":"ngrok","url":"http://evil.example"},
             {"kind":"lan","url":"http://8.8.8.8:8765"}]}""")) as Primitives.Directive.PathsUpdate
-        assertEquals(listOf(AppPath("lan", "http://192.168.1.169:8765"), AppPath("tailscale", "https://pc.tail1.ts.net")),
+        assertEquals(listOf(AppPath("lan", "http://192.168.1.42:8765"), AppPath("tailscale", "https://pc.tail1.ts.net")),
             d.paths)
     }
 
@@ -90,7 +90,7 @@ class PrimitivesTest {
     }
 
     @Test fun theReportCarriesTheNetworkTransportOrNull() {
-        // heard_via (JJ 2026-11-15: "Over the internet or the Wi-Fi"): the server reads `network`.
+        // heard_via (JJ: "Over the internet or the Wi-Fi"): the server reads `network`.
         val on = Primitives.Report(false, listOf(2), true, true, 2, null, network = "wifi").toJson()
         assertEquals("wifi", on.getString("network"))
         val off = Primitives.Report(false, listOf(2), true, true, 2, null).toJson()

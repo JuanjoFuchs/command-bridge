@@ -22,7 +22,7 @@ its `serve` dashboard) that reads what every agent is actually doing from **git 
 session logs** (files read/edited/written, per-lane, git-aware, no self-reporting) and draws it as a
 force-directed graph: agent cards clustered in the centre, each repo an activity satellite orbiting
 the agent that touches it most, read/write/edit shown as animated chevron flow, recency and git
-status as colour. Watching it live, JJ named the gap it fills (2026-09-18):
+status as colour. Watching it live, JJ named the gap it fills:
 
 > *"this agent fleet thing should be the default view for Command Bridge, maybe with the transcript
 > on the right."* … *"I have noticed that not all the agents need to explain stuff all the time."* …
@@ -317,10 +317,11 @@ Built and deployed live (one server restart, per JJ's "minimize restarts"). What
 ## References
 
 - The project notes: the fleet-view-as-home direction and JJ's verbatim words this
-  spec came from (2026-09-18).
+  spec came from.
 - `scripts/fleet.py` (the owner's own notes) — the objective fleet engine + standalone dashboard that is
   the proving ground for this view (git-awareness, incremental log tailing, the lane↔session
   registry, the force layout tuned to settle-then-freeze).
 - `specs/016-lanes-over-transcript-sine-wave-agents.md` — the meeting layout this re-scopes.
 - `specs/015-a-canvas-he-can-draw-on.md` — the canvas surface the on-demand rule governs.
 - `specs/017-queue-off-lane-camera-moves.md` — off-lane hand/focus; KD3 refines its canvas auto-focus.
+- The written rules for specs, which this spec follows.

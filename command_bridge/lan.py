@@ -1,7 +1,7 @@
 """Spec 034: which address is the home Wi-Fi, so `serve --lan` binds that and nothing else.
 
 This PC has several networks at once: Wi-Fi at home, Ethernet on the corporate network when docked,
-an AWS Client VPN adapter, Hyper-V and Tailscale virtual adapters. Binding 0.0.0.0 would put the
+a VPN adapter, Hyper-V and Tailscale virtual adapters. Binding 0.0.0.0 would put the
 microphone on every one of them. So the address is FOUND, by a rule narrow enough to name exactly one
 adapter: up, physical medium native 802.11, and an RFC 1918 address. Anything else is never chosen,
 and no match means no LAN listener rather than a guess.

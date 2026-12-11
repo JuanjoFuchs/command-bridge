@@ -1,5 +1,5 @@
-"""The latest look lands when his screen wakes (JJ, 2026-11-07 12:19:54, on his phone: "You didn't focus the
-frame." 12:20:00: "I had the screen off and for some reason the the frame didn't focus").
+"""The latest look lands when his screen wakes (JJ, on his phone: "You didn't focus the
+frame." · "I had the screen off and for some reason the the frame didn't focus").
 
 A real server, the real CLI and a real headless page, with the page reaching the server through a relay on raw
 sockets so his network can really go away: every stream and the voice socket cut, new connections refused, then
@@ -17,7 +17,7 @@ itself: a second tab in front leaves both `visible`, and a frozen lifecycle stat
     K6  his close before the screen went off is kept; a later agent look opens it on its frame
     K7  a `say --show` while he is away: its clip plays when he is back and opens its frame
     K8  a `say --show` held with the orb off plays at orb-on, then the shell's quiet reload (a stale shell found
-        on return): the frame is still on screen after the reload (JJ 2026-11-13 15:12, on the laptop)
+        on return): the frame is still on screen after the reload (JJ, on the laptop)
     each: `canvas_view` says what the page shows, once he is back
 
 ISOLATED: its own COMMAND_BRIDGE_DIR, server on 8791 (never 8765), relay on 8796, token `probe`. Below-normal
@@ -34,6 +34,8 @@ import socket
 import sys
 import threading
 import time
+
+import browser_low
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import canvasstays as cs  # noqa: E402 — the same Rig and page as the canvas-stays harness
@@ -302,7 +304,7 @@ def k1(rig: cs.Rig, p: Phone, relay: Relay) -> None:
 
 
 def k1f(rig: cs.Rig, p: Phone, relay: Relay) -> None:
-    """JJ's two cases (12:19:31, 13:40:58): a `say --show` while the screen is off and the page still connected, so
+    """JJ's two cases: a `say --show` while the screen is off and the page still connected, so
     its clip plays there. Its look FLIES (`point --look` jumps, which is why K1 passes on main), fa to fi across the
     board. A hidden document draws no animation frame, so the flight's camera never moved, and the re-point on
     wake parked that stale camera."""
@@ -443,7 +445,7 @@ def orb(rig: cs.Rig, p: Phone, on: bool) -> None:
 
 
 def k8(rig: cs.Rig, p: Phone, relay: Relay) -> None:
-    """JJ, 2026-11-13 15:12:01, on the LAPTOP: "you didn't focus that frame". A `say --show` sent with his orb off
+    """JJ, on the LAPTOP: "you didn't focus that frame". A `say --show` sent with his orb off
     (13:51:15) was held; his orb came on at 15:11:06 and the clip played at 15:11:27; at 15:11:32 a new socket
     connected, most likely the shell's quiet reload of an update pushed at 14:45 and found stale when his tab came
     back (checkFresh), held while he was live and applied at the first quiet moment. The new page came up without
@@ -525,7 +527,7 @@ def main() -> int:
                     w.setframerate(48000)
                     w.writeframes(b"\x00\x00" * 48000 * 30)
                 launch.append(f"--use-file-for-fake-audio-capture={silent}")
-            browser = pw.chromium.launch(args=launch)
+            browser = browser_low.launch(pw, args=launch)
             for mode in (["tab", "app"] if args.mode == "both" else [args.mode]):
                 print(f"-- away as: {'a hidden tab (timers throttled)' if mode == 'tab' else 'the app in the background (timers paused)'}",
                       flush=True)

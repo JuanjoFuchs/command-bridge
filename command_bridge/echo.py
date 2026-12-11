@@ -1,6 +1,6 @@
 """The echo guard: drop a transcript that is an agent's own clip coming back through his microphone.
 
-JJ, 2026-09-30, on a desk mic (HyperX SoloCast) with a loud speaker (Jabra): *"sometimes when you
+JJ, on a desk mic (HyperX SoloCast) with a loud speaker (Jabra): *"sometimes when you
 speak it bleeds through my microphone"* · *"when I increase it, it definitely picks you up."* The
 logs showed it: at 12:33 two of dexter's own sentences were logged as his turns. Chrome's software
 echo canceller loses to the speaker at high volume, and current Chrome offers no OS canceller to

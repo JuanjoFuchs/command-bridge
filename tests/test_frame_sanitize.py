@@ -50,7 +50,7 @@ const root = { querySelectorAll: () => els };
 sanitizeFrame(root);
 console.log(JSON.stringify(els.map(e => ({ tag: e.localName, attrs: e.attrs, removed: e.removed }))));
 """
-    out = subprocess.run([_NODE, "-e", js], capture_output=True, text=True, check=True, timeout=20).stdout
+    out = subprocess.run([_NODE, "-e", js], capture_output=True, text=True, encoding="utf-8", check=True, timeout=20).stdout
     return json.loads(out)
 
 

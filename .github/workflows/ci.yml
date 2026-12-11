@@ -11,14 +11,14 @@ permissions:
 
 jobs:
   test:
-    # Three operating systems because the things that break here are OS-shaped: per-user
-    # directory conventions (LOCALAPPDATA vs XDG vs Application Support), path separators, and
-    # the SAPI backend which only exists on Windows. A Linux-only matrix would pass while the
-    # tool wrote its config to the wrong place on two thirds of installs.
+    # Both supported systems, because the things that break here are OS-shaped: per-user
+    # directory conventions (LOCALAPPDATA vs XDG), path separators, and the SAPI backend which
+    # only exists on Windows. A Linux-only matrix would pass while the tool wrote its config to
+    # the wrong place on every Windows install.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -47,7 +47,7 @@ jobs:
       #
       # In the matrix rather than in a job of its own, deliberately. It has to run on the CI FLOOR
       # (TC6, AC26): core dependencies only, no piper, no model, no microphone. A gate that needed
-      # the extras would be a gate nobody could run, and running it on all three operating systems
+      # the extras would be a gate nobody could run, and running it on both operating systems
       # is what keeps it that way. It starts and contacts no server (TC1) — every payload is built
       # in process.
       - name: The context saving still clears its floors

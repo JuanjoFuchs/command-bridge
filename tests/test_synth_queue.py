@@ -1,4 +1,4 @@
-"""Spec: the TTS synthesis queue (JJ, 2026-09-22, dev.jsonl turn 6259).
+"""Spec: the TTS synthesis queue (JJ, dev.jsonl turn 6259).
 
 Only ONE synthesis runs at a time, and when several are waiting the LIVE lane's clip goes first,
 regular before intent. Concurrent kokoro synthesis across six lanes was the measured CPU spike; this

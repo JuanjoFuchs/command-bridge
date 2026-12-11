@@ -241,14 +241,38 @@ that never closes is a tunnel that never answers. HF use 2000 ms measured from t
 is 1500 ms measured from END_OF_UTTERANCE_MS, so the total ceiling is 3.0 s — comfortably past
 where a real thought resumes and well short of feeling broken."""
 
+TURN_HOLD_WORDS = frozenset({"um", "uh", "and", "the", "to", "of", "a", "or", "but", "so", "because"})
+"""Words a thought does not end on. When the latest preview of the turn in flight ends on one, the EARLY exit is not
+taken however confident the turn model is: the turn goes on exactly as if that early ask had said "not finished".
+It reaches the normal end silence, where the model is asked again as for every turn the early ask did not close, and
+a "not finished" there may hold it up to TURN_MAX_WAIT_MS more, as today. Never longer than today's longest turn.
+
+A lone "So" cannot hold: the recognizer's hallucination list blanks a preview that is only "so", so there is no
+preview to read. A lone "Um" can.
+
+Why: most of his turns are closed by the early exit after 0.8 to 1.5 s of quiet, and the turns he had to repeat were
+closed mid-thought ("On number five", then the whole sentence again). A pause after "and" or "um" is him thinking,
+which the words heard so far can say without a model. Fillers and joining words only: a list that grows into nouns
+would hold turns that did end."""
+
 TURN_INCOMPLETE_DELAY_MS = 600
 """Extra silence required before asking again, after the model says 'not finished'. HF's default.
 
 Re-asking every audio chunk would run the model dozens of times per pause for an answer that
 cannot change that fast."""
 
-TURN_MIN_SILENCE_MS = 800
+TURN_MIN_SILENCE_MS = 1200
 """The floor below which NO amount of confidence closes a turn early.
+
+**RAISED 800 -> 1200 AS A TRIAL HE APPROVED (option 3 on the early-closes frame).** Most of his turns
+were closed by the early exit after 0.8 to 1.5 s of quiet, and the turns he had to repeat were closed mid-thought.
+Cost: up to 0.4 s more wait on most turns. With asks 600 ms apart (TURN_INCOMPLETE_DELAY_MS) the early exit can still
+fire once, between 1.2 s and the 1.5 s end silence, and only at an utterance's FIRST pause: the ask-rate limiter
+(`_last_asked_silence`) is not reset when he speaks again, so a later pause gets no early ask before 1.8 s, past the
+end silence. Left as it is on purpose: it errs toward waiting, and changing it during the trial would make the
+trial measure two things. Read the trial's numbers knowing it. Measured before and after by scripts/turn_closes.py (mid-thought
+closes per day, and the wait from his last speech to the close); the trial is judged on those numbers. The history
+below is the 800 it replaces.
 
 This is the guard on the half of the feature that carries the risk. Ending early on a confident
 'complete' is where most of the latency win is — and it is also exactly the failure that raising
@@ -297,17 +321,21 @@ disagreed about whether a microphone was exposed.
 `unread_turns`, not `error` or `busy`: convention 8 says an agent branches on the code, and the
 code has to name the CONDITION so the branch can be written before the condition is ever hit."""
 
+SAY_REFUSE_PHONE_NUMBERS = True
+"""Whether `say` refuses a phone-shaped number as it refuses an ID number (`speaks_id_number`, spoken_ids.py).
+Phone numbers go on the frame too, the lead ruled; one line switches it."""
+
 FRAME_REFUSAL_CODE = "frame_not_landing"
 """The slug `say` returns when it refuses because the frame it is about will not land on his screen:
 failed to render, text below `CANVAS_READABLE_PX` at the zoom `look` lands on, or a diagram the page
-never confirmed drawing. JJ, 2026-10-15: *"I think we should fix the tooling so that your say is
+never confirmed drawing. JJ: *"I think we should fix the tooling so that your say is
 refused if your frame doesn't render."* The CLI writes and branches on it; here beside its siblings."""
 
 SPEAKING_REFUSAL_CODE = "user_speaking"
 """The slug `say` returns when it refuses because he is speaking to that lane RIGHT NOW (spec 028
 FR1). The sibling of `UNREAD_REFUSAL_CODE`: that one covers a turn he finished and nobody read, this
 one the turn he has not finished yet. Together they are what lets an agent reply with ONE call —
-JJ, 2026-10-08: *"I think just the say command can reject immediately if I'm still speaking."*"""
+JJ: *"I think just the say command can reject immediately if I'm still speaking."*"""
 
 NEXT_WHY_RESEND_S = 6 * 3600.0
 """How long a `next_why` rationale stays "already sent" for one session, lane and branch (spec 061
@@ -495,12 +523,21 @@ EMPTY_AUDIO_KEEP clips, none older than EMPTY_AUDIO_DAYS — so a lost turn can 
 recognizer and diagnosed (2026-10-28). The 10-27 10:52 case could not be: the session WAV is rewritten
 on every server start. Local only, under the gitignored sessions dir, like every other recording here."""
 
-TURN_AUDIO_KEEP = 300
-TURN_AUDIO_DAYS = 7
-"""With COMMAND_BRIDGE_KEEP_TURN_AUDIO on, each ADDRESSED turn keeps its audio as
-`sessions/<session>.turn-audio/<turn id>.wav`: the newest TURN_AUDIO_KEEP, none older than TURN_AUDIO_DAYS
-(~40 MB at about 4 s a turn). So his corrections of a mishearing ("I said Antares") can be replayed and scored
+TURN_AUDIO_KEEP = 10_000
+TURN_AUDIO_DAYS = 14
+"""With COMMAND_BRIDGE_KEEP_TURN_AUDIO on (the default), each of HIS turns (server._his_turn: addressed, not a guest,
+not a stranger's voice) keeps its audio as `sessions/<session>.turn-audio/<turn id>.wav`, rolling: nothing older than
+TURN_AUDIO_DAYS, pruned on each kept turn and by the upkeep (TURN_AUDIO_UPKEEP_S). Days are the rule: he says about 400 turns a day, so a count of a few hundred would keep
+less than a day. TURN_AUDIO_KEEP is only a ceiling against a runaway (about 1.3 GB at 4 s a turn); `status` reports
+the store's size (`turn_audio`) so its growth is watched rather than guessed. So his corrections of a mishearing ("I said Antares") can be replayed and scored
 (lyra, 2026-11-12); the session WAV is rewritten on every server start. Local only, like .empty/."""
+
+TURN_AUDIO_UPKEEP_S = 60.0
+TURN_AUDIO_PRUNE_S = 3600.0
+"""The turn-audio upkeep (server._turn_audio_upkeep_loop), from start and then every TURN_AUDIO_UPKEEP_S: with keeping
+switched off, every session's store is deleted, so a `config set ... 0` leaves none of his voice on disk within a
+minute; with it on, the stores are pruned past TURN_AUDIO_DAYS every TURN_AUDIO_PRUNE_S, so a server up for days keeps
+nothing older, a quiet day included (pruning only on a kept turn and at start did not)."""
 
 MIN_UTTERANCE_MS = 500
 """Discard anything shorter. Rejects coughs, clicks, and door slams that clear the energy gate
@@ -510,8 +547,8 @@ MUTE_CMD_MAX_S = 5.0
 """While muted, the most speech that is even LOOKED at for "hey <lane> unmute" (spec 064), from his first
 sound to his last. The phrase takes about 1-3 s with a pause after the name; anything longer is a side
 conversation, dropped without the recogniser running. The silence that ends the utterance doesn't count:
-when it did, anything over about 1.8 s of speech was dropped (JJ, 2026-11-09: "I said it multiple times").
-5 s, up from 3.5, leaves room for a slow or repeated phrase (JJ, 2026-11-14 11:39:14: "I agree.")."""
+when it did, anything over about 1.8 s of speech was dropped (JJ: "I said it multiple times").
+5 s, up from 3.5, leaves room for a slow or repeated phrase (JJ: "I agree.")."""
 
 SPEECH_CONFIRM_MS = 300
 """Voiced audio an open utterance must hold before anything treats him as SPEAKING — the `say`
@@ -548,7 +585,7 @@ which came to 0.8-6.7 s by kind of noise and 50 s for a tap a second, and which 
 pause (2.6 s over clanks, 3.0 s over a fan)."""
 
 VOICE_CLOSE = True
-"""UNDER NOISE, HIS TURN CLOSES WHEN HIS VOICE STOPS (JJ, 2026-11-08 19:17: "yes, that's okay, let's try it").
+"""UNDER NOISE, HIS TURN CLOSES WHEN HIS VOICE STOPS (JJ: "yes, that's okay, let's try it").
 VOICE_CHECK_HOLD_MS after his last voiced window, while noise still holds the utterance open. A quiet room never
 gets here: its silence closes the turn first. A longer pause over noise splits the turn and loses no words; the
 rule it replaced held his words for as long as the noise lasted, 69 s under a tool tap every second.
@@ -571,7 +608,7 @@ up bad words from from time to time when I'm silent"*). Replayed over 2,314 turn
 (10-30), through the real WakeGate and should_address: four turns change, all window grants, and no later
 turn loses its window. "Oh shit." 0.156, "One day. Yeah." 0.189 (right after a `not-owner:0.05` turn on the
 phone: someone else in the room), "Mm-mm-mm-hmm." 0.198 and a garbled line of someone else's speech, also
-0.198. Clear words start near 0.30, and the two turns at 0.20-0.30 ("Uh", "Or") stay addressed."""
+not." 0.198. Clear words start near 0.30, and the two turns at 0.20-0.30 ("Uh", "Or") stay addressed."""
 
 INITIAL_GRACE_MS = 1000
 """Grace period after the session opens before end-of-utterance logic can fire, so the very
@@ -605,7 +642,7 @@ SHUTDOWN_SPEECH_WAIT_S = 120.0
 """A shutdown or restart WAITS FOR HIM TO FINISH: until the segmenter has heard no speech and no
 utterance is open for `SHUTDOWN_QUIET_S`, capped at `SHUTDOWN_SPEECH_WAIT_S`.
 
-JJ, 2026-10-05, to rigel: *"I was giving a long turn of speech and Magnus restarted the server so
+JJ, to rigel: *"I was giving a long turn of speech and Magnus restarted the server so
 that whole thing was lost."* The graceful drain already waited for an utterance in TRANSCRIPTION;
 one he was still SPEAKING was killed with the process. The quiet period is a pause long enough to be
 the end of a sentence; the cap stops a noisy room from holding a restart hostage forever. Uses the
@@ -726,35 +763,7 @@ Shortening the pause was an over-correction shipped in the same edit as the clip
 neither of us could attribute the improvement, and it made pacing worse on its own. When the only
 instrument is a person's ear, change one thing at a time."""
 
-LANE_HELD_MAX_AGE_S = 28800.0
-"""How long an OFF-LANE reply waits for him to come back to that agent. Eight hours — a working day.
-
-🔴 **Raised to hours by JJ, 2026-09-14:** *"I'm wondering whether or not these things should expire,
-because so far we haven't seen a use case in which after expiration you successfully reissued them
-without me prompting it."* Expiry was net-negative: the re-issue path (`lane_expired` surfaced to the
-agent) does not fire reliably on its own, so a clip that expires is simply LOST until he notices and
-asks — worse than never expiring. He parks a lane deliberately and intends to return, so the reply
-should still be there when he does, however long that takes within a day. The **count cap
-(`UNDELIVERED_MAX` = 8)** remains the stale-stack safety — at most the last 8 held clips replay — and
-each flushed clip announces how long it waited, so an old one reads as old rather than as slow. This
-matches `WATCH_DISCONNECTED_MAX_S` (also 8h): the wait for him to come back is one duration.
-
-🔴 **Earlier — set to 30 min by JJ, 2026-08-26, after losing replies to a ten-minute bound:** *"But
-why are replies expiring after ten minutes? I haven't made that call."* · *"I think 10 minutes is too
-short. I think we should make it 30 minutes."* Thirty proved still too short (a 45-minute absence lost
-a report on 2026-09-14), so it is now the working-day bound above.
-
-**And it is a SEPARATE number from `UNDELIVERED_MAX_AGE_S` on purpose**, because the two situations
-are not the same one:
-
-* `undelivered` — **nobody is listening at all.** The phone is gone, and the risk the bound exists
-  for is real: come back after an hour and be read a stack of answers to questions you stopped
-  caring about.
-* `lane_held` — **he IS listening, to somebody else.** He parked this agent deliberately and
-  intends to return. Ten minutes is shorter than a single conversation with another lane, which is
-  how a reply he was still expecting evaporated.
-
-Reusing one constant for both made the second inherit a bound argued for the first."""
+# (LANE_HELD_MAX_AGE_S, the held clips' age bound, is retired: no clip expires any more. See UNDELIVERED_MAX.)
 
 IDLE_MIN_S = 5.0
 """The shortest silence `watch --idle` will wake on (spec 024 FR1). Below this the wake lands inside
@@ -762,35 +771,46 @@ his ordinary pause between sentences or while he is still taking in the clip, wh
 rather than a nudge (a pause is not an invitation to speak)."""
 
 IDLE_RECOMMENDED_S = 15.0
-"""The value `describe` recommends for a liaison lane (spec 024 KD5, agreed with JJ 2026-10-08). Not a
+"""The value `describe` recommends for a liaison lane (spec 024 KD5, agreed with JJ). Not a
 default: `--idle` always names its seconds, so a watch's behaviour reads off its own command line."""
 
-# ------------------------------------------------------------------ agent state (optional file)
+# ------------------------------------------------------------------ agent state (TNI spec 002 FR11, FR12)
 #
-# Whether an agent is working, idle, waiting or delegating can come from a JSON file another program
-# writes (`agent_state.py` documents the format); `/fleet/state`, the page's cards and the lead alerts
-# read it. Without it they say the state is unavailable, and the rest of Command Bridge works as before.
+# Whether an agent is working, idle, waiting or delegating is no longer decided here. The standalone
+# gatherer (`tni-agents`, in the Tokens Not Included repo) owns that rule and writes it to one file;
+# `/fleet/state`, the page's cards and the lead alerts read the file (`agent_state.py`). JJ:
+# "I would like Command Bridge to also leverage that agent state file."
 
 AGENT_STATE_STALE_S = 10.0
-"""A document older than this is no agent state at all: the writer stamps it about once a second, so a
-file this old means it has stopped. Readers say "unavailable" rather than derive their own."""
+"""A document older than this is no agent state at all: the gatherer writes about once a second, so a
+file this old means it has stopped. Readers say "unavailable" rather than derive their own (FR12), the
+same 10 s TNI's server uses."""
 
 AGENT_STATE_READ_RETRIES = 5
 AGENT_STATE_RETRY_S = 0.002
-"""Windows refuses an open while the writer's rename replaces the file (delete-pending, measured 1 to
-21 refusals per 1,000 reads under load, never a torn file). A few 2 ms retries keep that from reading
-as "unavailable"."""
+"""Windows refuses an open while the gatherer's rename replaces the file (delete-pending, measured 1 to
+21 refusals per 1,000 reads under load, never a torn file: spec 002 stage 1). A few 2 ms retries keep
+that from reading as "unavailable"."""
 
+AGENT_STATE_CHECK_S = 5.0
+"""How often a serving Command Bridge looks at the file itself, whether or not anything reads it. Found
+in stage 5's AC18 run: a server started 2 s after the gatherer died saw a still-fresh file, and with no
+page and no lead alerts nothing read it again, so the gatherer stayed down until a `/fleet/state`."""
 
-def agent_state_file() -> str:
-    """The optional agent-state file: `COMMAND_BRIDGE_AGENT_STATE_FILE`, else `~/.agent-state/agents.json`."""
-    set_ = _env("COMMAND_BRIDGE_AGENT_STATE_FILE").strip()
-    return os.path.expanduser(set_) if set_ else os.path.join(os.path.expanduser("~"), ".agent-state", "agents.json")
+AGENT_STATE_RESTART_S = 15.0
+"""At most one start of the gatherer per this many seconds while the file is missing or stale. The
+gatherer's first document waits for herdr and Command Bridge, and a second start exits at once, so a
+start per 2 s broadcast would only spawn processes that quit."""
+
+DEFAULT_TNI_AGENTS_JS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                                     "tokens-not-included", "dist", "agents.js")
+"""The gatherer in a Tokens Not Included checkout beside this one; run with `node`. Elsewhere,
+`tni-agents` on PATH (TNI's npm package), or `COMMAND_BRIDGE_AGENTS_CMD`."""
 
 FLEET_RETAIN_TURNS = 50
 """Repo canvas (spec 051): a repo file dot stays while it was touched within his last this-many
 ADDRESSED turns (any lane) — or within FLEET_RETAIN_MIN_S, whichever reaches further back. Counted in
-HIS turns, not hours, so a quiet evening never wipes the board (JJ, 2026-10-14: "instead of being
+HIS turns, not hours, so a quiet evening never wipes the board (JJ: "instead of being
 fixed time, it should be amount of turns from me"). 50 measured that day: 96 of 385 dots, ~27 min
 at a busy pace. Applies to the sunflower and the tree alike (JJ: "I would expect that rule to apply
 to either")."""
@@ -816,8 +836,8 @@ STATUS_STREAM_READ_TIMEOUT_S = 12.0
 """How long `watch` waits on a silent stream before treating it as dead: past two keepalives."""
 
 WATCH_OUTAGE_POLL_S = 0.5
-"""A `watch` riding through a server outage looks for the server again this often. JJ, 2026-10-27
-15:47: *"I don't know if a graceful restart should resolve the watches from all the agents. What
+"""A `watch` riding through a server outage looks for the server again this often. JJ:
+*"I don't know if a graceful restart should resolve the watches from all the agents. What
 would be the reason behind that?"* — there was none: every agent woke, spent a turn and re-armed the
 same watch. So the watch waits out the restart itself. Half a second is invisible against a restart
 (stop+serve, seconds) and costs one refused loopback connect per tick while the port is closed."""
@@ -883,6 +903,9 @@ STALL_READ_NET_S = 300.0
 LIAISON_ALERT_TICK_S = 15.0
 """How often the server checks the workers under each lead for spec 058's alerts. The thresholds are
 minutes, so 15 s of lateness is invisible; each check costs one `herdr pane read` per worker."""
+ALERT_BOARD_FRESH_S = 3.0
+"""The alert tick takes the workers' board rows from the last lane_activity push when it is at most this old (the
+push runs every FLEET_REFRESH_S, 2 s), rather than building the board a second time; older, it builds as before."""
 
 LIAISON_ALERTS_MAX = 20
 """Most alerts held for one lead (spec 058 FR5), oldest dropped: a lead away for an afternoon gets
@@ -890,10 +913,10 @@ the recent picture, not a backlog of every episode."""
 
 RESUME_MAX_LINES = 40
 """The most lines a worker's resume point (`_status.md` in its lane folder) may hold and still pass the teardown gate,
-the same cap the lane launcher's teardown (`-Remove`) enforces. JJ, 2026-11-17 13:47-13:52: *"I agree with the forty lines
+the same cap the lane launcher's teardown (`-Remove`) enforces. JJ: *"I agree with the forty lines
 and moving the history to another file"*. The idle and teardown alerts report the gate's verdict so the lead asks
-for a rewrite before tearing a worker down (JJ, 15:18:23: *"how are you going to make sure that the feedback is
-immediate for both agents?"* · 15:19:20: *"Yes, that's okay."*)."""
+for a rewrite before tearing a worker down (JJ: *"how are you going to make sure that the feedback is
+immediate for both agents?"* · *"Yes, that's okay."*)."""
 
 LIAISON_IDLE_S_DEFAULT = 600.0
 """Spec 058: a worker idle this long is reported to its lead (`worker_idle`, or `teardown_ready` when
@@ -906,17 +929,44 @@ Shorter than idle: a blocked worker is waiting on someone, which is the lead's t
 
 LIAISON_STALL_S_DEFAULT = 90.0
 """Spec 058: an API / connection error left on a worker's screen this long is reported as a stall.
-Long enough for Claude Code's own retries to finish first (JJ, 2026-10-16, of dexter: "it says API
+Long enough for Claude Code's own retries to finish first (JJ, of dexter: "it says API
 error connection loss mid response. So it might need some nudging")."""
 
 LIAISON_HANG_S_DEFAULT = 900.0
 """The hang alarm (`lane_hung`, alerts.py): a lane the agent-state file calls working whose session log, and
-its sub-agents' logs, haven't grown this long. Fifteen minutes, JJ's number (2026-11-13 17:09-17:10, via
+its sub-agents' logs, haven't grown this long. Fifteen minutes, JJ's number (via
 magnus). A foreground call can't reach it: the harness caps a Bash or PowerShell call at 10 minutes."""
 
 LIAISON_HANG_JOB_S_DEFAULT = 3600.0
 """The same, for a lane with a background job of its own running: a long test run or render is quiet by
 design, so an hour; a hung job is still a hang (vela, 2026-11-13 17:32)."""
+
+FLEET_DIGEST_S_DEFAULT = 900.0
+"""Spec 068: how often each lead gets one digest of the lanes under it, state against open asks. Fifteen minutes,
+JJ's number ("every I don't know fifteen minutes thirty minutes"; vela: "15 min, his
+number"). 0 turns the digest off."""
+
+FLEET_UNASKED_S_DEFAULT = 1800.0
+"""Spec 068: a worker working this long with no open ask in todo or doing is flagged `busy_without_ask` (vela,
+"Yes, busy_without_ask at 30 min")."""
+
+FLEET_RENAG_N_DEFAULT = 2
+"""Spec 068 FR6: a flag carried this many digests in a row wakes the lead again; in between it rides the next exit.
+Two, so a flag nobody acted on comes back every 30 minutes, not every 15 (058 found a lead woken 662 times in a week
+for nothing)."""
+
+ASKS_TIMEOUT_S_DEFAULT = 20.0
+"""Spec 068 FR4: how long the digest waits on COMMAND_BRIDGE_ASKS_CMD (one such command took ~5 s)."""
+
+JOB_IDLE_CPU_S = 5.0
+"""...unless every job of the lane's is found (jobcpu.py) and its process tree used less CPU than this over the
+whole of LIAISON_HANG_S: then it is a hang at the normal 15 minutes, not an hour. A test run or a render burns far more;
+a script blocked on a wait (the 40-minute hang) burns ~0 (vela: "5 CPU-seconds over 15 min is
+fine; make it a named constant")."""
+
+JOB_MATCH_SLACK_S = 2.0
+"""How far a job's process may be created from its call's start (TNI's `t`) and still be that job's (jobcpu.match):
+the harness starts the shell at once; a wider window only lets more strangers in, and two matches judge nothing."""
 
 LIAISON_QUIET_S_DEFAULT = 60.0
 """Spec 058 FR7: a lead's watch with no `--idle` wakes once when he has been quiet this long after the
@@ -955,7 +1005,7 @@ def canvas_frame_max_age_s() -> float:
 
 CONTEXT_WARN_PCT_DEFAULT = 80.0
 CONTEXT_FULL_PCT_DEFAULT = 92.0
-"""Where an agent card's context-window bar turns amber, then red (JJ, 2026-10-16: "I need to see in each
+"""Where an agent card's context-window bar turns amber, then red (JJ: "I need to see in each
 agent's context window"). Settings, not literals, so he can move them (vela, 2026-11-13)."""
 
 
@@ -987,7 +1037,7 @@ def context_windows() -> dict[str, int]:
 ATTENTION_WARN_MIN_DEFAULT = 30.0
 ATTENTION_STARVED_MIN_DEFAULT = 90.0
 """Minutes since his last word with an agent (an addressed turn, or a clip of its that played to him) before
-its card shows the attention-starvation cue, then its stronger form (JJ, 2026-09-22: "an indicator ... that
+its card shows the attention-starvation cue, then its stronger form (JJ: "an indicator ... that
 shows when I haven't given attention to an agent in quite a while"). Starting guesses; he tunes them."""
 
 
@@ -1019,16 +1069,64 @@ def liaison_hang_job_s() -> float:
     return _env_seconds("COMMAND_BRIDGE_LIAISON_HANG_JOB_S", LIAISON_HANG_JOB_S_DEFAULT)
 
 
+def fleet_digest_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_FLEET_DIGEST_S", FLEET_DIGEST_S_DEFAULT)
+
+
+def deaf_s() -> float:
+    """How long a lane's oldest brief may wait, with no watch, before the lane is deaf (deaf.py)."""
+    return _env_seconds("COMMAND_BRIDGE_DEAF_S", 120.0)
+
+
+def deaf_alert_on() -> bool:
+    """A deaf lane's lead is told (COMMAND_BRIDGE_DEAF_ALERT=0 turns it off)."""
+    return (_env("COMMAND_BRIDGE_DEAF_ALERT") or "").strip() != "0"
+
+
+def deaf_nudge_on() -> bool:
+    """A deaf lane idle at an empty prompt gets one line typed in (COMMAND_BRIDGE_DEAF_NUDGE=0 turns it off)."""
+    return (_env("COMMAND_BRIDGE_DEAF_NUDGE") or "").strip() != "0"
+
+
+def fleet_unasked_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_FLEET_UNASKED_S", FLEET_UNASKED_S_DEFAULT)
+
+
+def fleet_renag_n() -> int:
+    try:
+        return max(1, int(_env("COMMAND_BRIDGE_FLEET_RENAG_N") or FLEET_RENAG_N_DEFAULT))
+    except ValueError:
+        return FLEET_RENAG_N_DEFAULT
+
+
+def asks_timeout_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_ASKS_TIMEOUT_S", ASKS_TIMEOUT_S_DEFAULT)
+
+
+def asks_argv() -> list[str]:
+    """COMMAND_BRIDGE_ASKS_CMD as argv (spec 068 FR4): the command that prints the open asks. It points at his live
+    data, so an isolated run ignores a value the settings file applied (`_live_setting`)."""
+    return _argv_of(_live_setting("COMMAND_BRIDGE_ASKS_CMD").strip())
+
+
 def liaison_quiet_s() -> float:
     return _env_seconds("COMMAND_BRIDGE_LIAISON_QUIET_S", LIAISON_QUIET_S_DEFAULT)
 
 RECEIPT_MARGIN_S = 8.0
 """A clip sent to his page is AWAITING its receipt until `played` / `clip_played` arrives. Past the moment it could
 have finished (its length, after whatever was on the air before it) plus this margin with no receipt, it goes back
-on its lane's hold as unheard (server._return_overdue; mizar's G2, JJ 2026-11-15 18:56:52 "I didn't hear this last
+on its lane's hold as unheard (server._return_overdue; mizar's G2, JJ "I didn't hear this last
 turn"). Generous on purpose: returning a clip he DID hear makes him hear it twice."""
 RECEIPT_SWEEP_S = 2.0
 """How often the serve looks for clips past their receipt deadline."""
+BARGE_UNHEARD_FATE = "cut"
+"""The fate of a clip he barged over that draws no receipt by its deadline (server._barged_unheard): "cut" retires it
+as cut with nothing heard and tells its agent; "return" puts it back on its lane's hold unheard, like any clip with no
+receipt. Ruled "cut", so the agent answers what he has said since and re-says only what still
+matters; a barge usually means he is redirecting."""
+LIVE_SCHEDULE_TICK_S = 30.0
+"""How often the serve looks for a live frame action that is due on its schedule (a manifest's `every_s`, never under
+live.EVERY_MIN_S). A run waits at most this long past its due time; each look lists the lane folders, nothing more."""
 HELLO_FLUSH_BOUND_S = 3.0
 """A new socket gets what was said while nobody listened on its `hello`, after the `hello_ack` that carries the
 channel (server._connect_flush; vela 2026-11-18 10:04): an app adopts the channel from that ack, and one still reading
@@ -1036,27 +1134,15 @@ closed drops audio with no receipt. A client that never sends `hello` (an older 
 instead, stamped `undelivered_flush_no_hello`. Both shipped clients send it the moment the socket opens, so this is
 only the bound for one that doesn't; short, because until it fires his replies wait."""
 UNDELIVERED_MAX = 8
-UNDELIVERED_MAX_AGE_S = LANE_HELD_MAX_AGE_S
-"""How many replies to hold for a disconnected phone, and for how long.
+"""How many clips a lane may have waiting before its reminder calls the queue long and asks the agent to thin it
+(`alerts.clips_waiting`), and how many notices each per-lane record keeps. It no longer drops a clip.
 
-🔴 **Raised from ten minutes to the working-day bound by JJ, 2026-09-29**, after both of an agent's
-morning clips — said before any page had connected — never played: *"we don't need a connected page
-for clips to be held, right? Now we can hold them in the server … and they can survive restarts or
-toggles."* The ten-minute bound was making agents RE-SAY what they had already said, because the
-voice rules had to tell them an undelivered clip was lost. The same reasoning that moved
-`LANE_HELD_MAX_AGE_S` to eight hours applies here: an expired clip is simply lost until he asks, and
-the re-issue it forces is the duplicate he hears. The count cap (`UNDELIVERED_MAX`) stays the
-stale-stack safety, and every flushed clip announces how long it waited.
-
-*Superseded reasoning, kept for the record:*
-
-Bounded on BOTH axes deliberately. Unbounded, the fix is worse than the bug: you put the phone
-down for an hour, come back, and get read a stack of stale answers to questions you have stopped
-caring about — and each one costs real seconds you cannot skim past.
-
-Ten minutes and eight clips covers the case this exists for (the screen locks, a call comes in, a
-tab gets backgrounded) without covering "I left". Past that the right behaviour is to ask again,
-because by then the question probably changed."""
+🔴 **NO CLIP EXPIRES ANY MORE, BY AGE OR BY COUNT** (JJ: *"I don't want a expiration. I want you
+To you know get a reminder and have the ability to edit the queueed up turns"*). The age bounds `LANE_HELD_MAX_AGE_S`
+and `UNDELIVERED_MAX_AGE_S` (10 min, then 30, then 8 h) and this count cap all dropped clips,
+the undelivered queue silently. What replaced them: a clip that waited COMMAND_BRIDGE_CLIP_STALE_S holds for review when
+he is back instead of starting into him, and a reminder every COMMAND_BRIDGE_CLIP_REMIND_S (`clip_stale_s`,
+`clip_remind_s`). Their history is in git and in specs/voice-tunnel/021."""
 
 PEAK_CEILING = 0.89
 """Synthesized audio is scaled to this peak before it is sent.
@@ -1124,7 +1210,7 @@ run together and a spoken list stops being parseable."""
 
 def effective_pause(pause: float, speed: float) -> float:
     """The silence actually put between sentences: the stored pause is the gap at NATIVE pace
-    (1.0x), and it shrinks with the speed. JJ, 2026-10-09, at 1.6: the gaps "should shrink
+    (1.0x), and it shrinks with the speed. JJ, at 1.6: the gaps "should shrink
     proportionally to the speed you are applying." Never below PAUSE_FLOOR_S — unless the stored
     pause is itself smaller, which is his explicit choice (0 means no gap at all)."""
     pause = max(0.0, float(pause))
@@ -1148,7 +1234,7 @@ CONSONANT_BOOST = 0.0
 
 **Defaults to OFF because it failed its own listening test**, and the reason is worth keeping:
 companding raises everything quiet, and a TTS model's noise floor is quiet. Lifting consonants
-lifted the hiss with them. JJ, 2026-08-14, at strength 0.6: *"the voice sounds weird... as if it's
+lifted the hiss with them. JJ, at strength 0.6: *"the voice sounds weird... as if it's
 coming through an old speaker that has white noise in it"* — and the consonants he was still
 missing did not come back. The idea addresses a real measured problem (see `tts._articulate`) and
 may be salvageable with a band-limited or gated version that only lifts 2-8 kHz during transients,
@@ -1223,7 +1309,7 @@ DEFAULT_SESSION = "main"
 """The session every call goes to when it names none (spec 059 FR5/FR8).
 
 ONE place, because the name used to be a `"dev"` literal in ~30 argparse defaults, the server, the
-canvas and the audit trail, and a rename had to find every one. JJ, 2026-10-21: *"instead of dev I
+canvas and the audit trail, and a rename had to find every one. JJ: *"instead of dev I
 would like to call it main."* Read it from here (or through `store.resolve_session`), never retype it."""
 
 SESSION_ALIASES = {"dev": DEFAULT_SESSION}
@@ -1267,7 +1353,7 @@ CANVAS_READABLE_PX = 10.0
 
 Lowered 12 → 10 on 2026-10-19: during the chief-of-staff hero recording the gate refused frames at
 10.2, 10.7 and 11.8 px that JJ read fine on his phone, costing magnus and orion several redraw rounds
-on camera. JJ, 15:59-16:00: *"I think the canvas was rejecting your edits because of the font size.
+on camera. JJ: *"I think the canvas was rejecting your edits because of the font size.
 On the phone, we might need to tweak that because I could read fine. The extra iterations were not
 necessary."* · *"It rendered like three paragraphs, and that was perfect ... But then it rewrote it
 again because I guess the tool told it it was unreadable. But that's not true. I could read it."*
@@ -1286,6 +1372,39 @@ Calibrated with `scripts/fontfit.py`: a dense 1600x1200 frame with 14 px labels 
 (comfortable). 12 sits in the wide gap between those clusters. It is a rendering floor like
 page.py's `READABLE` contain threshold — a plain constant, not a `COMMAND_BRIDGE_*` per-run knob,
 so it is not in `SETTINGS`."""
+
+CANVAS_TALL_X = 2.0
+"""How many canvas heights a frame may be when its width fills the canvas, before it is `too_tall`.
+
+A frame he calls too tall is a rule he set, not a taste. His page measures `tall_x =
+(frame h / frame w) / (canvas h / canvas w)`: 1.0 is a frame the canvas's own shape. A frame much taller
+fails both ways the camera can land on it: contain-fit shrinks a column of pictures to a strip, and
+width-fit turns a document into scrolling. The column of twelve pictures he called out measured about 6.
+2.0 is twice the canvas's shape. It refuses a say that shows the frame, like `too_small`, for every
+drawing kind (html, svg, mermaid, vega, anim, live). It is advice only for a document he scrolls from the
+top (markdown, text) and for a picture, whose shape is the picture's, except a markdown frame that is
+mostly pictures, over `CANVAS_TALL_IMAGE_SHARE` of its height: that is a gallery in a column, the very
+kind of frame he called too tall, and it is refused. A plain constant like `CANVAS_READABLE_PX`, not a
+per-run knob."""
+
+CANVAS_TALL_IMAGE_SHARE = 0.5
+"""How much of a tall markdown frame's height may be pictures before it is refused like a drawing.
+
+A markdown frame is a document he reads from the top, so `too_tall` is only advice for it, unless it is mostly
+pictures: then it is a gallery stacked in a column, which is exactly what he called too tall (that frame was
+markdown, twelve pictures under headings). His page measures
+`image_share`, the union of the pictures' vertical spans over the frame's height. 0.5 is "mostly", taken
+literally: more than half the height is pictures. A text email with a header picture sits well under it, the
+a product gallery well over (headings are a few lines against twelve square pictures)."""
+
+CANVAS_CONTRAST_MIN = 4.5
+"""The lowest contrast ratio (WCAG 2) a frame's text may have against what is behind it before `low_contrast`.
+
+Black text over a black background, on a frame drawn for the other theme, is a frame he cannot read. His
+page measures each text element's colour against the colour actually painted behind it, in the theme
+it is showing, and reports the worst. 4.5 to 1 is WCAG's floor for body text; the frame he called out was about 1 to 1. Text over a picture or a gradient is
+not judged (unmeasured, never a pass). It refuses a say that shows the frame, like `too_small`. A plain
+constant, not a per-run knob."""
 
 CANVAS_REPACK_GAP_PX = 4000
 """An empty vertical band wider than this between a lane's pinned frames re-packs the lane by itself.
@@ -1310,6 +1429,14 @@ last `/events` stream also ends it, found at that stream's next keep-alive write
 being reset is NOT proven to end sooner: a write can still be acknowledged by a relay in between, and then
 it is this backstop that ends it (mizar, 2026-11-10)."""
 
+LOOK_ANSWER_GRACE_S = 2.0
+"""How long an agent's camera move (`point --look`, `look`, `say --show`) may go with no word from the page he is
+on before `canvas_view` names it `not_landed`. A live page answers a look the moment it arrives (framed, parked
+while hidden, waiting for its frame, another lane): the log measured 0-16 ms of page time, plus the network.
+JJ, the Android app minimized: *"I had command bridge minimized and the frame didn't move."*
+The look went to a page that could not run it, the server had the proof (no answer), and `canvas_view` kept
+the last frame the page had reported for up to PAGE_VIEW_STALE_S, so the agent read the move as done."""
+
 CANVAS_SAY_GATE_S = 180.0
 """How long after a frame is SHOWN (`point`ed or `look`ed at) a `say` on that lane
 is gated on it landing. Long enough to cover the explanation that follows a draw; short enough that a
@@ -1326,7 +1453,7 @@ CANVAS_POINT_FILE_WAIT_S = 1.0
 """How long a `point` / `look` at a frame whose FILE is in the lane folder, but which the watcher has not
 ingested yet, keeps trying to register it before answering. The point ingests the file itself, so this
 only covers a file still being written (zero bytes, or bytes that do not decode yet) or the watcher
-mid-ingest on its own thread. JJ, 2026-10-23: `canvas copy` then an immediate `point --look` beat the
+mid-ingest on its own thread. JJ: `canvas copy` then an immediate `point --look` beat the
 watcher's poll + settle, the page had no such frame, and he was left on one from two hours before."""
 
 CANVAS_FILE_HASHED_CACHE = "private, max-age=31536000, immutable"
@@ -1341,14 +1468,51 @@ documents opens a 5000px hole on one delete, and that is still a normal hole, no
 
 CANVAS_FRAME_MAX_AGE_H_DEFAULT = 24.0
 """A frame whose file was last edited (or which was last shown) more than this many hours ago is not sent to the
-canvas page. JJ, 2026-11-06 10:42: "we should filter out frames that are older than twenty-four hours and not render
+canvas page. JJ: "we should filter out frames that are older than twenty-four hours and not render
 them." The page held all 1,344 files of every lane, 62,000 DOM nodes and 215 MB of heap, and his long-open page sat
 at "Nothing drawn yet" until a full refresh; 1,235 of those files were over a day old. See `canvas_frame_max_age_s`."""
+
+CANVAS_EDIT_MAX_BYTES = 400_000
+"""The largest markdown frame he may save from the canvas editor (canvas.server.edit_frame): far above any note, and a
+bound on what one page request can make the server write. The request carries this text AND the text the editor
+started from, so two of these stay under aiohttp's default 1 MiB body."""
 
 CANVAS_FRAME_SWEEP_S = 15.0
 """How often the canvas watcher looks for frames that have crossed that line, so one drops off an open page without
 a reload. Every frame of the session is two dict reads, about a millisecond at 1,344 frames, and nothing needs the
 drop to be prompter than this: it only ever removes what nobody has touched for a day."""
+
+TYPED_TURN_MAX_CHARS = 4000
+"""The longest line he may type on his page as a turn (server `_on_typed`). A long spoken turn is about 1,500
+characters, so this is room for a pasted paragraph or an error message, and a bound on what one socket message can
+append to the turn log. A longer line is refused whole, never cut: a turn that silently lost its end would read to
+the agent as everything he wrote."""
+
+TYPED_DUPLICATE_S = 6.0
+"""An identical typed line from the same socket within this long of the last one is the same line sent again, not a
+new turn (server `_on_typed`): it is answered with the first turn's ack and logged as a dropped duplicate. It is the
+page's own wait for an answer (index.html TYPED_CONFIRM_MS): inside it his box still reads "Sending…" with his words
+in it, so a second send is a resend; past it the box says "Not confirmed. Send again?", and a send after that is his
+choice. One typed line over a slow tailscale path became four turns, the last three 3.75 s after the first.
+
+Only for a double press: a line sent again unconfirmed keeps its ref, and the ref is what makes it the same send on
+any socket and at any delay (`TYPED_REFS_KEPT`). The same text with a new ref later is a new turn."""
+
+TYPED_REFS_KEPT = 50
+"""How many of a page's typed sends the server remembers by ref, to answer one sent again after a reconnect with its
+first turn. A page numbers its lines from 1 per load and a reconnect keeps the instance, so fifty covers any session
+he types in, and the memory stays bounded."""
+
+TYPED_MOVES_LANE = False
+"""Does a typed line that opens on "hey <lane>" move him to that lane, as the spoken one does? False: a typed line
+always lands on the lane he is on, name and all, and nothing moves; he is looking at the page while he types, so the
+lane he sees is the lane he means. True: the typed line is routed exactly as speech is (`lanes.resolve`): an exact
+name switches and takes the line with it, a bare name moves him and asks nobody, a bare near miss is refused."""
+
+TYPED_WHILE_MUTED_OR_OFF = True
+"""Is a typed line taken while he is muted, or with the orb off? True, his call: typing goes through regardless, since
+it is not audio and the room cannot type; neither switch is changed by it, so mute and the orb still mean "nothing
+of my voice reaches an agent". False would refuse it with the reason (`muted`, `orb_off`)."""
 
 # --------------------------------------------------------------- env overrides
 
@@ -1370,6 +1534,35 @@ def home_dir() -> str:
     and the individual variables still win over it so a single override stays possible.
     """
     return _env("COMMAND_BRIDGE_HOME")
+
+
+def _process_set(name: str) -> bool:
+    """`name` is set by this process's own environment, not applied from the settings file (`_LOAD_REPORT`)."""
+    return bool(os.environ.get(name, "").strip()) and name not in (_LOAD_REPORT.get("applied") or [])
+
+
+def isolated() -> bool:
+    """A SCRATCH serve or command: `COMMAND_BRIDGE_DIR` given by the process (never by `.env`) and pointing away from
+    the real session dir, as every page harness and isolated probe does.
+
+    🔴 A RIG NEVER READS HIS REAL DATA (vela, after the probe: an isolated serve on 8794 with a
+    scratch dir and home drew hadar and the rest of his live fleet). The settings file still applied his live roots,
+    `COMMAND_BRIDGE_FLEET_REGISTRY`, and the gatherer's default URL is his live one. So on an isolated run the settings
+    that point at his live data (`_live_setting`) honour only what the process itself set."""
+    if not _process_set("COMMAND_BRIDGE_DIR"):
+        return False
+    home = home_dir()
+    real = os.path.join(home, "sessions") if home else _default_path("sessions")
+    norm = lambda p: os.path.normcase(os.path.abspath(p))  # noqa: E731
+    return norm(_env("COMMAND_BRIDGE_DIR")) != norm(real)
+
+
+def _live_setting(name: str) -> str:
+    """A setting that points at his live data: its value, except on an isolated run (`isolated`), where a value the
+    settings file applied is ignored and only the process's own counts."""
+    if isolated() and not _process_set(name):
+        return ""
+    return _env(name)
 
 
 def session_dir() -> str:
@@ -1400,20 +1593,36 @@ def voice_profile_for(label: str | None, native: bool = False) -> str:
 
 def echo_guard_enabled() -> bool:
     """Drop a transcript that matches a clip an agent just played (see `echo.py`). OFF by default:
-    JJ, 2026-09-30, *"let's build it inside of a feature toggle so that we can properly test this."*"""
+    JJ, *"let's build it inside of a feature toggle so that we can properly test this."*"""
     return (_env("COMMAND_BRIDGE_ECHO_GUARD", "0") or "0") not in ("0", "false", "no", "off")
 
 
 def transcribing_cue_enabled() -> bool:
     """The chime that plays when transcription STARTS. On by default (the old behaviour); off on his
-    desk-mic setup, where it fired on any sound — including its own echo (JJ, 2026-09-30)."""
+    desk-mic setup, where it fired on any sound — including its own echo (JJ)."""
     return (_env("COMMAND_BRIDGE_TRANSCRIBING_CUE", "1") or "1") not in ("0", "false", "no", "off")
 
 
 def keep_turn_audio() -> bool:
-    """Keep each addressed turn's audio (TURN_AUDIO_KEEP / _DAYS). OFF by default: keeping his voice on disk
-    past a restart is a privacy call for magnus and JJ (vela, 2026-11-13)."""
-    return (_env("COMMAND_BRIDGE_KEEP_TURN_AUDIO", "0") or "0") not in ("0", "false", "no", "off")
+    """Keep his turns' audio for TURN_AUDIO_DAYS. ON by default, his call: the last days are kept so the words he has
+    to repeat can be tested against a better recognizer, and the size is revisited as it grows. Read LIVE
+    (`_env_live`): `config set COMMAND_BRIDGE_KEEP_TURN_AUDIO 0` stops a running server keeping his voice at once,
+    rather than at its next restart, and its upkeep deletes the store (server._turn_audio_upkeep)."""
+    return (_env_live("COMMAND_BRIDGE_KEEP_TURN_AUDIO", "1") or "1") not in ("0", "false", "no", "off")
+
+
+def _env_live(name: str, default: str = "") -> str:
+    """A setting as the settings file says NOW, for a running server, with load_env_file's precedence kept: a value
+    the process itself was given (not applied from the file at start) still wins. Every other setting is read once,
+    at start; this is for the ones where waiting for a restart would be wrong (his voice kept after he said stop)."""
+    applied = (_LOAD_REPORT or {}).get("applied") or []
+    if name in os.environ and name not in applied:
+        return _env(name, default)
+    try:
+        value = read_env_file(env_file_path()).get(name)
+    except Exception:                                   # noqa: BLE001 — an unreadable file is the default
+        value = None
+    return (value if value is not None else default).strip()
 
 
 def cues_enabled() -> bool:
@@ -1447,16 +1656,17 @@ def models_dir() -> str:
 def roster_path() -> str:
     """The agent roster JSON (`agents: {name: {hue, ...}}`), or "" when none is configured.
 
-    JJ, 2026-10-01: *"agent names and colors need to be persistent with their responsibilities …
+    JJ: *"agent names and colors need to be persistent with their responsibilities …
     so that I can clearly see blue and think magnus and think command bridge."* A lane's colour used
     to be its POSITION in the lane list, so a day running only some agents repainted them all. With a
-    roster, the colour belongs to the NAME; lanes not in the roster keep the positional fallback."""
-    return _env("COMMAND_BRIDGE_ROSTER", "") or ""
+    roster, the colour belongs to the NAME; lanes not in the roster keep the positional fallback.
+    His roster from the settings file never reaches a scratch run (`_live_setting`, mizar on ready-first)."""
+    return _live_setting("COMMAND_BRIDGE_ROSTER") or ""
 
 
 def lane_roles() -> dict[str, str]:
     """name -> the agent's ROLE from the roster (`agents.<name>.role`), shown beside the name on its
-    card (JJ, 2026-10-05: "display the agent's role next to its name in the agent cards … until I know
+    card (JJ: "display the agent's role next to its name in the agent cards … until I know
     … what name goes with what responsibility"). Same file and same never-fail rule as lane_colors."""
     path = roster_path()
     if not path:
@@ -1527,8 +1737,8 @@ def lane_earcon_pins() -> dict[str, int]:
 
 
 def lane_earcons() -> bool:
-    """COMMAND_BRIDGE_LANE_EARCONS: each agent's "reply ready" sound is its own (default on, JJ's ask of
-    2026-09-23); 0 restores the one shared sound."""
+    """COMMAND_BRIDGE_LANE_EARCONS: each agent's "reply ready" sound is its own (default on, JJ's ask).
+    0 restores the one shared sound."""
     return (_env("COMMAND_BRIDGE_LANE_EARCONS", "1") or "1") not in ("0", "false", "no", "off")
 
 
@@ -1570,7 +1780,7 @@ def fleet_registry_dir() -> str:
     COMMAND_BRIDGE_DIR. Point COMMAND_BRIDGE_FLEET_REGISTRY at an EXISTING registry — e.g. a herdr
     grid that already registers its panes elsewhere — to read those lanes without re-registering.
     """
-    explicit = _env("COMMAND_BRIDGE_FLEET_REGISTRY")
+    explicit = _live_setting("COMMAND_BRIDGE_FLEET_REGISTRY")   # his live registry never reaches a scratch run
     if explicit:
         return explicit
     return os.path.join(session_dir(), ".agent-fleet", "panes")
@@ -1694,27 +1904,115 @@ def asr_threads() -> int:
         return 4
 
 
+def gpu_headroom_mib() -> int:
+    """Free GPU memory under which `doctor` and `status` call the GPU LOW (gpustat.py).
+
+    ``COMMAND_BRIDGE_GPU_HEADROOM_MIB``, default 1024. Another team's upscale left 316 of 8,192 MiB free
+    and one of his decodes hung for nine minutes; a first inference after a start grew his engines from about 1 GB to
+    6-7 GB. 1 GB of headroom is a floor to warn under, until the per-engine stamps (engine_loaded, first_use) measure
+    what the engines really take."""
+    try:
+        return max(0, int(_env("COMMAND_BRIDGE_GPU_HEADROOM_MIB", "1024")))
+    except ValueError:
+        return 1024
+
+
+GPU_STATUS_MAX_AGE_S = 60.0
+"""How old the GPU reading in `status` may get before one refresh is started (gpustat.cached): one nvidia-smi pair a
+minute at most, and only while status is being read."""
+
+
+def asr_stall_s() -> float:
+    """How long one turn's decode may run before it counts as HUNG (`asr_stalled`; server._transcribe_turn).
+
+    ``COMMAND_BRIDGE_ASR_STALL_S``, default 30. one decode hung 554.8 s while another team's upscale held
+    the GPU, five of his turns queued behind it, and nobody knew. Over the two weeks before (1,288 turns) a decode took
+    p50 0.16 s, p99 1.41 s, at most 9.63 s (a server's cold first turn); so 30 s is three times the worst real decode and
+    still catches a stall inside half a minute (vela: "N = 30 s is right")."""
+    try:
+        return max(0.05, float(_env("COMMAND_BRIDGE_ASR_STALL_S", "30")))
+    except ValueError:
+        return 30.0
+
+
+def clip_stale_s() -> float:
+    """``COMMAND_BRIDGE_CLIP_STALE_S``, default 120: a clip said while he was away (no page, or the orb off) that has
+    waited at least this long does NOT play the moment he is back. It goes to its lane's hold, and the lane is woken
+    with a reminder to edit, retract or release it; unreleased it plays after his next turn (server._flush_undelivered).
+    Younger ones play at once, one at a time. JJ: *"I don't want a expiration. I want you To you
+    know get a reminder and have the ability to edit the queueed up turns"*; the 2 min is vela's, a setting
+    so he can change it."""
+    try:
+        return max(0.0, float(_env("COMMAND_BRIDGE_CLIP_STALE_S", "120")))
+    except ValueError:
+        return 120.0
+
+
+def clip_remind_s() -> float:
+    """``COMMAND_BRIDGE_CLIP_REMIND_S``, default 600: while a lane has clips waiting for him (held off-lane, or
+    undelivered), it is reminded this often with each one's id, age and first words (`clips_waiting`), so the agent
+    can edit or retract what no longer makes sense. Nothing is ever dropped by age (JJ)."""
+    try:
+        return max(30.0, float(_env("COMMAND_BRIDGE_CLIP_REMIND_S", "600")))
+    except ValueError:
+        return 600.0
+
+
+CLIP_REMIND_TICK_S = 30.0
+"""How often the serve looks for a lane whose waiting clips are due a reminder (`clip_remind_s`)."""
+
+
+def memory_stamp_s() -> float:
+    """``COMMAND_BRIDGE_MEMORY_STAMP_S``, default 600, at least 30: how often a serve stamps its own memory
+    (`proc_memory`: rss, private bytes, peak, the GPU's used MiB; memstat.py). One psutil read and one nvidia-smi call
+    every 10 min, a curve fine enough to see a leak over a day (vela: the review found nothing had
+    recorded it). A setting, not a constant, so ONE measured run can tick every minute and place a step the 10-min tick
+    can't (vela, for telling a leak from growth on boot 7e88), then go back to 600."""
+    try:
+        v = float(_env("COMMAND_BRIDGE_MEMORY_STAMP_S", "600"))
+    except ValueError:
+        return 600.0
+    # "inf" parses and clears the floor, and that serve would never stamp memory again; "nan" compares false with
+    # everything (the review of f01812f). Anything not finite reads as the default.
+    return max(30.0, v) if math.isfinite(v) else 600.0
+
 GPU_RECYCLE_CHECK_S = 60.0
 """How often the server reads the GPU's used memory for the recognizer recycle (one nvidia-smi call, ~0.1 s)."""
 
 
-def gpu_recycle_growth_mib() -> int:
-    """``COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB``: reload the speech recognizer, with the orb off and nothing of his in
-    flight, once the GPU's used memory has grown this much over its base. 0 turns it off.
+GPU_RECYCLE_GROWTH_MIB_DEFAULT = 2048
+GPU_RECYCLE_QUIET_S_DEFAULT = 300.0
 
-    Default 1024: on 2026-11-13 the GPU sat at 4,415 MB after start and stepped to 5,439 MB (+1,024 in ONE step at
-    17:25) without coming back; the 8 GB laptop GPU then had ~2.7 GB left, and the next power-of-two step would be
-    2 GB. A line at one step recycles after the first jump and before the second. (gpu_recycle.py has the rest.)"""
+
+def gpu_recycle_growth_mib() -> int:
+    """``COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB``: reload the speech recognizer, once he has been quiet a while and
+    nothing of his is in flight, when the GPU's used memory has grown this much over its base. 0 turns it off.
+
+    Default 2048 (JJ: recycle "once the arena has grown past about 2 GB over
+    its load size"). It was 1024 while it ran only with the orb off; now that it runs with the orb on and costs his
+    next turn ~5 s, it waits for a bigger growth: commit grew ~2,200 MiB in an hour with no model load.
+    (gpu_recycle.py has the rest.)"""
     try:
-        return max(0, int(_env("COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB", "1024") or 0))
+        return max(0, int(_env("COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB", str(GPU_RECYCLE_GROWTH_MIB_DEFAULT)) or 0))
     except ValueError:
-        return 1024
+        return GPU_RECYCLE_GROWTH_MIB_DEFAULT
+
+
+def gpu_recycle_quiet_s() -> float:
+    """``COMMAND_BRIDGE_GPU_RECYCLE_QUIET_S``: how long he must have said nothing before the recognizer recycle may
+    run, orb on or off. Default 300 (JJ, "after several quiet minutes"): the reload takes ~5 s, and a turn
+    he starts in that time waits for it. Not finite or below 0 reads as the default."""
+    try:
+        v = float(_env("COMMAND_BRIDGE_GPU_RECYCLE_QUIET_S", str(GPU_RECYCLE_QUIET_S_DEFAULT)) or 0)
+    except ValueError:
+        return GPU_RECYCLE_QUIET_S_DEFAULT
+    return v if math.isfinite(v) and v >= 0 else GPU_RECYCLE_QUIET_S_DEFAULT
 
 
 def tts_threads() -> int:
     """ONNX intra-op threads for kokoro TTS synthesis. 0 (default) = onnxruntime's own default (every
     core). ``COMMAND_BRIDGE_TTS_THREADS``. Cap it to bound the CPU a synthesis burst uses (JJ,
-    2026-09-22: CPU caps for TTS only) — the synth queue already serializes synthesis to one at a
+    CPU caps for TTS only) — the synth queue already serializes synthesis to one at a
     time; this limits how much of the machine that one synth grabs. Applied only when > 0, via a
     thread-capped onnxruntime session handed to ``Kokoro.from_session``."""
     try:
@@ -1764,6 +2062,13 @@ def tts_provider() -> str:
 # asks. No gpu_mem_limit: a limit turns growth into a failed synthesis (vela, 2026-11-13).
 KOKORO_CUDA_OPTIONS = {"arena_extend_strategy": "kSameAsRequested"}
 
+KOKORO_CUDA_SHRINK = "gpu:0"
+"""onnxruntime's `memory.enable_memory_arena_shrinkage` run option for every kokoro run on the GPU: at the end of
+the run the pool frees the chunks it no longer uses, so a long clip's memory goes back instead of staying for the
+server's life. kSameAsRequested alone only slowed the growth: the server held 6,011 MiB of GPU and
+9,480 MiB of commit with ~970 MiB resident, its commit grown ~2,200 MiB in an hour with no model load (procyon's
+measurement; magnus: bound the voice model's arena). The cost is a cudaMalloc per run for what it needs."""
+
 
 def asr_provider() -> str:
     """ONNX execution provider for Parakeet ASR: ``cpu`` (default), ``cuda`` or ``directml``.
@@ -1803,13 +2108,37 @@ def asr_commit_min_s() -> float:
         return 3.0
 
 
+ASR_EMPTY_PIECE_STAMP_S = 1.5
+"""A piece (or the tail) at least this long that decodes to NOTHING is stamped `asr_piece_empty` with its turn, so a
+later replay can find the turns where seconds of his speech inside a heard line came back blank (the empty-turn
+investigation; vela). It keeps no audio: the clip, if any, is the turn-audio store's, behind
+COMMAND_BRIDGE_KEEP_TURN_AUDIO. Shorter empty pieces (a breath, a click) are left out, as in the parked whole-turn
+fallback (692b863)."""
+
+
+def asr_shadow() -> bool:
+    """``COMMAND_BRIDGE_ASR_SHADOW``: decode a turn with an empty piece (ASR_EMPTY_PIECE_STAMP_S or more) again WHOLE
+    after it is handed on, and stamp `asr_shadow` with the word counts, pieces vs whole (server._shadow_redecode).
+    OFF by default: a shadow decode already running can add up to about a second to his next piece, so switching it on
+    is a product decision, never a default. Only a plain 1 / true / yes / on turns it on."""
+    return _env("COMMAND_BRIDGE_ASR_SHADOW", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+ASR_SHADOW_WAIT_S = 120.0
+"""How long a shadow re-decode waits for the recognizer to be idle and him quiet before it gives up
+(`asr_shadow` with skipped="busy"). It is data, not his turn: a busy stretch loses it, never delays him."""
+
+ASR_SHADOW_POLL_S = 0.25
+"""How often a waiting shadow re-decode looks again."""
+
+
 def asr_force_greedy() -> bool:
     """Force ``greedy_search`` decoding, bypassing hotword biasing.
 
     ``COMMAND_BRIDGE_ASR_FORCE_GREEDY``. Hotword biasing requires ``modified_beam_search``, which on
     NeMo TDT is documented to hallucinate or return empty text ~20% of the time (sherpa-onnx#3267)
     and costs more CPU than greedy. When biasing is not worth that, this flag keeps the plain greedy
-    path even while ``hotwords.txt``/``bpe.vocab`` are present (JJ, 2026-09-21)."""
+    path even while ``hotwords.txt``/``bpe.vocab`` are present (JJ)."""
     return _env("COMMAND_BRIDGE_ASR_FORCE_GREEDY", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
@@ -1826,7 +2155,7 @@ def hotwords_file() -> str:
 
 
 VISION_GRANT_S = 1800.0
-"""A screen-capture grant lapses this long after he said it unless he says it again (JJ, 2026-11-15 18:04:23-25, call
+"""A screen-capture grant lapses this long after he said it unless he says it again (JJ, call
 (b), via magnus): consent he never revokes still ends. The orb going off ends it sooner (call (a))."""
 VISION_SWEEP_S = 60.0
 """How often the serve revokes lapsed grants and deletes their captures on its own (server._vision_sweep_loop), so a
@@ -1844,7 +2173,7 @@ def vision_blacklist() -> list[str]:
 
 
 VISION_WATCH_WINDOW_S = 600.0
-"""Keep an eye (JJ 2026-11-14 12:57:08; vela 2026-11-18 14:35): a watch wakes its lane at most
+"""Keep an eye (JJ; vela): a watch wakes its lane at most
 vision_watch_wakes() times in this window, however often the picture changes."""
 
 
@@ -2079,6 +2408,47 @@ def kokoro_import_error() -> str | None:
     return None
 
 
+def module_import_error(*names: str) -> str | None:
+    """Why importing these modules fails in this interpreter, or None: `kokoro_import_error`'s check, for the engines
+    that hear him. Found is not loadable (a DLL that won't load, a missing dependency)."""
+    import importlib
+    try:
+        for name in names:
+            importlib.import_module(name)
+    except Exception as exc:   # noqa: BLE001 — any failure to load is the answer
+        return f"{type(exc).__name__}: {exc}"
+    return None
+
+
+def asr_forced() -> str:
+    """The engine COMMAND_BRIDGE_ASR names ("parakeet" or "whisper"), or "" when it is chosen automatically."""
+    forced = _env("COMMAND_BRIDGE_ASR").lower()
+    return forced if forced in ("parakeet", "whisper") else ""
+
+
+def asr_cannot_start() -> str | None:
+    """Why the transcriber he relies on can't run in this interpreter, or None (magnus: "The
+    broken install that loses his first word counts as broken = refuse").
+
+    Parakeet is relied on once it is set up: named by COMMAND_BRIDGE_ASR, or its model on disk. Then sherpa-onnx must
+    load. Before, a model with no runtime quietly picked whisper, and a runtime that wouldn't load failed at his first
+    word. Whisper (a core dependency) must load when it is the engine. With no Parakeet set up, whisper is a soft
+    fallback, said aloud once per start (degraded.py), not refused."""
+    model = parakeet_dir()
+    engine = asr_forced() or ("parakeet" if model else "whisper")
+    if engine == "parakeet":
+        if not model:
+            return f"COMMAND_BRIDGE_ASR=parakeet but no Parakeet model in {models_dir()}"
+        if not have_module("sherpa_onnx"):
+            return f"the Parakeet model is in {model} but sherpa-onnx is not importable by {sys.executable}"
+        broken = module_import_error("sherpa_onnx")
+        return f"sherpa-onnx is installed for {sys.executable} but won't import: {broken}" if broken else None
+    if not have_module("faster_whisper"):
+        return f"faster-whisper is not importable by {sys.executable}"
+    broken = module_import_error("faster_whisper")
+    return f"faster-whisper is installed for {sys.executable} but won't import: {broken}" if broken else None
+
+
 def extra_allow_cidrs() -> tuple[str, ...]:
     raw = _env("COMMAND_BRIDGE_ALLOW_CIDRS")
     return tuple(c.strip() for c in raw.split(",") if c.strip())
@@ -2109,6 +2479,167 @@ def public_url() -> str:
     It changes no behaviour beyond the verdict. Nothing binds to it and nothing routes through it.
     """
     return _env("COMMAND_BRIDGE_PUBLIC_URL").strip()
+
+
+# ------------------------------------------------------------------------ the colony tab
+#
+# Tokens Not Included is a separate app; the page's colony tab reaches it through `/tni/` (server.py).
+DEFAULT_TNI_URL = "http://127.0.0.1:8790"
+TNI_CONNECT_TIMEOUT_S = 1.0     # local: a port nobody listens on must not hold the tab (Windows retries for 2 s)
+TNI_TOTAL_TIMEOUT_S = 30.0      # long enough for the art over a phone's tunnel; bounds a hung TNI
+TNI_STREAM_IDLE_S = 300.0       # an event stream through /tni/ has no total bound; silent this long between events, it ends
+TNI_DOWN_RETRY_MS = 3000        # how often the "isn't running" page checks whether it came back
+TNI_ART_CACHE_S = 300           # switching tabs must not re-download its art; a redraw lands within this
+# Shown on that page, for the person at the keyboard. CB runs a start command itself only when one is set,
+# COMMAND_BRIDGE_COMPANION_CMD below (JJ: "I would like TNI to start together with
+# Command Bridge." · "Always."); unset, starting TNI stays his, by this line.
+TNI_START_COMMAND = "<tokens-not-included checkout>/scripts/serve.ps1"
+COMPANION_RESTART_S = 60.0
+"""At most one companion start per this long, whatever asked (the serve's start, a refused `/tni/` request): a
+companion that dies as it starts mustn't be relaunched on every request of the colony tab's 3 s retry. It is also the
+STARTING LEASE every one of CB's own starts writes (companion.py), so a CB restart inside it keeps it."""
+COMPANION_LEASE_DEFAULT_S = 120.0
+"""How long `command-bridge companion starting` holds the watch off when no `--for` is given: a restart of the companion
+by someone else (TNI's serve.ps1). Its port stayed refused ~20 s through a serve.ps1 restart (TNI itself binds
+within ~1 s, regulus, so the gap is before its node is up; being timed); the lease ends early
+the moment it answers, so this only bounds a start that never comes up."""
+COMPANION_LEASE_MAX_S = 600.0
+"""The longest lease the CLI takes: a mistyped `--for 6000` would leave a crashed companion down for over an hour."""
+
+
+def tni_url() -> str:
+    """Where the colony tab's app listens, with no trailing slash."""
+    return (_env("COMMAND_BRIDGE_TNI_URL").strip() or DEFAULT_TNI_URL).rstrip("/")
+
+
+def companion_cmd() -> str:
+    """The command that starts the app beside this one (here Tokens Not Included's page server), as one line, or
+    empty: nothing is started. Its health is `tni_url()` answering (companion.py). A scratch run never starts his
+    companion from the settings file: only a command its own process names (`_live_setting`, mizar)."""
+    return _live_setting("COMMAND_BRIDGE_COMPANION_CMD").strip()
+
+
+def companion_argv() -> list[str]:
+    """`companion_cmd` as argv, the program resolved on PATH, as `agents_argv` does."""
+    return _argv_of(companion_cmd())
+
+
+# ------------------------------------------------------------------------ the gatherer's sunflower
+#
+# The repo canvas's `sunflower ²` tab draws from the gatherer's `GET /entities` (TNI spec 005), proxied by
+# `GET /fleet/gatherer` (server.py), so the two sunflowers can be compared (JJ).
+DEFAULT_GATHERER_URL = "http://127.0.0.1:8792"
+GATHERER_TIMEOUT_S = 3.0        # local and a 300 KB document: past this the gatherer is hung, and the tab says so.
+#                                 The WHOLE fetch, connect to last byte: a per-read timeout let a gatherer sending one
+# byte a second hold the board's fetch for minutes (the stage-2 verifier).
+GATHERER_REFRESH_S = 1.0        # the board's document is fetched again once it is this old (the push is every 2 s)
+GATHERER_STALE_S = 10.0         # the push draws the last good document up to this old, then fleet.py's parser
+BOARD_REUSE_MAX_S = 60.0        # a board built from an unchanged gatherer document is reused at most this long: git (a
+#                                 commit made by hand) and the window's cutoff move with no change to the document, so
+#                                 a ring or a 24 h edge is at most this late; the alert tick (every 16 s) builds 1 in 4
+
+
+def herdr_exe() -> str | None:
+    """The herdr every pane list and pane read runs (fleet._herdr_run): COMMAND_BRIDGE_HERDR when set, else `herdr` on
+    PATH. On an ISOLATED run, only one the process itself names (`_live_setting`), never PATH's: herdr's panes are his
+    live agents, and a rig never reads his real data (vela, after procyon's fleet-digest probe on a
+    scratch serve could still call `herdr pane list`: herdr is installed in two PATH folders, and removing one left the
+    other). A name is resolved on PATH, a path is used as it is.
+
+    RESOLVED ONCE, NOT ON EVERY CALL: every pane list and pane read asks, and `shutil.which` walks PATH with a disk
+    check per folder (a profile of the running server found these checks among its busy samples). The answer is kept
+    for the same setting, isolation and PATH; a kept path that has gone from disk is looked up again."""
+    named = _live_setting("COMMAND_BRIDGE_HERDR").strip()
+    iso = isolated()
+    key = (named, iso, os.environ.get("PATH", ""))
+    hit = _HERDR_CACHE.get(key, _MISS)
+    if hit is not _MISS and (hit is None or os.path.exists(hit)):
+        return hit
+    if named:
+        found: str | None = shutil.which(named) or named
+    elif iso:
+        found = None
+    else:
+        found = shutil.which("herdr")
+    _HERDR_CACHE.clear()
+    _HERDR_CACHE[key] = found
+    return found
+
+
+_MISS = object()
+_HERDR_CACHE: dict = {}
+
+
+def gatherer_url() -> str:
+    """Where the agent-state gatherer serves its contract (`/entities`), with no trailing slash. Empty on an isolated
+    run that named none (`isolated`): the default is his live gatherer, which a scratch run never reads."""
+    url = _live_setting("COMMAND_BRIDGE_GATHERER_URL").strip()
+    if not url and isolated():
+        return ""
+    return (url or DEFAULT_GATHERER_URL).rstrip("/")
+
+
+# Where the board's per-file and per-command totals come from (TNI spec 005 stage 2, "migrate"). JJ:
+# "Everything from the session logs without the need for a hook" -- the gatherer is the one reader of the
+# session logs, and `fleet.cached_board` (the repo canvas, the cards, the dots, `command-bridge fleet`) reads its
+# `/entities`. fleet.py's own parser stays for this stage: it is the fallback while the gatherer is down, and the
+# comparison beside it (AC8). Stage 3 removes it.
+FLEET_SOURCES = ("gatherer", "fleet")
+GATHERER_RETRY_S = 10.0
+"""After a failed `/entities` fetch the board reads fleet.py's parser this long before trying the gatherer again, so a
+hung gatherer costs one GATHERER_TIMEOUT_S per 10 s, not one per broadcast (FLEET_REFRESH_S, 2 s)."""
+FLEET_COMPARE_EVERY_S = 0.0
+"""How often the server, reading the gatherer, also reads the logs with fleet.py and logs the per-lane comparison
+(spec 005 AC8). OFF in the server (0): a full read of every lane's 24 h window took 19 s of pure-Python parsing (one
+lane alone 168 MB past the tail cap) and, sharing the GIL, starved the event loop every 5 minutes, so the canvas
+stopped loading (JJ: "Now your canvas is empty."). The comparison runs out of process instead:
+`scripts/fleet_compare.py` samples densely for AC8's 10 minutes."""
+
+
+def fleet_source() -> str:
+    """`gatherer` (default) or `fleet`. Anything else reads as the default rather than failing the board: the board
+    is the home view, and `config show` names the value in force."""
+    if not gatherer_url():
+        return "fleet"   # an isolated run with no gatherer of its own: fleet.py's parser, on the scratch registry
+    v = _env("COMMAND_BRIDGE_FLEET_SOURCE").strip().lower()
+    return v if v in FLEET_SOURCES else FLEET_SOURCES[0]
+
+
+def fleet_compare_log() -> str:
+    """The AC8 comparison log: one JSON line per lane per comparison. Local, beside the hidden repos."""
+    return os.path.join(session_dir(), ".agent-fleet", "compare.jsonl")
+
+
+def agents_cmd() -> str:
+    """The command that starts the agent-state gatherer (TNI spec 002 FR12), as one line. Set wins;
+    else `node` on the TNI checkout's `dist/agents.js` when it exists; else `tni-agents` on PATH; else
+    empty (nothing to start, and the agent state reads unavailable until something else starts it)."""
+    set_ = _live_setting("COMMAND_BRIDGE_AGENTS_CMD").strip()
+    if set_:
+        return set_
+    if isolated():
+        return ""        # a scratch run never starts his gatherer, which reads his live session logs
+    if os.path.isfile(DEFAULT_TNI_AGENTS_JS):
+        return f"node {DEFAULT_TNI_AGENTS_JS}"
+    return "tni-agents" if shutil.which("tni-agents") else ""
+
+
+def agents_argv() -> list[str]:
+    """`agents_cmd` split into argv, the program resolved on PATH (an npm `tni-agents` is a `.cmd`
+    shim, which a bare CreateProcess never finds). Quotes group a path with spaces."""
+    return _argv_of(agents_cmd())
+
+
+def _argv_of(line: str) -> list[str]:
+    """One command line as argv: quotes group a path with spaces, the program resolved on PATH. Empty for empty."""
+    import shlex
+
+    if not line:
+        return []
+    argv = [a[1:-1] if len(a) >= 2 and a[0] == a[-1] and a[0] in "\"'" else a
+            for a in shlex.split(line, posix=False)]
+    exe = shutil.which(argv[0])
+    return [exe or argv[0], *argv[1:]]
 
 
 # ------------------------------------------------------------------------ piper
@@ -2183,7 +2714,7 @@ of its audio, not a faster model.
 **Why not just let the model go to 2.0.** A model asked for speed compresses unevenly, and the
 shortest, quietest sounds lose first: measured 2026-10-09 at 2.0, "Atlas finished..." came back as
 "has finished..." and "The API" lost "The" (Parakeet as the judge) — the sentence-opening consonants
-`tts._articulate` was written about. JJ heard every consonant at 1.25 (2026-08-14). A time-stretch
+`tts._articulate` was written about. JJ heard every consonant at 1.25. A time-stretch
 compresses every sound by the same factor, so the consonant the model made at 1.3 survives."""
 
 
@@ -2678,6 +3209,25 @@ SETTINGS: tuple = (
              "Setting it makes `status.phone.ready` true and stops the remedy repeating advice "
              "you have already followed",
              public_url),
+    _setting("COMMAND_BRIDGE_TNI_URL",
+             "where Tokens Not Included listens: the page's colony tab shows it through `/tni/`, "
+             "so a phone reaches it over the tunnel too",
+             tni_url),
+    _setting("COMMAND_BRIDGE_COMPANION_CMD",
+             "a command `serve` starts beside it, detached, when nothing listens at COMMAND_BRIDGE_TNI_URL: at "
+             "the server's start and when a `/tni/` request is refused, at most once per "
+             f"{COMPANION_RESTART_S:g} s. Only a refused connection is down; a busy app is left alone. A hung one "
+             "(accepts, but sends back nothing to `GET /` for 10 s, three looks in a row over a minute or more, "
+             "checked every 30 s) is started again too: the command must replace whatever holds its port. It "
+             "outlives this server (`stop`, `stop --restart`), and a restart that finds it listening starts "
+             "nothing. Every start writes this command, as split, to the timing log (`companion_started`), so "
+             "never put a secret in it: pass one through the app's own settings instead. Unset = nothing is "
+             "started",
+             companion_cmd),
+    _setting("COMMAND_BRIDGE_GATHERER_URL",
+             "where the agent-state gatherer serves `/entities` (Tokens Not Included spec 005): the repo "
+             "canvas's `sunflower ²` tab draws from it through `/fleet/gatherer`",
+             gatherer_url),
     _setting("COMMAND_BRIDGE_CANVAS_FRAME_MAX_AGE_H",
              "hours since a frame's file was last edited, or it was last shown, after which the canvas page "
              "stops rendering it. The file stays in the lane folder; `say --show` or `point` brings it back; "
@@ -2687,12 +3237,18 @@ SETTINGS: tuple = (
              "the folder holding live-pins.json (which live frames may run code) and live-run/ (the verified copies "
              "their actions run from). CB's config dir by default; never a lane folder",
              live_home),
-    _setting("COMMAND_BRIDGE_AGENT_STATE_FILE",
-             "an optional JSON file another program writes with what every agent is doing (format in "
-             "command_bridge/agent_state.py), read by `/fleet/state`, the cards and the lead alerts. Missing "
-             f"or over {AGENT_STATE_STALE_S:g} s old = the agent state reads unavailable. Default "
-             "~/.agent-state/agents.json",
-             agent_state_file),
+    _setting("COMMAND_BRIDGE_FLEET_SOURCE",
+             "gatherer | fleet: where the repo canvas, the cards, the dots and `command-bridge fleet` take each "
+             "lane's per-file and per-command totals. `gatherer` (default) reads its `/entities`, sub-agents "
+             "included, and falls back to `fleet` (Command Bridge's own session-log parser) while it is down",
+             fleet_source),
+    _setting("COMMAND_BRIDGE_AGENTS_CMD",
+             "the command that starts the agent-state gatherer (Tokens Not Included's `tni-agents`), "
+             "which writes ~/.agent-state/agents.json: what every agent is doing, read by `/fleet/state`, "
+             "the cards and the lead alerts. Started when that file is missing or over "
+             f"{AGENT_STATE_STALE_S:g} s old. Default: `node {DEFAULT_TNI_AGENTS_JS}` when it exists, "
+             "else `tni-agents` on PATH",
+             agents_cmd),
     _setting("COMMAND_BRIDGE_DIR", "where turn logs live", session_dir),
     _setting("COMMAND_BRIDGE_MODELS_DIR", "where downloaded models live", models_dir),
     _setting("COMMAND_BRIDGE_ROSTER",
@@ -2707,6 +3263,11 @@ SETTINGS: tuple = (
              "share sounds; accepted, because he hears only the lanes he talks to (the pinned ones), "
              "never a worker under a lead. Default 1; 0 restores the one shared sound",
              lambda: "1" if lane_earcons() else "0"),
+    _setting("COMMAND_BRIDGE_HERDR",
+             "the herdr the server and CLI run for pane lists and pane reads (a name on PATH or a path). Unset = "
+             "`herdr` on PATH; on an isolated run (a scratch COMMAND_BRIDGE_DIR) unset = no herdr at all, and a "
+             "value from the settings file is ignored, so a rig never reads his live panes",
+             lambda: herdr_exe() or ""),
     _setting("COMMAND_BRIDGE_FLEET_REGISTRY",
              "directory of per-lane fleet registry files (the session<->lane bridge `fleet` reads "
              "to derive objective activity); default <session dir>/.agent-fleet/panes. Point it at "
@@ -2819,9 +3380,37 @@ SETTINGS: tuple = (
     _setting("COMMAND_BRIDGE_WHISPER_MODEL", "whisper fallback model (parakeet is preferred)", whisper_model),
     _setting("COMMAND_BRIDGE_ASR_THREADS", "ASR worker threads", lambda: str(asr_threads())),
     _setting("COMMAND_BRIDGE_GPU_RECYCLE_GROWTH_MB",
-             "reload the speech recognizer (orb off, nothing of his in flight) once the GPU's used memory has "
-             "grown this many MB over its base after start; 0 = off. Default 1024: its GPU pool only ever grows",
+             "reload the speech recognizer (he quiet for COMMAND_BRIDGE_GPU_RECYCLE_QUIET_S, orb on or off, nothing "
+             "of his in flight) once the GPU's used memory has grown this many MB over its base after start; 0 = off. "
+             "Default 2048: its GPU pool only ever grows",
              lambda: str(gpu_recycle_growth_mib())),
+    _setting("COMMAND_BRIDGE_GPU_RECYCLE_QUIET_S",
+             "seconds he must have said nothing before that recognizer reload may run, orb on or off; the ~5 s "
+             "reload is paid by a turn he starts during it. Default 300",
+             lambda: f"{gpu_recycle_quiet_s():g}"),
+    _setting("COMMAND_BRIDGE_GPU_HEADROOM_MIB",
+             "free GPU memory (MiB) under which `doctor` and `status` (gpu_memory) call the GPU low. Default "
+             "1024: on 11-26 another process left 316 MiB free and one of his decodes hung for nine minutes",
+             lambda: str(gpu_headroom_mib())),
+    _setting("COMMAND_BRIDGE_ASR_STALL_S",
+             "seconds one turn's decode may run before it counts as hung: `asr_stalled` is raised, the turn "
+             "goes to one CPU recognizer and the hung one's late text is dropped. Default 30, three times "
+             "the slowest real decode in two weeks (9.6 s, a cold first turn)",
+             lambda: str(asr_stall_s())),
+    _setting("COMMAND_BRIDGE_CLIP_STALE_S",
+             "seconds a clip said while he was away (no page, orb off) may wait and still play the moment he is back; "
+             "an older one goes to its lane's hold and the lane gets a reminder to edit, retract or release it. "
+             "Default 120. Nothing is dropped by age",
+             lambda: str(clip_stale_s())),
+    _setting("COMMAND_BRIDGE_CLIP_REMIND_S",
+             "seconds between reminders to a lane that has clips waiting for him (each one's id, age and first "
+             "words). Default 600, at least 30",
+             lambda: str(clip_remind_s())),
+    _setting("COMMAND_BRIDGE_MEMORY_STAMP_S",
+             "seconds between a serve's own memory stamps (`proc_memory`: rss, private bytes, GPU MiB). Default 600, "
+             "at least 30. Set 60 for one measured run to place a step, then back to 600; takes effect on the next "
+             "serve (a graceful restart)",
+             lambda: str(memory_stamp_s())),
     _setting("COMMAND_BRIDGE_TTS_THREADS",
              "ONNX intra-op threads for kokoro TTS synthesis; 0 = onnxruntime default (every core). "
              "Cap it to bound the CPU a synthesis burst uses — the synth queue already serializes to "
@@ -2858,6 +3447,11 @@ SETTINGS: tuple = (
     _setting("COMMAND_BRIDGE_ASR_COMMIT_MIN_S",
              "shortest piece (seconds of audio since the last one) worth committing on its own",
              lambda: str(asr_commit_min_s())),
+    _setting("COMMAND_BRIDGE_ASR_SHADOW",
+             "0 (default) | 1 — a turn with an empty piece of 1.5 s or more is decoded again whole after it is handed "
+             "on, off the reply path and only while the recognizer is idle; stamps asr_shadow word counts, no text. "
+             "A shadow decode already running can delay his next piece by up to about a second",
+             lambda: "1" if asr_shadow() else "0"),
     _setting("COMMAND_BRIDGE_ASR_FORCE_GREEDY",
              "1 | 0 — force greedy_search decoding even when hotwords.txt/bpe.vocab are present. "
              "Hotword biasing needs modified_beam_search, which on NeMo TDT hallucinates or returns "
@@ -2971,6 +3565,17 @@ SETTINGS: tuple = (
              f"once (`worker_idle`, or `teardown_ready` when nothing it edited is uncommitted). "
              f"Default {LIAISON_IDLE_S_DEFAULT:g}; 0 reports at once",
              lambda: f"{liaison_idle_s():g}"),
+    _setting("COMMAND_BRIDGE_DEAF_S",
+             "seconds — how long a lane's oldest brief may wait with no watch reading it before the lane is deaf "
+             "(deaf.py). Default 120",
+             lambda: f"{deaf_s():g}"),
+    _setting("COMMAND_BRIDGE_DEAF_ALERT",
+             "0 turns off telling a deaf lane's lead that its briefs are not being read. Default on",
+             lambda: "on" if deaf_alert_on() else "off"),
+    _setting("COMMAND_BRIDGE_DEAF_NUDGE",
+             "0 turns off typing one line into a deaf lane idle at an empty prompt, to bring its watch back. "
+             "Default on",
+             lambda: "on" if deaf_nudge_on() else "off"),
     _setting("COMMAND_BRIDGE_LIAISON_BLOCKED_S",
              f"seconds — a worker herdr reports `blocked` (stopped at a prompt) this long is "
              f"reported to its lead once (`worker_blocked`). Default {LIAISON_BLOCKED_S_DEFAULT:g}",
@@ -2988,6 +3593,27 @@ SETTINGS: tuple = (
              "seconds — the same, while the lane has a background job of its own running (a long test "
              f"run is quiet by design). Default {LIAISON_HANG_JOB_S_DEFAULT:g}",
              lambda: f"{liaison_hang_job_s():g}"),
+    _setting("COMMAND_BRIDGE_FLEET_DIGEST_S",
+             "seconds — in liaison mode, each lead gets one `fleet_digest` alert this often: every lane under it, its "
+             "state and how long, against its open asks, with flags (idle_with_work, busy_without_ask, hung, "
+             f"blocked, stalled, asks_without_agent). Default {FLEET_DIGEST_S_DEFAULT:g}; 0 turns it off",
+             lambda: f"{fleet_digest_s():g}"),
+    _setting("COMMAND_BRIDGE_FLEET_UNASKED_S",
+             "seconds — a worker working this long with no open ask in todo or doing is flagged busy_without_ask "
+             f"in the digest. Default {FLEET_UNASKED_S_DEFAULT:g}",
+             lambda: f"{fleet_unasked_s():g}"),
+    _setting("COMMAND_BRIDGE_FLEET_RENAG_N",
+             "digests — a digest wakes the lead's watch on a flag that is new, or carried this many digests in a "
+             f"row; otherwise it rides the next exit. Default {FLEET_RENAG_N_DEFAULT}",
+             lambda: f"{fleet_renag_n()}"),
+    _setting("COMMAND_BRIDGE_ASKS_CMD",
+             "a command that prints the open asks for the fleet digest as one JSON object, `tasks: [{owner, state, "
+             "task, asked, key}]` (say, your own tasks tool's). Run out of process, once per digest. Unset = the digest "
+             "goes without asks. An isolated run ignores a value from the settings file",
+             lambda: " ".join(asks_argv())),
+    _setting("COMMAND_BRIDGE_ASKS_TIMEOUT_S",
+             f"seconds — how long the digest waits on COMMAND_BRIDGE_ASKS_CMD. Default {ASKS_TIMEOUT_S_DEFAULT:g}",
+             lambda: f"{asks_timeout_s():g}"),
     _setting("COMMAND_BRIDGE_LIAISON_QUIET_S",
              f"seconds — a LEAD's watch with no `--idle` notes, once, that he has been quiet this "
              f"long after the lead's last clip; it does not wake the watch but rides the next exit "
@@ -2996,9 +3622,10 @@ SETTINGS: tuple = (
     _setting("COMMAND_BRIDGE_CUES", "1 | 0 — short non-speech cues so a pause is audible",
              lambda: "1" if cues_enabled() else "0"),
     _setting("COMMAND_BRIDGE_KEEP_TURN_AUDIO",
-             "0 | 1 — keep each addressed turn's audio as sessions/<session>.turn-audio/<turn id>.wav "
-             "(newest 300, 7 days, local only), so a mishearing he corrects can be replayed and scored. "
-             "Default 0: keeping his voice past a restart is his call",
+             "1 | 0 — keep his turns' audio (addressed, not a guest's, not a stranger's voice) as "
+             "sessions/<session>.turn-audio/<turn id>.wav, rolling 14 days, local only, so the words he has to "
+             "repeat can be replayed and scored. Default 1 (his call); `status` → turn_audio shows the store's size. "
+             "0 stops keeping and deletes every store within a minute, read live: no restart needed",
              lambda: "1" if keep_turn_audio() else "0"),
     _setting("COMMAND_BRIDGE_TRANSCRIBING_CUE",
              "1 | 0 — the chime when transcription starts. It fires on any sound before the voice "

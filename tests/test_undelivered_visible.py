@@ -66,13 +66,30 @@ def test_a_restart_slower_than_two_minutes_still_restores(monkeypatch, tmp_path)
     assert not _rows("dev", "held_file_discarded_stale")
 
 
-def test_a_file_past_the_restart_mark_is_discarded_and_says_what_it_held(monkeypatch, tmp_path):
+def test_a_file_past_the_restart_mark_is_restored_held_for_review_and_says_what_it_held(monkeypatch, tmp_path):
+    """vela, ruling the open edge (JJ, "I don't want a expiration"): the file used
+    to be dropped whole. Mutation: put the early return back, or keep the chain mark, or skip the wake, and this goes
+    red."""
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
-    _aged_file(cli.RESTART_MARK_S + 60)
+    os.makedirs(server.config.session_dir(), exist_ok=True)
+    chained = dict(_clip("h2", "magnus"), chain=True)          # was queued to follow on a receipt
+    with open(server._held_path("dev"), "wb") as fh:
+        pickle.dump({"saved_at": time.time() - (cli.RESTART_MARK_S + 60),
+                     "lane_held": {"atlas": [_clip("h1", "atlas")], "magnus": [chained]},
+                     "undelivered": [_clip("u1", "vela")]}, fh)
     fresh = server.TunnelState("dev", "tok", True)
+    fresh.lanes.add("atlas")
+    fresh.lanes.add("vela")
     asyncio.run(server._restore_held_on_startup({"state": fresh}))
-    assert not fresh.undelivered and not fresh.lane_held
+    assert [c["header"]["id"] for c in fresh.undelivered] == ["u1"]
+    assert fresh.lane_held["atlas"][0]["header"]["id"] == "h1"
+    assert not fresh.lane_held["magnus"][0].get("chain"), "held for review, not queued to play"
     assert not os.path.exists(server._held_path("dev"))
-    [row] = _rows("dev", "held_file_discarded_stale")
+    [row] = _rows("dev", "held_file_restored_stale")
     assert row["limit_s"] == cli.RESTART_MARK_S and row["age_s"] >= cli.RESTART_MARK_S
-    assert row["lane_held_ids"] == {"atlas": ["h1"]} and row["undelivered_ids"] == {"magnus": ["u1"]}
+    assert row["lane_held_ids"] == {"atlas": ["h1"], "magnus": ["h2"]} and row["undelivered_ids"] == {"vela": ["u1"]}
+    woken = {ln: [a for a in q if a.get("kind") == "clips_waiting"] for ln, q in fresh.lane_alerts.items()}
+    for ln, cid in (("atlas", "h1"), ("magnus", "h2"), ("vela", "u1")):
+        [a] = woken[ln]
+        assert a["state"] == "restored" and [c["id"] for c in a["clips"]] == [cid]
+        assert a["kind"] in server.alerts_mod.WAKE_KINDS and f"release --lane {ln}" in a["next"]

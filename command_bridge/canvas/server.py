@@ -21,6 +21,7 @@ dies at seven.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import mimetypes
 import os
@@ -86,6 +87,15 @@ class CanvasState:
         # Geometry and viewport per lane, as last reported BY THE PAGE. Never inferred.
         self.geometry: dict[str, dict] = {}
         self.viewport: dict[str, dict] = {}
+        # lane -> page view id -> {frames, viewport, at}: each page's own last reading. `geometry` is whichever
+        # open canvas reported last, which is right for pinning the layout and wrong for judging a frame: his
+        # portrait phone and his laptop measure the same frame differently, and the say gate must not turn on
+        # which screen spoke last. The gate judges from the pages showing the lane (`strictest_reading`).
+        self.readings: dict[str, dict[str, dict]] = {}
+        # lane -> when the page's last /placed (what `geometry` holds) arrived. A reading counts for a frame only if
+        # it arrived after the frame's last write (`current_reading`), the same test each page's own reading takes
+        # from its `at`: a reading of the version before is no reading of this one.
+        self.geometry_at: dict[str, float] = {}
         # lane -> a cue schedule waiting for that lane to go live. Replayed to a page that connects
         # late, because the whole point is that it survives until the moment of the switch.
         self.armed: dict[str, dict] = {}
@@ -106,15 +116,20 @@ class CanvasState:
         # (KD3). In-memory like `armed` and `hands`: it survives until the switch, not a restart.
         self.look_held: dict[str, dict] = {}
         # lane -> the LAST camera move an agent made there: (event, payload stamped with `at`), replayed to a page
-        # that (re)connects (JJ, 2026-11-07 12:19:54, his phone's screen off: "You didn't focus the frame"). A look
+        # that (re)connects (JJ, his phone's screen off: "You didn't focus the frame"). A look
         # sent while his page was asleep went to a stream that had died, and nothing sent it again. The page applies
         # a replay only when it is newer than the last look it landed or his own hand since, so a reconnect never
         # re-runs a move he panned away from (2026-10-22). In-memory like `point`.
         self.last_look: dict[str, tuple[str, dict]] = {}
+        # page view id -> the newest look `at` that page answered, for `not_landed`.
+        self.answered: dict[str, float] = {}
+        # look `at` -> {"reached": pages it was sent to, "pages": {page: {"outcome", "visible", "in_view"}}}: what each
+        # page did with that look, so a `say --show` can say whether it landed in front of him (`look_verdict`).
+        self.look_answers: dict[float, dict] = {}
         self.closed_at: dict[str, float] = {}   # lane -> when his canvas was last closed: see closed_since
         # lane -> {"id", "t"}: the frame that lane last put IN FRONT of him — `point`ed or `look`ed at
         # (an edit puts nothing there) — and when. `say` gates on THIS frame landing (rendered, readable
-        # at the look's zoom), never on the rest of the canvas (JJ, 2026-10-15).
+        # at the look's zoom), never on the rest of the canvas (JJ).
         self.shown: dict[str, dict] = {}
         # In-flight `inspect` questions: id -> [Event, answer]. The page is the only thing that
         # knows what a selector resolves to, so the answer has to come back FROM it.
@@ -195,11 +210,45 @@ sys.modules[__name__].__class__ = _CanvasModule
 _ask_n = 0
 
 
-def _mark_shown(lane: str, fid: str, st: CanvasState | None = None) -> None:
+def _mark_shown(lane: str, fid: str, st: CanvasState | None = None, new_showing: bool = False) -> None:
+    """The frame `lane` is now showing. `judged` (a say has spoken after its gate looked at this showing) survives a
+    re-mark of the same frame without a camera move (a held clip about it playing, a highlight); a camera move to it
+    (`new_showing`: a look, `point --look`) or another frame starts a new showing, judged afresh."""
     st = st or state()
     with _lock:
         if fid in st.lanes.get(lane, {}):
-            st.shown[lane] = {"id": fid, "t": time.time()}
+            prev = st.shown.get(lane) or {}
+            keep = prev.get("id") == fid and prev.get("judged") and not new_showing
+            st.shown[lane] = {"id": fid, "t": time.time(), **({"judged": True} if keep else {})}
+
+
+def _mark_judged(lane: str, fid: str, st: CanvasState | None = None) -> dict:
+    """A say spoke after its gate looked at `fid` on `lane`: that showing is judged, and a later plain say speaks
+    whatever the frame measures then (the lead's ruling: the first say after a show judges it). Only while `fid` is
+    still the shown frame: a mark for a frame he has moved on from changes nothing."""
+    st = st or state()
+    with _lock:
+        s = st.shown.get(lane)
+        if s and s.get("id") == fid:
+            s["judged"] = True
+            return {"ok": True, "judged": True, "id": fid}
+    return {"ok": True, "judged": False, "id": fid}
+
+
+def _owed_shown(st: CanvasState, lane: str, fid: str) -> None:
+    """Spec 069: the camera went to a frame on a lead lane, so it is in front of him and no longer owed. Only a camera
+    move counts (a `point --look`, a live `look`, a held look replayed on his switch); a highlight, a chart taking rows
+    or a cue mark refreshes the frame's age and shows him nothing new."""
+    if lane not in st.liaisons:
+        return
+    with _lock:
+        if fid not in st.lanes.get(lane, {}):
+            return
+    try:
+        from .. import owed
+        owed.record(st.name, "shown", lane=lane, frame=fid, sha=owed.file_sha(_frame_file(st, lane, fid)))
+    except Exception:  # noqa: BLE001 — bookkeeping never breaks a camera move
+        pass
 
 
 def _frame_file(st: CanvasState, lane: str, fid: str) -> Path | None:
@@ -276,7 +325,7 @@ def _is_hidden(lane: str, fid: str, st: CanvasState) -> bool:
 def _is_frame(lane: str, fid: str, st: CanvasState, revive: bool = True) -> bool:
     """Whether `fid` is a frame on `lane`, registering it from its file first when the watcher has not.
 
-    JJ, 2026-10-23 10:46: *"I am not seeing that frame. For whatever reason you have focused the driving
+    JJ: *"I am not seeing that frame. For whatever reason you have focused the driving
     frame from two hours ago."* `canvas copy` wrote the file and the agent pointed at it at once; the
     watcher (a poll plus a settle debounce) had not ingested it, so the look went to an id his page had
     no element for and did nothing. A point at a frame whose file is THERE now renders it first, through
@@ -517,7 +566,7 @@ def _off_lane_refusal(path: str, payload: dict, lane: str, st: CanvasState) -> d
     live lane's, so nothing moves — but `point --look` off-lane is not a dead end any more: the remedy
     is the say that CARRIES the frame, which opens his canvas on it when the clip plays.
 
-    JJ, 2026-10-27, twice: *"You didn't focus the frame, so I didn't understand what you were saying
+    JJ, twice: *"You didn't focus the frame, so I didn't understand what you were saying
     ... That issue has happened multiple times already."* The old remedy ("just say what you have")
     was followed to the letter: the agent said "on screen: X", the clip was held, and when he came
     back he heard "on screen" over an old frame."""
@@ -538,7 +587,7 @@ def shown_frame(lane: str, session: str | None = None) -> dict | None:
     s = st.shown.get(lane)
     if not s or s["id"] not in _rendered(st.lanes.get(lane, {})):
         return None
-    return {"id": s["id"], "age_s": round(time.time() - s["t"], 2)}
+    return {"id": s["id"], "age_s": round(time.time() - s["t"], 2), **({"judged": True} if s.get("judged") else {})}
 
 
 def canvas_root(session: str) -> Path:
@@ -546,6 +595,73 @@ def canvas_root(session: str) -> Path:
     with, per-session prefixed, and inside the already-gitignored `sessions/` runtime-state dir."""
     from ..config import session_dir
     return Path(session_dir()) / ("%s.canvas" % session)
+
+
+def edit_frame(lane: str, fid: str, base: object, text: object, force: bool = False,
+               session: str | None = None) -> tuple[int, dict]:
+    """HE EDITS A MARKDOWN FRAME ON THE CANVAS (JJ: "It'd be great if we could edit right in the
+    canvas."; on the plan, a plain markdown text box: "Yeah, I agree with both."). Writes `text` over the
+    frame's own file and returns (http code, body).
+
+    Only an existing markdown frame, named by lane and id, never by a path from the page. CONFLICT-SAFE: `base` is the
+    text his editor started from; if the file no longer holds it (the agent rewrote it while he typed), nothing is
+    written and the body carries the file's `current` text, unless `force` (his "save anyway"). The file's line endings
+    are kept. Written atomically and NOT recorded as already rendered, so the watcher re-renders it on every page."""
+    from ..config import CANVAS_EDIT_MAX_BYTES
+    from . import folder as canvas_folder
+    st = state(session)
+    if not st.store.enabled:
+        return 409, {"error": "this canvas has no folder to write to", "code": "no_store",
+                     "remedy": "start serve with a session directory (COMMAND_BRIDGE_DIR) so the canvas has lane folders"}
+    if not isinstance(text, str) or not isinstance(base, str):
+        return 400, {"error": "an edit is {lane, id, base, text}", "code": "bad_request",
+                     "remedy": "POST /frame-edit {lane, id, base, text, force?}"}
+    if len(text.encode("utf-8")) > CANVAS_EDIT_MAX_BYTES:
+        return 413, {"error": f"an edit is at most {CANVAS_EDIT_MAX_BYTES} bytes", "code": "too_big",
+                     "remedy": "split the frame, or edit its file directly"}
+    with _lock:
+        f = st.lanes.get(lane, {}).get(fid)
+        name, kind = (f.get("file"), f.get("kind")) if f else (None, None)
+    if not f:
+        return 404, {"error": f"no frame {fid!r} on lane {lane!r}", "code": "no_frame",
+                     "remedy": "the frame is gone from the canvas: copy your text and cancel"}
+    # The file name is the canvas's own record of the frame, never the page's; still only a bare name in the lane folder.
+    if kind != "markdown" or not isinstance(name, str) or Path(name).name != name or name in ("", ".", "..") \
+            or "/" in name or "\\" in name or not name.lower().endswith((".md", ".markdown")):
+        return 400, {"error": f"{fid!r} is not a markdown frame", "code": "not_editable",
+                     "remedy": "only a markdown (.md) frame can be edited on the canvas"}
+    path = st.store.lane_dir(lane) / name
+    # ONE SAVE AT A TIME, read to write (review of f79d329, finding 8): two pages saving at once would both pass the
+    # check and the second would silently replace the first.
+    with _EDIT_LOCK:
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return 404, {"error": f"{name} is gone from lane {lane!r}", "code": "no_file",
+                         "remedy": "the frame's file was moved or deleted: copy your text and cancel"}
+        current = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+        if not force and current != base.replace("\r\n", "\n"):
+            return 409, {"error": f"{fid} changed while he edited it", "code": "conflict", "current": current,
+                         "remedy": "save anyway to replace it with his text, or cancel to keep the agent's"}
+        out = text.replace("\r\n", "\n")
+        if b"\r\n" in raw:
+            out = out.replace("\n", "\r\n")
+        try:
+            canvas_folder._atomic_write(path, out.encode("utf-8"))
+        except OSError as exc:      # held past replace()'s retries (Windows), or a full disk (review finding 6)
+            try:
+                path.with_name(path.name + ".tmp").unlink()
+            except OSError:
+                pass
+            return 500, {"error": f"could not write {name}: {exc}", "code": "write_failed",
+                         "remedy": "save again in a moment; if it keeps failing, another program holds the file"}
+    return 200, {"saved": True, "lane": lane, "id": fid, "file": name, "path": str(path), "chars": len(text),
+                 "forced": bool(force)}
+
+
+_EDIT_LOCK = threading.Lock()
+"""edit_frame's read-compare-write, one at a time. Its own lock, not `_lock`: a write can wait out a held file for up to
+a second (folder.replace), and the canvas lock serves every page."""
 
 
 def lane_folder(lane: str, session: str | None = None) -> str | None:
@@ -565,7 +681,7 @@ def _on_file_upsert(lane: str, frame: dict, session: str | None = None) -> None:
 
     AN EDIT NEVER MOVES THE CAMERA, on any lane, in any mode. Spec 022 FR7 flew the camera to every
     edit and held the move off-lane; spec 037 turned that off in liaison mode, and JJ turned it off
-    everywhere (2026-10-22 15:37): *"we need to remove the feature or turn off the feature that makes
+    everywhere: *"we need to remove the feature or turn off the feature that makes
     the camera move whenever there are edits on a frame. I think the way to move the camera is through
     pointing [with point --look]."* An agent brings the camera with `point <id> --look`."""
     _ops.apply("/frame", {**frame, "lane": lane}, state(session))
@@ -643,9 +759,17 @@ def _publish_hidden(st: CanvasState, lane: str) -> None:
     _publish(st, "hidden", {"lane": lane, "count": count})
 
 
+def frame_ver(frame: dict) -> str:
+    """The version of a frame a page draws: a hash of what decides its layout (kind, content, scale). The page names the
+    version each reading is of, and a frame is judged only by a reading of the version it holds now. By content, not by
+    write time: a file touched with the same bytes keeps its reading."""
+    key = json.dumps([frame.get("kind"), frame.get("content"), frame.get("scale")], default=str, sort_keys=True)
+    return hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+
+
 def _publish_frame(st: CanvasState, lane: str, frame: dict) -> int:
     """A frame's event, and a chart's rows after it or a late page renders empty axes."""
-    n = _publish(st, "frame", {**frame, "lane": lane})
+    n = _publish(st, "frame", {**frame, "ver": frame_ver(frame), "lane": lane})
     if frame.get("rows"):
         _publish(st, "rows", {"id": frame["id"], "lane": lane, "insert": frame["rows"], "remove_all": True,
                               "data_name": frame.get("data_name", "table")})
@@ -655,7 +779,7 @@ def _publish_frame(st: CanvasState, lane: str, frame: dict) -> int:
 def sweep_expired(st: CanvasState | None = None, now: float | None = None,
                   why: str = "tick") -> dict[str, list[str]]:
     """Hide what has crossed the line since the last sweep, off every open page, without a reload
-    (JJ, 2026-11-06 10:41: "We should have frames expiring automatically."). Nothing happens on disk.
+    (JJ: "We should have frames expiring automatically."). Nothing happens on disk.
     Returns {lane: [ids]} newly hidden. Survivors left far apart re-pack, as after a mass archive.
     `why` is what ran it (`tick`, the watcher's clock; `connect`, a page connecting), for that stamp."""
     st = st or state()
@@ -685,7 +809,8 @@ def _replay(st: CanvasState) -> tuple[list[tuple[str, dict]], dict[str, list[str
     """What a page connecting is told (`/events`): the frames to render, the ids per lane it may keep,
     and how many each lane has hidden, which is what its empty state counts. A lane of only hidden frames
     stays listed, empty, so a page still holding its cards drops them. Caller holds `_lock`."""
-    backlog = [(lane, dict(f)) for lane, frames in st.lanes.items() for f in _rendered(frames).values()]
+    backlog = [(lane, {**f, "ver": frame_ver(f)}) for lane, frames in st.lanes.items()
+               for f in _rendered(frames).values()]
     lane_ids = {lane: list(_rendered(frames)) for lane, frames in st.lanes.items()}
     hidden = {lane: n for lane in st.lanes if (n := _hidden_count(st, lane))}
     return backlog, lane_ids, hidden
@@ -738,7 +863,7 @@ def _on_lane_shrunk(lane: str, session: str | None = None, why: str = "delete") 
     left SCATTERED, re-pack the lane exactly as `command-bridge relayout` does. Also run on every lane
     at boot, for frames archived while the server was down. Returns whether it re-packed.
 
-    JJ, 2026-10-15, after ~118 frames were archived and the 4 survivors sat tens of thousands of px
+    JJ, after ~118 frames were archived and the 4 survivors sat tens of thousands of px
     apart: *"I wonder if that's something that can be part of the tooling and happens automatically
     … so that this doesn't happen again and you don't have to remember it to fix it."* Sticky layout
     still holds for an ordinary delete: only a band wider than `folder.scattered` allows triggers.
@@ -858,6 +983,7 @@ def set_live(lane: str, session: str | None = None) -> int:
     # What was held may have crossed the line while it waited: its frame goes back on the page first.
     if look and look.get("id"):
         keep_fresh(lane, str(look["id"]), st)
+        _owed_shown(st, lane, str(look["id"]))   # the held look fires now, on his switch
     if armed:
         _keep_cue_fresh(armed, lane, st)
     n = _publish(st, "switch", {"lane": lane})
@@ -921,7 +1047,7 @@ def _draw_shot_path(lane: str, fid: str) -> Path:
 
 def _spawn_draw_shot(lane: str, out: Path, session: str | None = None) -> None:
     """Shoot `lane`'s canvas in a private browser, in the BACKGROUND, so a human draw reaches the
-    agent WITH its picture rather than a pointer to go run `shot` (JJ 2026-09-09: "wouldn't it be
+    agent WITH its picture rather than a pointer to go run `shot` (JJ: "wouldn't it be
     better that whatever you receive is the screenshot").
 
     A subprocess, on purpose and twice over: the shot drives sync Playwright, which cannot run inside
@@ -990,6 +1116,7 @@ def _publish_look(st: CanvasState, event: str, payload: dict) -> int:
     with _lock:
         st.last_look[_lane_of(msg)] = (event, msg)
     n = _publish(st, event, msg)
+    look_reached(st, msg["at"], n)
     # SENT, AND TO HOW MANY PAGES (backlog 10-02, focus misses on a long-open page; vela, 2026-11-14). The
     # page stamps what it did with it as `canvas_look_outcome`, keyed by the same `at`: a look sent to a page
     # with no outcome never arrived.
@@ -1010,6 +1137,121 @@ def last_look(st: CanvasState, lane: str) -> tuple[str, dict] | None:
     with _lock:
         got = st.last_look.get(lane)
     return (got[0], {**got[1], "replay": True}) if got else None
+
+
+LOOK_ANSWERS_KEPT = 24
+"""How many recent looks keep their per-page answers for `look_verdict`: the newest, nothing grows."""
+
+
+def _look_entry(st: CanvasState, at: float) -> dict:
+    """The answers kept for the look `at`, made if new; the oldest dropped past LOOK_ANSWERS_KEPT. Under _lock."""
+    got = st.look_answers.get(at)
+    if got is None:
+        got = st.look_answers[at] = {"reached": None, "pages": {}}
+        for old in sorted(st.look_answers)[:max(0, len(st.look_answers) - LOOK_ANSWERS_KEPT)]:
+            del st.look_answers[old]
+    return got
+
+
+def look_reached(st: CanvasState, at: float, n: int) -> None:
+    """The look stamped `at` was sent to `n` pages (`canvas_look_sent`'s `delivered_to`)."""
+    with _lock:
+        _look_entry(st, at)["reached"] = n
+
+
+def look_answered(st: CanvasState, at: float, view: str | None, outcome: str | None = None,
+                  visible: bool | None = None, in_view: bool | None = None, peer: str | None = None) -> None:
+    """A page said what it did with the look stamped `at` (`/canvas/look-outcome`): it got it, and what it did, kept
+    per page (its latest word: `framed` then `landed`) for `look_verdict`.
+
+    A page that names no view is keyed by `peer`, where it posts from: a key per answer counted its `framed` then
+    `landed` as two pages, and the wait ended before another page could answer (mizar). Two view-less pages behind one
+    address count as one, which errs the safe way: too few answers only lets the wait run to its grace. Their words
+    share the key, so a landing in view on a visible page is the strongest a key holds: a later weaker word (the
+    other tab's other_lane) never replaces it, or yes would flip to no (mizar)."""
+    with _lock:
+        if outcome is not None:
+            pages = _look_entry(st, at)["pages"]
+            page = view or f"peer:{peer or '?'}"
+            word = {"outcome": outcome, "visible": visible, "in_view": in_view}
+            if not (_landed_in_front(pages.get(page)) and not _landed_in_front(word)):
+                pages[page] = word
+        if not view:
+            return                                      # no view: not a page `canvas_view` can name
+        if at > st.answered.get(view, 0.0):
+            st.answered[view] = at
+        if len(st.answered) > 24:                       # the newest two dozen pages, nothing grows
+            for k, _ in sorted(st.answered.items(), key=lambda kv: kv[1])[:len(st.answered) - 24]:
+                del st.answered[k]
+
+
+def _landed_in_front(p: dict | None) -> bool:
+    """A page's word is a landing he saw: it landed the look, in view, on a page that is visible."""
+    return bool(p) and p["outcome"] == "landed" and p.get("visible") is True and p.get("in_view") is not False
+
+
+NOT_LANDED_IN_FRONT = {"other_lane", "superseded", "expired", "hand"}
+"""What a page in front answered that means the frame did not land there (and `landed` out of view)."""
+
+
+def look_verdict(st: CanvasState, at: float) -> dict:
+    """WHETHER THE LOOK `at` LANDED IN FRONT OF HIM: `yes` when a VISIBLE page landed it in view; `no` when a page in
+    front answered and none landed it (another lane, superseded, expired, his hand, landed out of view); else
+    `cannot_tell`, with `why` in the pages' own terms. A hidden page saying `landed` is no landing he saw: the case of
+    a phone in the background that answered while three pages had been sent the look."""
+    with _lock:
+        got = st.look_answers.get(at) or {"reached": None, "pages": {}}
+        pages = [dict(p) for p in got["pages"].values()]
+        reached = got["reached"]
+    front = [p for p in pages if p.get("visible") is True]
+    out: dict = {"reached": reached, "answered": len(pages), "visible": len(front)}
+    if any(_landed_in_front(p) for p in front):
+        out["landed"] = "yes"
+    elif any(p["outcome"] in NOT_LANDED_IN_FRONT or (p["outcome"] == "landed" and p.get("in_view") is False)
+             for p in front):
+        out["landed"] = "no"
+    else:
+        out["landed"] = "cannot_tell"
+        out["why"] = (f"no page of his in front answered: {reached if reached is not None else '?'} pages reached, "
+                      f"{len(pages)} answered, {len(front)} visible; it lands when he brings one forward")
+    return out
+
+
+async def await_landed(st: CanvasState, at: float, grace: float, step: float = 0.05) -> dict:
+    """`look_verdict` for the look `at`, as soon as it is `yes` or `no`, else as it stands after `grace` seconds. Nothing
+    is waited for when nothing can still answer: a look that reached no page (his canvas closed, nothing connected),
+    or one whose every page has answered already."""
+    import asyncio
+    loop = asyncio.get_running_loop()
+    end = loop.time() + grace
+    while True:
+        got = look_verdict(st, at)
+        all_in = got["reached"] is not None and got["answered"] >= got["reached"]
+        if got["landed"] != "cannot_tell" or all_in or loop.time() >= end:
+            return got
+        await asyncio.sleep(step)
+
+
+def not_landed(st: CanvasState, lane: str | None, view: str | None, now: float) -> str | None:
+    """The frame of `lane`'s last camera move when the page `view` has not answered it for LOOK_ANSWER_GRACE_S,
+    else None (JJ, the app minimized: "the frame didn't move"). A page that can run a look
+    answers it at once, whatever it did with it, so silence past the grace means the page never ran it: frozen
+    in the background, or its stream dead until it reconnects. Only the answer of the page he is on counts: a
+    page that names no view (a bare `/canvas` tab, `shot`, `inspect`, spectate) is never his, and counting it
+    hid a frozen phone behind an agent's screenshot (the verifier)."""
+    from ..config import LOOK_ANSWER_GRACE_S
+    if not lane:
+        return None
+    with _lock:
+        got = st.last_look.get(lane)
+        heard = st.answered.get(view, 0.0) if view else 0.0
+    if not got:
+        return None
+    msg = got[1]
+    at = msg.get("at") or 0.0
+    if now - at < LOOK_ANSWER_GRACE_S or heard >= at:
+        return None
+    return str(msg.get("id") or msg.get("selector") or "") or "(whole lane)"
 
 
 def publish(event: str, payload: dict, session: str | None = None) -> int:
@@ -1038,7 +1280,7 @@ def _frame_view(lane: str, fid: str, measured: bool = True, st: CanvasState | No
     st = st or state()
     f = st.lanes[lane][fid]
     out = {"id": fid, "kind": f["kind"], "title": f["title"]}
-    # A render failure the page reported (JJ, 2026-09-24) — carried on the frame, not the geometry, so
+    # A render failure the page reported (JJ) — carried on the frame, not the geometry, so
     # it survives with no live page and reaches an agent that drew off the lane JJ is watching.
     if f.get("render_error"):
         out["render_error"] = f["render_error"]
@@ -1054,6 +1296,8 @@ def _frame_view(lane: str, fid: str, measured: bool = True, st: CanvasState | No
     if f.get("updated"):
         out["updated_s"] = round(time.time() - f["updated"], 1)
     geo = (st.geometry.get(lane) or {}).get(fid)
+    if geo and not _of_version(geo, frame_ver(f), st.geometry_at.get(lane) or 0.0, f.get("updated") or 0.0):
+        geo = {k: v for k, v in geo.items() if k not in MEASURES}   # where it sits, but no verdict on this version
     if geo:
         out.update(geo)
     # spec 019: the effective min font, fit scale and `readable` verdict — nulled when no page is
@@ -1061,7 +1305,8 @@ def _frame_view(lane: str, fid: str, measured: bool = True, st: CanvasState | No
     # merged above and adds `readable`, so a stale geo value cannot leak in as a live reading.
     out.update(frame_legibility(geo if measured else None))
     if not measured:
-        out.pop("image_px", None)   # merged from the raw geometry above; with no page it is a stale reading
+        for k in ("image_px", "tall_x", "image_share", "pictures_loading", "contrast"):
+            out.pop(k, None)        # merged from the raw geometry above; with no page it is a stale reading
     return out
 
 
@@ -1099,6 +1344,92 @@ def viewport_with_aspect(vp: dict | None) -> dict | None:
     return out
 
 
+def page_label(viewport: dict | None) -> str:
+    """A page named by the shape of its canvas, which is what changes a frame's reading: `portrait 412x780`."""
+    w, h = (viewport or {}).get("width"), (viewport or {}).get("height")
+    if not (isinstance(w, (int, float)) and isinstance(h, (int, float)) and w > 0 and h > 0):
+        return "a page"
+    return f"{'portrait' if h > w else 'landscape'} {int(w)}x{int(h)}"
+
+
+def strictest_reading(readings: dict[str, dict], fid: str, showing: list[str]) -> dict | None:
+    """One frame's reading, judged by the pages SHOWING its lane, the strictest of them on each measure: the
+    smallest text, the tallest shape (with that page's picture share), the worst contrast. `on` names the page
+    each came from, so a warning measured on his phone is not read as a laptop problem. None when no page showing
+    the lane has measured the frame: the caller falls back to the last open canvas's reading. PURE."""
+    cand = [(r["frames"][fid], page_label(r.get("viewport"))) for v in showing
+            if isinstance(r := readings.get(v), dict) and isinstance((r.get("frames") or {}).get(fid), dict)]
+    if not cand:
+        return None
+
+    def worst(value, lower_is_worse: bool) -> tuple[dict, str] | None:
+        best: tuple[float, dict, str] | None = None
+        for g, label in cand:
+            v = value(g)
+            if isinstance(v, (int, float)) and (best is None or (v < best[0] if lower_is_worse else v > best[0])):
+                best = (v, g, label)
+        return (best[1], best[2]) if best else None
+
+    geo, on = dict(cand[0][0]), {}
+    for key in ("min_font_px", "fit_scale", "tall_x", "image_share", "pictures_loading", "contrast"):
+        geo.pop(key, None)
+    # Any page still waiting on pictures has no final shape yet, so the verdict is still coming.
+    loading = max((g.get("pictures_loading") or 0 for g, _ in cand
+                   if isinstance(g.get("pictures_loading"), int)), default=0)
+    if loading > 0:
+        geo["pictures_loading"] = loading
+    small = worst(lambda g: g.get("min_font_px"), True)
+    if small:
+        geo["min_font_px"], on["min_font_px"] = small[0]["min_font_px"], small[1]
+        if small[0].get("fit_scale") is not None:
+            geo["fit_scale"] = small[0]["fit_scale"]
+    tall = worst(lambda g: g.get("tall_x"), False)
+    if tall:
+        geo["tall_x"], on["tall_x"] = tall[0]["tall_x"], tall[1]
+        if tall[0].get("image_share") is not None:
+            geo["image_share"] = tall[0]["image_share"]
+    con = worst(lambda g: g["contrast"].get("ratio") if isinstance(g.get("contrast"), dict) else None, True)
+    if con:
+        geo["contrast"], on["contrast"] = con[0]["contrast"], con[1]
+    if on:
+        geo["on"] = on
+    return geo
+
+
+MEASURES = ("min_font_px", "fit_scale", "tall_x", "image_share", "pictures_loading", "contrast", "image_px", "on")
+"""What a page's reading says about how a frame READS (as against where it sits): the fields a reading of an older
+version of the frame must not lend the current one."""
+
+
+def _of_version(g: object, ver: str | None, arrived: float, since: float) -> bool:
+    """Whether one page's reading of a frame is a reading of its current version. A page names the version it drew
+    (`ver`); a page that predates that is held to arrival after the write instead."""
+    if not isinstance(g, dict):
+        return False
+    if g.get("ver") is not None or ver is None:
+        return g.get("ver") == ver
+    return arrived >= since
+
+
+def current_reading(readings: dict[str, dict], geometry: dict, geometry_at: float | None, fid: str,
+                    showing: list[str], updated: float | None, ver: str | None = None) -> dict | None:
+    """The reading a frame is judged by: the strictest of the pages showing its lane, else the last open canvas's,
+    counting only readings that arrived AFTER the frame's last write. PURE.
+
+    A page measures a frame only when it lays it out, so after a rewrite the last reading can still be of the old
+    version: a frame trimmed to fit was refused as too tall on the shape it had before the trim. A reading from before
+    the write is no reading: the frame is unmeasured, which the say gate already waits on for its render window and
+    then lets speak."""
+    since = updated or 0.0
+    fresh = {v: r for v, r in (readings or {}).items() if isinstance(r, dict)
+             and _of_version(((r.get("frames") or {}).get(fid)), ver, r.get("at") or 0.0, since)}
+    got = strictest_reading(fresh, fid, showing)
+    if got is not None:
+        return got
+    g = (geometry or {}).get(fid)
+    return g if _of_version(g, ver, geometry_at or 0.0, since) else None
+
+
 def frame_legibility(geo: dict | None) -> dict:
     """Per-frame legibility for `status` (spec 019 FR2) — the same page-measures / server-relays path
     as the viewport (KD1).
@@ -1118,6 +1449,18 @@ def frame_legibility(geo: dict | None) -> dict:
     # never warned (mizar's block C FAIL): the page measured it and /placed stored it for nothing.
     if isinstance(g.get("image_px"), dict):
         out["image_px"] = g["image_px"]
+    # Its shape against the canvas's (`tall_x`) and its worst text against what is behind it (`contrast`),
+    # measured on his page in the theme it shows, relayed the same way; the CLI judges both.
+    if isinstance(g.get("tall_x"), (int, float)):
+        out["tall_x"] = g["tall_x"]
+    if isinstance(g.get("image_share"), (int, float)):
+        out["image_share"] = g["image_share"]
+    if isinstance(g.get("pictures_loading"), int) and g["pictures_loading"] > 0:
+        out["pictures_loading"] = g["pictures_loading"]   # its shape is not final yet: the gate waits
+    if isinstance(g.get("contrast"), dict):
+        out["contrast"] = g["contrast"]
+    if isinstance(g.get("on"), dict):
+        out["on"] = g["on"]                 # which page each reading came from (strictest_reading)
     return out
 
 
@@ -1361,7 +1704,7 @@ class Handler(BaseHTTPRequestHandler):
                     return 500, {"error": "could not write the frame file: %s" % exc,
                                  "folder": lane_folder(lane, st.name)}
             # The full path rides on the frame so the page's "copy path" button can hand it to him
-            # (JJ, 2026-10-01: "another one to copy a path to the file the frame is rendering").
+            # (JJ: "another one to copy a path to the file the frame is rendering").
             folder = lane_folder(lane, st.name)
             if frame.get("file") and folder:
                 frame["path"] = str(Path(folder) / str(frame["file"]))
@@ -1412,7 +1755,7 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, {"ok": True, "delivered_to": sent, "id": fid, "lane": lane, "kind": frame["kind"],
                              "frames": count, "hidden": True,
                              **({"file": frame["file"]} if frame.get("file") else {})}
-            return 200, {"ok": True, "delivered_to": _publish(st, "frame", {**frame, "lane": lane}),
+            return 200, {"ok": True, "delivered_to": _publish(st, "frame", {**frame, "ver": frame_ver(frame), "lane": lane}),
                          "id": fid, "lane": lane, "kind": frame["kind"], "frames": count,
                          **({"file": frame["file"]} if frame.get("file") else {})}
 
@@ -1447,7 +1790,7 @@ class Handler(BaseHTTPRequestHandler):
                 **({"at": payload["at"]} if payload.get("at") else {})}, st)
             if code != 200:
                 return code, body
-            # SURFACE IT (AC4), and PUSH THE PICTURE, not a pointer (JJ 2026-09-09). The shot path is
+            # SURFACE IT (AC4), and PUSH THE PICTURE, not a pointer (JJ). The shot path is
             # computed FIRST so it rides in the very turn the draw surfaces; the shot itself runs in a
             # background process and lands at that path a few seconds later. Best-effort — the frame is
             # already stored and delivered to the page, so neither the turn nor the shot can fail it.
@@ -1498,6 +1841,7 @@ class Handler(BaseHTTPRequestHandler):
                 if kept:
                     st.lanes[lane] = kept
                 st.geometry.pop(lane, None)
+                st.geometry_at.pop(lane, None)
                 st.viewport.pop(lane, None)
                 st.shown.pop(lane, None)
                 # A camera move held for a lane whose frames are being thrown away has nothing left
@@ -1557,9 +1901,13 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/point", "/look", "/zoom", "/cue"):
             return self._camera(path, payload, lane, st)
 
+        # A say marking the showing its gate judged: bookkeeping, not a camera move, so from any lane.
+        if path == "/judged":
+            return 200, _mark_judged(lane, str(payload.get("id") or ""), st)
+
         if path == "/reveal":
             # A click in a frame on a link to a hidden one. The frame is on disk, so "no frame" would be
-            # false (JJ, 2026-10-22: a click flies the camera there). Same-lane and moves nothing itself.
+            # false (JJ: a click flies the camera there). Same-lane and moves nothing itself.
             fid = str(payload.get("id") or "")
             if not _is_frame(lane, fid, st):
                 return 404, _no_frame(fid, lane, st)
@@ -1617,8 +1965,16 @@ class Handler(BaseHTTPRequestHandler):
             # The page telling us what it measured. Not fanned out — this is
             # inbound truth, and echoing it would be a loop.
             with _lock:
+                now = time.time()
                 st.geometry[lane] = payload.get("frames") or {}
+                st.geometry_at[lane] = now
                 st.viewport[lane] = payload.get("viewport") or {}
+                # This page's own reading, kept apart from the other pages'. A page that names no view (a bare
+                # /canvas tab, `shot`, spectate) is never his, so it keeps none.
+                view = payload.get("view")
+                if isinstance(view, str) and 1 <= len(view) <= 64:
+                    st.readings.setdefault(lane, {})[view] = {
+                        "frames": st.geometry[lane], "viewport": st.viewport[lane], "at": now}
                 # PIN each frame where the page laid it (spec 022 FR6): from then on it is an `at`,
                 # replayed to every page and written into the lane's index.json, so neither a
                 # reconnect nor a restart re-packs the board. The page is the only placer (it alone
@@ -1645,6 +2001,8 @@ class Handler(BaseHTTPRequestHandler):
                 for f in _rendered(st.lanes.get(lane, {})).values():
                     f.pop("at", None)
                 st.geometry.pop(lane, None)
+                st.geometry_at.pop(lane, None)
+                st.readings.pop(lane, None)
                 hidden = _hidden_count(st, lane)
             st.store.touch()
             return 200, {"ok": True, "lane": lane,
@@ -1653,13 +2011,13 @@ class Handler(BaseHTTPRequestHandler):
                              "lane": lane, **({"auto": str(payload["auto"])} if payload.get("auto") else {})})}
 
         if path == "/show":
-            # THE AGENT OPENS OR CLOSES ITS OWN CANVAS (JJ, 2026-10-13: *"I would also like a way for
+            # THE AGENT OPENS OR CLOSES ITS OWN CANVAS (JJ: *"I would also like a way for
             # you to control when to open and close the canvas"*, for any agent with its own lane).
             # Dumb relay: the page decides, and only acts when the lane is the one he is on.
             want = str(payload.get("action") or "")
             if want not in ("open", "close"):
                 return 400, {"error": "action must be open or close", "code": "invalid_input"}
-            # NEVER ANOTHER AGENT'S TO MOVE (JJ, 2026-11-06: "I would like you to have control on when to
+            # NEVER ANOTHER AGENT'S TO MOVE (JJ: "I would like you to have control on when to
             # show or hide the canvas"; magnus: only the lane he is on, and in liaison mode only the lead).
             # What he has on screen belongs to the lane he is on, so from anywhere else this is refused out
             # loud. It used to answer `ok` and do nothing, which an agent reads as done.
@@ -1686,7 +2044,7 @@ class Handler(BaseHTTPRequestHandler):
                          "delivered_to": _publish(st, "show", {"lane": lane, "action": want, "at": at})}
 
         if path == "/rendered":
-            # A diagram frame's RENDER OUTCOME (JJ, 2026-09-24): the page reports whether a mermaid
+            # A diagram frame's RENDER OUTCOME (JJ): the page reports whether a mermaid
             # frame drew or threw. Merged onto the FRAME — not into `_geometry`, which /placed replaces
             # wholesale — and fired regardless of the live lane, so `status` (and `set` through
             # `_await_legibility`) can tell the DRAWING agent its diagram failed even when JJ is on
@@ -1763,7 +2121,8 @@ class Handler(BaseHTTPRequestHandler):
                              **({"deferred": "hidden: comes back when the say is accepted"}
                                 if _is_hidden(lane, msg["id"], st) else {})}
             if msg["id"]:
-                _mark_shown(lane, msg["id"], st)
+                _mark_shown(lane, msg["id"], st, new_showing=True)
+                _owed_shown(st, lane, str(msg["id"]))
             return 200, {"ok": True, "delivered_to": _publish_look(st, "look", msg), **msg}
 
         if path == "/point":
@@ -1772,7 +2131,7 @@ class Handler(BaseHTTPRequestHandler):
                    "look": bool(payload.get("look")), "lane": lane}
             # A point at a frame whose file is there but not rendered yet renders it first; a point at
             # something that cannot be there is refused — an "ok" for a look at nothing left him on an
-            # old frame while the agent talked about a new one (JJ, 2026-10-23).
+            # old frame while the agent talked about a new one (JJ).
             if msg["selector"]:
                 missing = _no_target(str(msg["selector"]), lane, st)
                 if missing:
@@ -1781,7 +2140,7 @@ class Handler(BaseHTTPRequestHandler):
             # `_point`). An empty selector is the CLEAR, so it removes the stored point rather than
             # storing a highlight of nothing. Only the HIGHLIGHT is kept: replaying `--look` on a
             # reconnect, a reload or a switch-back re-ran a camera move he may have panned away from
-            # since, and only a fresh `point --look` moves the camera (JJ, 2026-10-22).
+            # since, and only a fresh `point --look` moves the camera (JJ).
             if msg["selector"]:
                 st.point[lane] = {**msg, "zoom": False, "look": False}
             else:
@@ -1794,7 +2153,10 @@ class Handler(BaseHTTPRequestHandler):
                 _stamp_inside(st, lane, msg["selector"], inside)
             # A highlight the viewer cannot see is a reference with no referent.
             target = str(msg["selector"] or "").lstrip("#.")
-            _mark_shown(lane, target, st)   # a no-op unless the selector names a frame on this lane
+            # a no-op unless the selector names a frame on this lane; a camera move to it is a new showing
+            _mark_shown(lane, target, st, new_showing=bool(msg["look"] or msg["zoom"]))
+            if msg["look"] or msg["zoom"]:
+                _owed_shown(st, lane, target.split(":", 1)[0])   # a camera move; a no-op unless it names a frame
             vp = st.viewport.get(lane) or {}
             if target and target in (vp.get("offscreen") or []) \
                     and not (msg["zoom"] or msg["look"]):
@@ -1823,7 +2185,7 @@ class Handler(BaseHTTPRequestHandler):
         spoken between them keep only the last.
 
         `clip: true` is `say --show`'s look: the frame rides THAT clip's header, and his page opens
-        the canvas on it when the clip plays (JJ, 2026-10-27: *"You didn't focus the frame, so I
+        the canvas on it when the clip plays (JJ: *"You didn't focus the frame, so I
         didn't understand what you were saying"*). So it is only validated: an accepted say marks it
         shown, and it is NOT held for the lane: a lane slot fires once on the switch and is
         overwritten by the next look, so two held clips about two frames played over one of them,
@@ -1835,7 +2197,7 @@ class Handler(BaseHTTPRequestHandler):
             return 404, _no_frame(fid, lane, st)
         msg = {"id": fid, "all": bool(payload.get("all")), "lane": lane}
         if fid and not clip:
-            _mark_shown(lane, fid, st)
+            _mark_shown(lane, fid, st, new_showing=True)
         if clip and fid:
             return 200, {"held": True, "id": fid, "all": False, "lane": lane,
                          "live_lane": st.live, "reason": "off_lane", "rides_clip": True,

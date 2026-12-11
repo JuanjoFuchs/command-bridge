@@ -31,12 +31,12 @@ def test_the_bridge_has_no_pair_button():                                  # AC2
 
 
 RT = {"host": "127.0.0.1", "port": 8765, "token": "tok/+=", "pid": 1,
-      "lan": {"ip": "192.168.1.169", "url": "http://192.168.1.169:8765"}}
+      "lan": {"ip": "192.168.1.42", "url": "http://192.168.1.42:8765"}}
 
 
 def test_status_gives_a_pairing_link_per_path():                           # AC3
     links = cli._pair_links(RT, "https://abc.ngrok-free.app/?token=x")
-    assert links == {"lan": "http://192.168.1.169:8765/pair?token=tok%2F%2B%3D",
+    assert links == {"lan": "http://192.168.1.42:8765/pair?token=tok%2F%2B%3D",
                      "tunnel": "https://abc.ngrok-free.app/pair?token=tok%2F%2B%3D"}
 
 

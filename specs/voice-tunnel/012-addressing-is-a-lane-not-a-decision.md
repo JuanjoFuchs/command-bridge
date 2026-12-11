@@ -26,10 +26,10 @@ nobody else, until he switches again.
 
 **The purpose is bandwidth**, which is this project's stated *why* (Voice Tunnel: *"I am trying
 to increase the bandwidth between me, my intent, my ideas, and my agents"*). Today he can only talk to
-one agent at a time and the others are idle while he does. JJ, 2026-08-21: *"I am on a critical need of
+one agent at a time and the others are idle while he does. JJ: *"I am on a critical need of
 increasing my intent per minute."*
 
-## JJ's design, verbatim (dictated 2026-08-21, stitched from eight consecutive turns)
+## JJ's design, verbatim (stitched from eight consecutive turns)
 
 > *"Maybe this could be like a meeting. I'm in a meeting with multiple agents, and I refer to those
 > agents, I named them. For example, let's say you are Claude and then I have another one that's Codex,
@@ -490,7 +490,7 @@ Every criterion names its validation method. `corpus` means replayed against the
       live session. The orb half of the old criterion moved to AC-18, where the blocked harnesses live.
 - [x] **AC-20** `manual` — **FR6, FR7.** Two agents, one phone, one session: he switches by voice and by tap, both are
       heard, and the off-lane one is visibly waiting. **Irreducibly manual** — it needs a real microphone, a
-      real phone and two real agents, which is the one thing no harness in this repo can produce. ✅ **Confirmed by JJ 2026-08-26**, from a morning of real use with four lanes rather than a staged run — asked directly and answered *"Yes to all."*
+      real phone and two real agents, which is the one thing no harness in this repo can produce. ✅ **Confirmed by JJ**, from a morning of real use with four lanes rather than a staged run — asked directly and answered *"Yes to all."*
 
 ## What is not done, what is missing, and who owns clearing it
 

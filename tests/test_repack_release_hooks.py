@@ -56,10 +56,12 @@ function wakeImages() {} function apply() {} function paintLanes() {} function r
 function landIfLeftBlank() {} function focusLatestOnOpen() {} function latestCardId() { return null; }
 function autoFocus() {} function clipLook() {} function fireArmed() {} function aimAt() {}
 function rememberExplicit() {} function looksDone() {} function report() {} function viewMoved() {}
+function checkLanded() {}   // where the camera stopped (test_look_landed.py)
 function lookOrWait() {} function boxSig() { return ""; }
+function endHold() { lookHold = null; }   // the look hold ends (phone-look-focus N1); its report is stamps' business
 // lookAt's look stamps (canvas-look-stamps, 42fcf98): a parked look superseded, and every outcome reported
 function supersedeParked() {} function reportLook() {}
-function zoomTo() { calls.push("zoomTo"); }
+function zoomTo() { calls.push("zoomTo"); return true; }   // it moved (the real one says so since N1)
 let roCallback = null;
 class ResizeObserver { constructor(cb) { roCallback = cb; } observe() {} }
 const view = {};
@@ -76,7 +78,7 @@ def _run(steps: str) -> dict:
     prog = (_SIM + '\nonRelayout({ lane: "magnus", auto: "connect" });\n'   # waiting: he is looking at magnus
             + steps + "\nprocess.stdout.write(JSON.stringify({calls, waiting: [...repackLater], "
             "pinnedMagnus: pinned('magnus')}));")
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20, check=True)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True)
     return json.loads(out.stdout)
 
 

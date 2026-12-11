@@ -1,6 +1,6 @@
 """An .anim.html frame is sized to its content, so no animation can ever show a scrollbar.
 
-JJ 2026-11-19 15:35:38: "wait, this bandwidth frame is showing a scroll bar. Why?" · 15:36:00: "But I thought the frames
+JJ: "wait, this bandwidth frame is showing a scroll bar. Why?" · "But I thought the frames
 would accommodate the content and not the other way around." The canvas sized an animation's box from
 window.width/height alone (default 1280x720); a file that drew taller than that (talk-03: a width-fit svg, 868 px)
 scrolled inside a box he can't even scroll (pointer-events: none). The page can't read a sandboxed opaque-origin
@@ -24,7 +24,7 @@ needs_node = pytest.mark.skipif(NODE is None, reason="node not on PATH")
 
 def _node(prog: str):
     assert NODE is not None
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 

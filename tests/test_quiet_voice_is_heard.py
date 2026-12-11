@@ -1,6 +1,6 @@
 """His waveform shows for EVERY phrase he speaks, at his mic's real (quiet) level.
 
-JJ, 2026-10-28 15:37: "whenever I speak now, I don't always see the animation of the waveform
+JJ: "whenever I speak now, I don't always see the animation of the waveform
 whenever I speak. It sometimes plays, sometimes it doesn't. I don't know what drives that. That
 waveform is a critical piece of the feedback for me to know whether you are picking up what I'm
 saying."
@@ -26,6 +26,9 @@ import re
 
 import numpy as np
 import pytest
+
+from command_bridge import browser_low
+from tests.no_chromium import no_chromium
 
 SHELL = pathlib.Path(__file__).resolve().parents[1] / "command_bridge" / "web" / "shell.html"
 CHUNK_MS = 1024 / 48000 * 1000          # one capture block at 48 kHz, ~21 ms
@@ -64,9 +67,9 @@ def page():
     pw = pytest.importorskip("playwright.sync_api")
     with pw.sync_playwright() as p:
         try:
-            b = p.chromium.launch()
+            b = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001 — playwright without its browser (a CI runner): skip, as elsewhere
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         pg = b.new_page()
         pg.set_content("<html><body></body></html>")
         pg.add_script_tag(content=_detector_source() + "\nwindow.__det = { speechStep, newSpeechState };")

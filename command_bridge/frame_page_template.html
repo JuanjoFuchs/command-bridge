@@ -1,0 +1,125 @@
+<!doctype html>
+<!-- A frame app's page, the same for every app: generated into <name>.live/index.html by `command-bridge frame ship`.
+     It only draws what app.py shaped (columns, rows, cards, flags) and never builds HTML from data: every value is set
+     with textContent. Minutes in a column count up here from the stored entry time, so the data holds no clock. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: #fafaf7; color: #1d1d1b; font: 15px/1.35 system-ui, sans-serif; }
+  .fa-wrap { padding: 16px; box-sizing: border-box; width: 100%; }
+  .fa-title { font: 600 20px/1.2 Georgia, serif; margin: 0 0 12px; }
+  .fa-grid { display: grid; gap: 8px; }
+  .fa-head { font: 600 13px system-ui, sans-serif; color: #5c5c58; text-transform: uppercase; letter-spacing: .04em; }
+  .fa-rowhead { font: 600 14px system-ui, sans-serif; display: flex; align-items: center; gap: 6px;
+                align-self: start; padding-top: 8px; }
+  .fa-dot { width: 10px; height: 10px; border-radius: 50%; background: #8a8a85; flex: none; }
+  .fa-flag { font: 12px system-ui, sans-serif; color: #8a3b12; background: #f6e3d6; border-radius: 4px; padding: 0 6px; }
+  .fa-cell { min-height: 48px; border-radius: 6px; background: #f0efe9; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+  .fa-cell.fa-over { outline: 2px solid #c2410c; }
+  .fa-card { background: #fff; border-radius: 6px; padding: 6px 8px; border-left: 4px solid #8a8a85;
+             box-shadow: 0 1px 2px rgba(0,0,0,.08); cursor: default; overflow-wrap: anywhere; }
+  .fa-card[draggable="true"] { cursor: grab; }
+  .fa-meta { color: #5c5c58; font-size: 13px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .fa-count { display: inline-block; height: 6px; background: #3f6f8f; border-radius: 3px; vertical-align: middle; }
+  .fa-empty { color: #8a8a85; font-size: 13px; font-style: italic; }
+</style>
+</head>
+<body>
+<div class="fa-wrap"><h1 class="fa-title" id="fa-title"></h1><div class="fa-grid" id="fa-grid"></div></div>
+<script>
+(function () {
+  var state = { data: null, version: null };
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  }
+  function minutes(since) { return Math.max(0, Math.floor((Date.now() / 1000 - since) / 60)); }
+  function fieldNode(name, f) {
+    if (f.kind === 'since_column') return el('span', 'fa-since', minutes(f.since) + ' min');
+    if (f.kind === 'count') {
+      var w = el('span', 'fa-count'); var n = parseFloat(f.text) || 0;
+      w.style.width = Math.min(120, Math.max(2, n * 8)) + 'px';
+      var s = el('span'); s.appendChild(w); s.appendChild(el('span', null, ' ' + f.text)); return s;
+    }
+    return el('span', 'fa-' + f.kind, f.text);
+  }
+  function card(c, drag) {
+    var n = el('div', 'fa-card');
+    n.id = 'fa-card-' + c.key;
+    var names = Object.keys(c.fields);
+    var title = names.filter(function (k) { return c.fields[k].kind === 'text'; })[0] || names[0];
+    if (title) n.appendChild(el('div', 'fa-text', c.fields[title].text));
+    var meta = el('div', 'fa-meta');
+    names.forEach(function (k) { if (k !== title) meta.appendChild(fieldNode(k, c.fields[k])); });
+    n.appendChild(meta);
+    var lane = names.filter(function (k) { return c.fields[k].kind === 'lane' && typeof c.fields[k].hue === 'number'; })[0];
+    if (lane) n.style.borderLeftColor = 'hsl(' + c.fields[lane].hue + ', 55%, 50%)';
+    if (drag) {
+      n.setAttribute('draggable', 'true');
+      n.addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/plain', c.key); });
+    }
+    return n;
+  }
+  function draw() {
+    var d = state.data; if (!d) return;
+    document.getElementById('fa-title').textContent = d.title || '';
+    var g = document.getElementById('fa-grid'); g.textContent = '';
+    var cols = d.columns || [];
+    g.style.gridTemplateColumns = (d.rows.length > 1 || d.rows[0] ? 'minmax(0, 12em) ' : '') +
+      cols.map(function () { return 'minmax(0, 1fr)'; }).join(' ');
+    var swim = d.rows.length > 1 || !!d.rows[0];
+    if (swim) g.appendChild(el('div'));
+    cols.forEach(function (c) { g.appendChild(el('div', 'fa-head', c.label)); });
+    d.rows.forEach(function (r) {
+      var flags = (d.flags || {})[r] || [];
+      if (swim) {
+        var h = el('div', 'fa-rowhead'); var dot = el('span', 'fa-dot');
+        // the row's colour: the roster hue of a lane field on its cards whose value is the row itself
+        (d.cards || []).some(function (k) {
+          return k.row === r && Object.keys(k.fields).some(function (f) {
+            var x = k.fields[f];
+            if (x.kind === 'lane' && x.text === r && typeof x.hue === 'number') {
+              dot.style.background = 'hsl(' + x.hue + ', 55%, 50%)'; return true;
+            }
+            return false;
+          });
+        });
+        h.appendChild(dot); h.appendChild(el('span', null, r));
+        flags.forEach(function (f) { h.appendChild(el('span', 'fa-flag', f === 'empty' ? 'idle' : 'over limit')); });
+        g.appendChild(h);
+      }
+      cols.forEach(function (c) {
+        var cell = el('div', 'fa-cell'); cell.dataset.column = c.id; cell.dataset.row = r;
+        if (flags.indexOf('over_limit') >= 0) cell.classList.add('fa-over');
+        var mine = (d.cards || []).filter(function (k) { return k.column === c.id && k.row === r; });
+        if (!mine.length) cell.appendChild(el('div', 'fa-empty', 'nothing here'));
+        mine.forEach(function (k) { cell.appendChild(card(k, d.drag)); });
+        if (d.drag) {
+          cell.addEventListener('dragover', function (e) { e.preventDefault(); });
+          cell.addEventListener('drop', function (e) {
+            e.preventDefault();
+            var key = e.dataTransfer.getData('text/plain');
+            parent.postMessage({ type: 'cb-live-act', action: 'drag', args: { key: key, column: c.id },
+                                 version: state.version }, '*');
+          });
+        }
+        g.appendChild(cell);
+      });
+    });
+    parent.postMessage({ type: 'cb-live-size', width: document.body.scrollWidth, height: document.body.scrollHeight,
+                         min_font: 12 }, '*');
+  }
+  window.addEventListener('message', function (e) {
+    // only the canvas that holds this frame hands it a board: any other window can post a message too
+    if (e.source !== window.parent) return;
+    var m = e.data || {};
+    if (m.type === 'cb-live-data') { state.data = m.data; state.version = m.version; draw(); }
+  });
+  setInterval(function () { if (state.data) draw(); }, 60000);
+})();
+</script>
+</body>
+</html>

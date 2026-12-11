@@ -30,6 +30,8 @@ import subprocess
 import sys
 import threading
 
+import browser_low
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB = ROOT / "command_bridge" / "web"
 TUNNEL_PORT = 8765
@@ -384,7 +386,7 @@ def main() -> int:
     prev_srv, prev_port = serve(out)
 
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = browser_low.launch(p)
 
         # --- the DESIGN side: arrangement C, cropped to its own phone case
         ctx = browser.new_context(viewport={"width": 1400, "height": 950}, device_scale_factor=2)

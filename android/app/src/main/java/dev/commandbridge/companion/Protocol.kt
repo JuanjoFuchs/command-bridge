@@ -204,7 +204,7 @@ object Protocol {
 
 /**
  * Where the agent's voice goes (spec 032 FR1). VOICE_COMMUNICATION (needed for the echo canceller)
- * puts Android in call mode, whose default output is the EARPIECE — JJ, 2026-10-09: "now it's using
+ * puts Android in call mode, whose default output is the EARPIECE — JJ: "now it's using
  * the headset as if I were speaking on the phone. But I was using the speaker." So the service picks:
  * a headset if one is connected, else the loudspeaker; never the earpiece.
  * Values are android.media.AudioDeviceInfo.TYPE_* (literals so this stays JVM-testable).
@@ -283,7 +283,7 @@ class SessionFlags {
 
     /**
      * May a captured frame leave the phone? The page's onChunk gates on exactly these. MUTED STILL SENDS
-     * (spec 064, JJ 2026-10-28: "the only thing you have to listen for while muted is hey Magnus unmute"):
+     * (spec 064, JJ: "the only thing you have to listen for while muted is hey Magnus unmute"):
      * the server keeps nothing while muted and listens only for that phrase. Muted sends no level and no
      * speaking signal, and a closed channel sends nothing at all.
      */
@@ -292,7 +292,7 @@ class SessionFlags {
     /**
      * What the app sends the moment a socket opens, in order. `muted` is deliberately absent.
      *
-     * 🔴 THE CHANNEL IS NOT RE-ASSERTED, unless he tapped while no socket was up. JJ, 2026-10-21:
+     * 🔴 THE CHANNEL IS NOT RE-ASSERTED, unless he tapped while no socket was up. JJ:
      * "even though the UI on the phone was showing that the orb was off, somehow [it] triggered for
      * it to listen to me." The page closes the channel on ITS socket and the server broadcasts it;
      * a service socket that was down then still read open, and its next reconnect re-opened his mic.

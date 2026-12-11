@@ -15,7 +15,7 @@ blocks: []
 
 An agent's off-lane `say` is **held** and raises a hand on its orb until he comes back to that lane. But
 some clips are **announcements of intent** — *"I'm about to run the tests"* — and by the time he switches
-back, the thing is done and the announcement is noise. JJ, 2026-09-01: *"you announce that you're going
+back, the thing is done and the announcement is noise. JJ: *"you announce that you're going
 to do something and then after a while … you have done that thing. So hearing … the turn where you
 announced you were going to do something is not valuable … how could we note that this new turn
 supersedes that old turn?"*
@@ -154,3 +154,4 @@ server restart to deploy.**
 
 - Command Bridge — Parked idea #1 (JJ's verbatim + the synthesis this spec implements).
 - The held-clip queue (`lane_held`) and the hand/`waiting` accounting (spec 029 lineage) this builds on.
+- The written rules for specs, which this spec follows.

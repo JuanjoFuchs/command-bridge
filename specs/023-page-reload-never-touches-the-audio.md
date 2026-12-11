@@ -27,7 +27,7 @@ the user sees becomes the **UI frame**, a same-origin iframe inside the shell, w
 exactly the way the canvas iframe does. A UI change then applies immediately, live, with no deferral
 and no audio interruption.
 
-JJ, 2026-10-02 (voice, magnus lane): *"Ideally I would like the architecture to be separated in a way
+JJ (voice, magnus lane): *"Ideally I would like the architecture to be separated in a way
 that reload does not touch the audio."* · *"Yes, I think we should have that. It's important to have
 it now."*
 
@@ -226,7 +226,7 @@ nothing.
 **NFR1, measured.** Five pushed UI reloads on the dev machine: the new UI document was up in
 0.39–0.46 s and fully rendered with its lanes in 0.45–0.76 s, both including the 250 ms debounce.
 
-**AC2, live.** JJ, on the laptop, 2026-10-05: a UI reload pushed four seconds into a 15-second clip,
+**AC2, live.** JJ, on the laptop: a UI reload pushed four seconds into a 15-second clip,
 then a second one that removed the timeline legend. *"That went away without me noticing"*, and the
 clip played through.
 

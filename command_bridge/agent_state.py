@@ -1,44 +1,47 @@
-"""command_bridge.agent_state — what every agent is doing, read from an optional agent-state file.
+"""command_bridge.agent_state — what every agent is doing, read from the gatherer's file.
 
-Command Bridge can take each lane's state (working, idle, blocked, off) from a JSON file another
-program writes. Command Bridge only reads it: `/fleet/state`, the page's cards and the lead alerts all
-take their state from here, so they cannot disagree with each other. Nothing in this repo writes it.
+Tokens Not Included spec 002 FR11/FR12. JJ: *"I would like Command Bridge to also
+leverage that agent state file."* The standalone gatherer (`tni-agents`) owns the rule of working,
+idle, waiting and delegating (listeners, background jobs, herdr's word, the session logs) and writes
+one document to `~/.agent-state/agents.json` about once a second. Command Bridge only reads it: its
+`/fleet/state`, the page's cards and the lead alerts all take their state from here, so they cannot
+disagree with each other or with TNI. One writer (TC5): nothing in this repo writes that file.
 
-The file is `COMMAND_BRIDGE_AGENT_STATE_FILE`, default `~/.agent-state/agents.json`. Its format:
-
-    {"t": <unix seconds the writer stamped it>,
-     "agents": [{"lane": "<lane name>", "up": true,
-                 "activity": "working" | "delegating" | "waiting" | "idle",
-                 "since": <unix seconds this activity began>, "voice": <optional>}, ...]}
-
-The writer should replace it atomically (write a temp file, then rename) about once a second.
-
-When the file is missing, unreadable or older than `AGENT_STATE_STALE_S`, the state is UNAVAILABLE,
-said so with a remedy, and never derived here instead. Everything else in Command Bridge works without it.
+When the file is missing or older than `AGENT_STATE_STALE_S`, the state is UNAVAILABLE, said so, and
+never derived here instead; a serving Command Bridge then starts the gatherer (a second start while
+one runs exits at once on the gatherer's side, which holds its port as the lock).
 
 STDLIB ONLY, like `fleet`.
 """
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from . import config
 
 CODE = "agent_state_unavailable"
-ENV = "COMMAND_BRIDGE_AGENT_STATE_FILE"
 
-# The file's four activity words -> the words Command Bridge's views already speak (`working`,
+# The gatherer's four activity words -> the words Command Bridge's views already speak (`working`,
 # `idle`, `blocked`, plus `off` for a pane that is down). Delegating is working: its sub-agents are
-# doing the lane's work. Waiting is `blocked`, stopped on a prompt only he can answer.
+# doing the lane's work. Waiting is herdr's `blocked`, stopped on a prompt only he can answer.
 WORDS = {"working": "working", "delegating": "working", "waiting": "blocked", "idle": "idle"}
+
+# A serve turns this on (server.run); a test that builds the app never spawns anything.
+AUTOSTART = {"on": False, "last": 0.0, "pid": None}
 
 
 def path() -> Path:
-    """The agent-state file: `COMMAND_BRIDGE_AGENT_STATE_FILE`, else `~/.agent-state/agents.json`."""
-    return Path(config.agent_state_file())
+    """The gatherer's file: fixed by the gatherer (TC4), so not a setting here. On an isolated run
+    (`config.isolated`) it is the scratch dir's own, never his live one in his home (vela)."""
+    if config.isolated():
+        return Path(config.session_dir()) / ".agent-state" / "agents.json"
+    return Path.home() / ".agent-state" / "agents.json"
 
 
 def _num(x: Any) -> float | None:
@@ -49,14 +52,17 @@ def _num(x: Any) -> float | None:
 
 
 def _unavailable(why: str) -> dict[str, Any]:
-    remedy = (f"run a program that writes the agent-state file (format in command_bridge/agent_state.py), "
-              f"or point {ENV} at one")
+    cmd = config.agents_cmd()
+    remedy = (f"start the gatherer: `{cmd}` (COMMAND_BRIDGE_AGENTS_CMD); a serving Command Bridge "
+              f"starts it itself" if cmd else
+              "install Tokens Not Included's `tni-agents`, or set COMMAND_BRIDGE_AGENTS_CMD to the "
+              "command that starts it")
     return {"error": f"agent state unavailable: {why}", "code": CODE, "remedy": remedy}
 
 
 def read(file: Path | None = None, now: float | None = None) -> dict[str, Any]:
     """`{"doc": <agent-state document>}`, or the unavailable error (`error`, `code`, `remedy`). Never
-    raises. A refused open (the writer's rename in flight) is retried before it counts."""
+    raises. A refused open (the gatherer's rename in flight) is retried before it counts."""
     p = Path(file) if file is not None else path()
     now = time.time() if now is None else now
     text = None
@@ -114,9 +120,47 @@ def lane_rows(doc: dict, lanes: list) -> dict[str, dict[str, Any]]:
 
 
 def snapshot(lanes: list, now: float | None = None, file: Path | None = None) -> dict[str, Any]:
-    """`{"t", "lanes": lane_rows(...)}` for these lanes, or the unavailable error."""
+    """`{"t", "lanes": lane_rows(...)}` for these lanes, or the unavailable error. On a serve, an
+    unavailable read also starts the gatherer (rate-limited, `start_gatherer`)."""
     got = read(file, now)
     if "error" in got:
+        if AUTOSTART["on"]:
+            start_gatherer(now)
         return got
     doc = got["doc"]
     return {"t": doc.get("t"), "lanes": lane_rows(doc, lanes)}
+
+
+def detached() -> dict[str, Any]:
+    """Popen options for a program that outlives this server: no console (so no window on Windows), its own
+    process group, nothing inherited. The gatherer's start and the companion's (companion.py) share them."""
+    kw: dict[str, Any] = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+                          "stderr": subprocess.DEVNULL, "close_fds": True}
+    if os.name == "nt":
+        kw["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0)
+                               | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    else:
+        kw["start_new_session"] = True
+    return kw
+
+
+def start_gatherer(now: float | None = None,
+                   popen: Callable[..., Any] = subprocess.Popen) -> dict[str, Any]:
+    """Start the gatherer, detached so it outlives this server and TNI keeps its agent state. At most
+    once per `AGENT_STATE_RESTART_S`. Returns `{"started": pid}`, `{"skipped": reason}` or an error."""
+    now = time.time() if now is None else now
+    if now - AUTOSTART["last"] < config.AGENT_STATE_RESTART_S:
+        return {"skipped": "started recently"}
+    AUTOSTART["last"] = now
+    argv = config.agents_argv()
+    if not argv:
+        return {"error": "no gatherer to start", "code": "no_gatherer",
+                "remedy": "set COMMAND_BRIDGE_AGENTS_CMD to the command that starts `tni-agents`"}
+    try:
+        proc = popen(argv, **detached())
+    except OSError as exc:
+        return {"error": f"can't start the gatherer: {exc}", "code": "gatherer_start_failed",
+                "remedy": "check COMMAND_BRIDGE_AGENTS_CMD (`command-bridge config get "
+                          "COMMAND_BRIDGE_AGENTS_CMD`)"}
+    AUTOSTART["pid"] = getattr(proc, "pid", None)
+    return {"started": AUTOSTART["pid"], "argv": argv}

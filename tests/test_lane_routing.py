@@ -82,7 +82,7 @@ def test_the_turn_carrying_the_wake_word_belongs_to_the_new_lane(state):
 
 
 def test_a_bare_summons_moves_him_and_asks_the_agent_nothing(state):
-    """JJ, 2026-10-05: *"switching lanes with the wake word, but that not triggering the agent to
+    """JJ: *"switching lanes with the wake word, but that not triggering the agent to
     respond"*. "hey codex" on its own switches the lane, but the turn is logged unaddressed, so it
     reaches no agent's watch and refuses no `say`."""
     turn = speak(state, "Hey Codex.")

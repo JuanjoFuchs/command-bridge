@@ -27,7 +27,7 @@ route, which is available on every platform.
 > method named on it. Build-only verification is insufficient. The agent must iterate until verification
 > passes. The one criterion that needs a real Android session is named as such and is the only one.
 
-## JJ's ruling (2026-08-18)
+## JJ's ruling
 
 Reported live, on a headset, with the speaker list offering only `default`:
 

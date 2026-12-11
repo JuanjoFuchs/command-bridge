@@ -56,7 +56,7 @@ def _scored(stamps):
 
 
 def test_a_stranger_scored_low_is_stamped_rejected_though_the_closest_entry_is_him(state, monkeypatch, stamps):
-    """JJ's kids on the speakerphone, 2026-11-17 20:05: 0.04 against his gallery, so `speaker` is still "me" (the
+    """JJ's kids on the speakerphone: 0.04 against his gallery, so `speaker` is still "me" (the
     closest entry) and `owner` true. magnus read that as a pass. The verdict says what the voice decided."""
     _speak(state, monkeypatch, "it is a colour", config.owner_name(), 0.039, "phone", 0.0, 2.5)
     s = _scored(stamps)[-1]

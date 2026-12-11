@@ -50,6 +50,35 @@ early-return. It may be harmless in their deployment; it would be a hole in ours
 **Rule: every WebSocket connection re-checks both the peer CIDR and the token before the first
 audio frame is read.** No exceptions, no "the HTTP layer already did it."
 
+## The colony tab's proxy is token-gated even on loopback
+
+`/tni/` forwards to Tokens Not Included, which binds 127.0.0.1 because it shows file names from private repos. The
+pages and the canvas are open on the loopback listener; this route is not, because every tunnel arrives on that
+listener and no forwarder's sign-in can be assumed for it. A frame's sub-requests can't carry a token, so the first
+request's `?token=` becomes the `cb_tni` cookie: HttpOnly, SameSite=Strict, `Path=/tni/`, and read only under that
+prefix, so it opens nothing else. A paired phone's device cookie works as everywhere. The token and `session` are
+stripped before forwarding, and the upstream is a fixed base with the path appended, so no request picks the host.
+
+## The gatherer's sunflower is gated like `/fleet/state`
+
+`GET /fleet/gatherer` fetches the agent-state gatherer's `/entities` (127.0.0.1:8792, file names from private repos)
+and maps it to lanes for the `sunflower ²` tab. It runs `_check` on every request, as `/fleet/state` does; the colony's
+`cb_tni` cookie does not open it. The upstream is the fixed `/entities` on `COMMAND_BRIDGE_GATHERER_URL`: nothing of
+the request, token included, goes to the gatherer.
+
+The tab's lines between agents come from the gatherer's `/events` stream, followed by ONE server task
+(`_gatherer_follow`) into a bounded ring (500 message events). `/fleet/gatherer` only reads that ring, mapped to lane
+names (who to whom and the channel, never text), behind the same `_check`. The upstream is the fixed `/events` on the
+same base, with only a `Last-Event-ID` the server keeps, or on a first connect a `since` it computes from the
+fixed `/entities` (a bounded replay so a restart keeps the command dots' last ends): nothing of any request goes to
+the gatherer. A replayed line between agents is history and never reaches a page (only those under 15 s old do).
+
+The board itself (`fleet.cached_board`: the repo canvas, the cards, `command-bridge fleet`) reads the same fixed
+`/entities` by default (TNI spec 005 stage 2, `COMMAND_BRIDGE_FLEET_SOURCE`), synchronously, with no proxy handler, so
+an `HTTP_PROXY` in the environment never carries those file names off the machine. Nothing of any request reaches it;
+what the page gets is still gated as `/fleet/state` and the socket are. The AC8 comparison log
+(`<session dir>/.agent-fleet/compare.jsonl`) holds file paths and stays local.
+
 ## Token comparison
 
 Use `hmac.compare_digest`. A plain `!=` on a secret is timing-attack shaped. This is cheap to

@@ -1,6 +1,6 @@
 """Every code block in a frame has its own copy button, which copies only that block.
 
-JJ, 2026-10-22 10:43: "Whenever there is code in a frame in Command Bridge, I would like that code
+JJ: "Whenever there is code in a frame in Command Bridge, I would like that code
 section to have a copy button as well." Prompted by the `winget upgrade` command magnus put on a frame
 for him to run: the frame's own copy button copies the whole source, markdown and all.
 
@@ -12,8 +12,10 @@ import threading
 
 import pytest
 
+from command_bridge import browser_low
 from command_bridge.canvas import aio
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 pw = pytest.importorskip("playwright.sync_api")
 LANE = "_codecopy"
@@ -69,9 +71,9 @@ def page(page_url):
     canvas.set_live(LANE)
     with pw.sync_playwright() as p:
         try:
-            b = p.chromium.launch()
+            b = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         ctx = b.new_context(permissions=["clipboard-read", "clipboard-write"])
         pg = ctx.new_page()
         yield pg

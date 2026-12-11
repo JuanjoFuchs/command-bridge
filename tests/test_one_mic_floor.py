@@ -62,7 +62,7 @@ def room(monkeypatch, tmp_path):
     closed: list = []
     stamps: list = []
 
-    async def emit(_state, completed, _loop, _pieces=None):
+    async def emit(_state, completed, _loop, _pieces=None, opened=None):
         closed.append(completed[2] - completed[1])
 
     async def nothing(*_a, **_k):
@@ -86,6 +86,7 @@ def _play(st, frames_by_socket):
         loop = asyncio.get_running_loop()
         for ws, frame in frames_by_socket:
             await server._on_audio(st, _pcm(frame), loop, ws)
+        await server._turns_settled(st)                # a closed turn is logged by the session's worker
     asyncio.run(go())
 
 
@@ -130,7 +131,7 @@ def test_his_line_is_his_page_alone_from_its_first_frame(room, monkeypatch):
     st, a, b, closed, _stamps = room
     got: list = []
 
-    async def emit(_state, completed, _loop, _pieces=None):
+    async def emit(_state, completed, _loop, _pieces=None, opened=None):
         got.append(completed[0].copy())
         closed.append(completed[2] - completed[1])
     monkeypatch.setattr(server, "_emit", emit)
@@ -156,7 +157,7 @@ def test_his_pre_roll_is_his_own_page_not_the_one_that_fed_the_quiet(room, monke
     st, a, b, closed, _stamps = room
     got: list = []
 
-    async def emit(_state, completed, _loop, _pieces=None):
+    async def emit(_state, completed, _loop, _pieces=None, opened=None):
         got.append(completed[0].copy())
         closed.append(completed[2] - completed[1])
     monkeypatch.setattr(server, "_emit", emit)

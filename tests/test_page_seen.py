@@ -1,7 +1,7 @@
 """Every open UI page reports the signature it runs, so whether his page has a change can be READ.
 
 magnus, 2026-10-29 15:46, after a restart and a reload that answered `target: canvas`: "Tell me whether his
-open page now runs the new code ... and how I can verify it myself next time. Don't claim it until
+open page now runs the colony code ... and how I can verify it myself next time. Don't claim it until
 you've seen his page's own version." Nothing reported it: `reload`'s `version` is the canvas page's, and
 a fresh headless page always runs what's on disk. Now each UI page posts its stamp, and `status` lists
 them with `current`, a comparison against the signature on disk.

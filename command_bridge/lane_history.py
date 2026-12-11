@@ -1,9 +1,10 @@
 """A lane's past sessions, as entries filtered by kind: what `command-bridge history` prints.
 
-JJ, 2026-11-17 13:38-13:49 (via magnus): agents now start NEW sessions instead of resuming old ones, so each needs
+JJ: agents now start NEW sessions instead of resuming old ones, so each needs
 "a way ... per lane, per agent, to show a structured way to filter prompts, agent responses, and filter out tool
 calls, tool responses" and to wake "with history without filling up its context window dramatically". Built on the
-fleet view's reader, not a second one: the registry maps a lane to its sessions, and a tool call is read with the fleet's own command parser
+fleet view's reader, not a second one ("reuse as much as possible all the logic that we have done for the
+gatherer"): the registry maps a lane to its sessions, and a tool call is read with the fleet's own command parser
 (`normalize_command`), result text (`_result_text`) and session-ended note (`SESSION_ENDED`). The fleet COUNTS each
 line; this keeps the line. Deterministic, no model (AGENTS.md); a model over it is the caller's own tooling.
 """

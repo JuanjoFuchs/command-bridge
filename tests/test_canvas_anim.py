@@ -1,4 +1,4 @@
-"""An ANIMATION frame plays live on the canvas (JJ, 2026-10-23).
+"""An ANIMATION frame plays live on the canvas (JJ).
 
     "I don't think we should render to MP4 to render in the canvas. How does a Remotion animation
     play? It's just JavaScript, right? And HTML?"
@@ -25,10 +25,11 @@ import urllib.request
 
 import pytest
 
-from command_bridge import cli
+from command_bridge import browser_low, cli
 from command_bridge.canvas import aio
 from command_bridge.canvas import folder as fs
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 # ---- the server half (pure) -----------------------------------------------------------------------
 
@@ -118,14 +119,25 @@ def board(base_url):
 
 def _board(base_url, fid, content):
     pw = pytest.importorskip("playwright.sync_api")
+    # The live lane is the shared canvas's and later files read it: put back what was there, whatever happens here
+    # (mizar, vela; the same leak as test_canvas_look_served's, main-reds a69f5b9).
+    live_before = canvas.state().live
     canvas.set_live(LANE)
+    try:
+        yield from _board_page(pw, base_url, fid, content)
+    finally:
+        canvas.state().lanes.pop(LANE, None)
+        canvas.set_live(live_before)
+
+
+def _board_page(pw, base_url, fid, content):
     canvas.apply("/frame", {"id": fid, "kind": "anim", "content": content, "lane": LANE,
                             "file": fid + ".anim.html"})
     with pw.sync_playwright() as p:
         try:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.goto(base_url + "/canvas")
         page.wait_for_function("() => document.querySelector('[data-frame=\"%s\"] iframe.anim')" % fid,
@@ -148,7 +160,38 @@ def _board(base_url, fid, content):
         yield type("Board", (), {"page": page, "anim_frame": staticmethod(anim_frame),
                                  "t": staticmethod(t_now), "status": staticmethod(status)})
         browser.close()
-    canvas.state().lanes.pop(LANE, None)
+
+
+def test_the_board_puts_the_shared_live_lane_back_even_when_it_skips(monkeypatch, tmp_path):
+    """mizar (vela): this file left the shared canvas live on `_anim`, so a later file's check of the
+    live lane went red behind it, as test_canvas_look_served did (main-reds a69f5b9). No browser: a playwright whose
+    launch fails makes the board skip right after it switched lanes, the path that leaked."""
+    monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
+    from playwright.sync_api import Error as PlaywrightError
+
+    class _Chromium:
+        def launch(self, **_kw):
+            # (Playwright's own error, what a missing browser raises: no_chromium skips on that alone, so a stand-in
+            # RuntimeError now fails the test, as any other error around a launch should)
+            raise PlaywrightError("Executable doesn't exist")
+
+    class _PW:
+        chromium = _Chromium()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    fake = type("pw", (), {"sync_playwright": staticmethod(lambda: _PW())})
+    monkeypatch.setattr(pytest, "importorskip", lambda name: fake)
+    before = canvas.state().live
+    gen = _board("http://127.0.0.1:1", "leak-check", "<p>x</p>")
+    with pytest.raises(pytest.skip.Exception):
+        next(gen)
+    assert canvas.state().live == before, canvas.state().live
+    assert LANE not in canvas.state().lanes
 
 
 def test_it_plays_on_its_own(board):
@@ -206,7 +249,7 @@ def test_a_file_with_no_seek_shows_and_reports_the_error(board):
     assert "window.seek" in card
 
 
-# ---- narration sync: named beats (JJ, 2026-10-23 12:29) --------------------------------------------
+# ---- narration sync: named beats (JJ) --------------------------------------------
 #
 #     "is it possible to point into it? Or to sync your voice to the animation? So that you can explain
 #     it to me while it's playing and be synced with it?"
@@ -246,7 +289,7 @@ def test_a_narrated_beat_plays_to_the_next_beat_and_holds_there(paced):
     b = paced.t()
     # The next beat sits inside the duration (4.0), so playing on to the end would not hold here.
     assert a == b == 3.5, f"t {a} -> {b}: should hold on the next beat (3.5)"
-    card = paced.page.evaluate("() => document.querySelector('[data-frame=\"flow\"]').classList.contains('pointed')")
+    card = paced.page.evaluate("() => document.querySelector('[data-frame=\"flow\"]').hasAttribute('data-cb-pointed')")
     assert card, "the frame is not highlighted"
 
 
@@ -321,7 +364,7 @@ def _repaints_while_playing(page, ms: int = 1500, then=None) -> dict:
 
 
 def test_a_pointed_animation_redraws_only_itself_not_the_board_around_it(board):
-    # JJ, 2026-10-23 14:07, on his phone: "whenever this thing is playing on the canvas, it's like the
+    # JJ, on his phone: "whenever this thing is playing on the canvas, it's like the
     # whole thing is re-rendering, and there's this awful flickering." The card `point --look` lights
     # carried an OUTLINE, painted over the in-process iframe's layer, and that made every frame of the
     # animation repaint (and re-raster) the whole card and the whole camera layer, not just the
@@ -329,7 +372,7 @@ def test_a_pointed_animation_redraws_only_itself_not_the_board_around_it(board):
     canvas.apply("/point", {"selector": "intro", "look": True, "lane": LANE})
     board.page.wait_for_timeout(2600)                # past the pointer's two pulses
     assert board.page.evaluate(
-        "() => document.querySelector('[data-frame=\"intro\"]').classList.contains('pointed')")
+        "() => document.querySelector('[data-frame=\"intro\"]').hasAttribute('data-cb-pointed')")
     seen = _repaints_while_playing(board.page)
     # Raster tasks over 1.5 s, measured 3 times on 2026-11-12: the animation 154-156, everything else 0.
     # 30 leaves room for a loaded machine; the outline bug rastered the camera layer on every frame.
@@ -338,14 +381,14 @@ def test_a_pointed_animation_redraws_only_itself_not_the_board_around_it(board):
 
 
 def test_pointing_at_an_animation_does_not_repaint_the_board_while_the_pointer_lands(board):
-    # JJ, 2026-10-23 14:44, after the ring fix: "whenever an agent points to the graph right now, I see
+    # JJ, after the ring fix: "whenever an agent points to the graph right now, I see
     # some flickering within the animation for the first few seconds, and then it calms down." The
     # pointer's arrival PULSE (two 1.1 s box-shadow beats on the card) repainted, and re-rasterised, the
     # whole camera layer every frame for its 2.2 s — the first few seconds he saw.
     seen = _repaints_while_playing(
         board.page, then=lambda: canvas.apply("/point", {"selector": "intro", "look": True, "lane": LANE}))
     assert board.page.evaluate(
-        "() => document.querySelector('[data-frame=\"intro\"]').classList.contains('pointed')")
+        "() => document.querySelector('[data-frame=\"intro\"]').hasAttribute('data-cb-pointed')")
     # Raster tasks over 1.5 s, measured 3 times on 2026-11-12: everything but the animation 27 (the camera
     # move's 24 plus an overlap layer's 3); with the pulse planted back the camera layer alone ran 1670.
     assert seen["anim"] >= 30, f"precondition: the animation is not playing ({seen})"

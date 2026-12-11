@@ -1,4 +1,4 @@
-"""A worktree is its repository on the board (JJ, 2026-11-05 14:41: "I think work trees should be shown in the same
+"""A worktree is its repository on the board (JJ: "I think work trees should be shown in the same
 repo floor"; 2026-11-17 17:32, worktrees showed as more repos).
 
 A worktree folds by its `.git` file (`gitdir: <repo>/.git/worktrees/<name>`); `fleet._annotate_git` used the checkout
@@ -26,7 +26,7 @@ def _checkouts(tmp_path):
 def _annotate(monkeypatch, *paths):
     monkeypatch.setattr(fleet, "_GITROOT_CACHE", {})
     monkeypatch.setattr(fleet, "_REPONAME_CACHE", {})
-    monkeypatch.setattr(fleet, "_repo_dirty", lambda root: set())
+    monkeypatch.setattr(fleet, "_repo_dirty", lambda root, paths=frozenset(), whole=False, floor_s=None: set())
     return fleet._annotate_git({str(p): {"edit": 1} for p in paths})
 
 

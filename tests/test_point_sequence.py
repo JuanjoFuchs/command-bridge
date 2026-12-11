@@ -1,9 +1,10 @@
 """`point` reaches the parts of a mermaid sequenceDiagram: participants by ALIAS, and arrows (messages)
-by their LABEL text or its slug (JJ, 2026-10-21, before the AI Tinkerers demo: pointing must reach
+by their LABEL text or its slug (JJ, before the AI Tinkerers demo: pointing must reach
 "ARROWS in a mermaid sequenceDiagram (and participants)").
 
 The seam is the real canvas page in a real browser, fed by the real canvas ops (`apply("/frame")`,
-`apply("/point")`) over the real SSE route — what is asserted is which SVG elements carry `.pointed`.
+`apply("/point")`) over the real SSE route — what is asserted is which SVG elements carry the pointer
+(`data-cb-pointed`).
 
 Also pins the live defect it was found next to: a one-letter alias like `A` was handed to
 `querySelector` first, where it is a TAG selector — it matched any `<a>` link in any markdown frame on
@@ -17,8 +18,10 @@ import time
 
 import pytest
 
+from command_bridge import browser_low
 from command_bridge.canvas import aio
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 pw = pytest.importorskip("playwright.sync_api")
 
@@ -69,26 +72,26 @@ def lit(page_url):
                             "content": "# notes\n\nsee [the docs](https://example.com)"})
     with pw.sync_playwright() as p:
         try:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         page = browser.new_page(viewport={"width": 1200, "height": 900})
         page.goto(page_url)
         try:
             page.wait_for_function("() => document.querySelector('[data-frame=\"loop\"] svg .messageText')",
                                    timeout=20000)
-        except Exception:  # noqa: BLE001
+        except pw.TimeoutError:   # (the page never rendered in time; any other error fails the test: no_chromium.py)
             browser.close()
             pytest.skip("mermaid did not render (no network for its CDN?)")
         time.sleep(2.0)   # let the board settle: a re-layout clears a halo by design (`layout()`)
 
         def point(selector: str) -> list[str]:
             """What `point <selector>` resolves to, as the page reports it to `inspect` (one element is
-            outlined, several get one halo — so the DOM's `.pointed` alone does not say which)."""
+            outlined, several get one halo — so the DOM's `data-cb-pointed` alone does not say which)."""
             code, body = canvas.apply("/point", {"selector": selector, "lane": LANE})
             assert code == 200, body
             time.sleep(0.4)
-            lit_now = page.evaluate("() => document.querySelectorAll('.pointed, .halo').length")
+            lit_now = page.evaluate("() => document.querySelectorAll('[data-cb-pointed], #stage > .halo').length")
             code, ans = canvas.apply("/inspect", {"selector": selector, "lane": LANE})
             assert code == 200, ans
             got = [f"{e['tag']}|{e['cls'] or ''}|{e['text'] or ''}" for e in ans["elements"]]

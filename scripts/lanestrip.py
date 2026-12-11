@@ -28,6 +28,8 @@ import subprocess
 import sys
 import threading
 
+import browser_low
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(REPO, "command_bridge", "web")
 SESSIONS = os.path.join(REPO, "sessions")
@@ -266,7 +268,7 @@ except ImportError:
     sys.exit(2)
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch()
+    browser = browser_low.launch(pw)
     try:
         ctx, page = open_page(browser, port)
 
@@ -329,7 +331,7 @@ with sync_playwright() as pw:
         check(len(tags) > 30, "the tag sweep ran", f"{len(tags)} cases")
 
         # THE DEFECT ITSELF. Every agent rendered under the same literal tag, so three agents in
-        # one transcript were indistinguishable. JJ, 2026-08-24: "In the transcript everybody
+        # one transcript were indistinguishable. JJ: "In the transcript everybody
         # shows as Claude."
         multi = [t for t in tags if t["lanes"] >= 2]
         collapsed = [t for t in multi if t["kind"] == "agent" and t["lane"] and t["got"] != t["lane"]]
@@ -380,7 +382,7 @@ with sync_playwright() as pw:
         # 🔴 AND IT SAYS WHO IS SPEAKING, WHICH IS A DIFFERENT QUESTION FROM WHERE IT WENT.
         #
         # The solo branch used to return the literal string "claude" for every agent row. JJ,
-        # 2026-08-25, one lane, named magnus: *"even though we have named this lane Magnus, you
+        # one lane, named magnus: *"even though we have named this lane Magnus, you
         # are speaking as Claude."* Same class as the 2026-08-10 runtime incident — **this tool
         # holds no model and cannot know what is driving it**, so a model name compiled into the
         # page is always a guess and was wrong the first time anyone renamed a lane.
@@ -404,7 +406,7 @@ with sync_playwright() as pw:
 
         # -------------------- 015 FR2: "idle" must not stand for an agent that is heads-down
         #
-        # 🔴 JJ, 2026-08-24: *"the agents say idle, but in reality, you are not idle, right?
+        # 🔴 JJ: *"the agents say idle, but in reality, you are not idle, right?
         # Whenever you're not listening and whenever you're doing something, you're thinking."*
         #
         # `lane_states` holds only what an agent REPORTED, and an agent deep in a long task reports
@@ -441,7 +443,7 @@ with sync_playwright() as pw:
         }""")
         check(orb_state["liveWatching"] == "listening",
               "the lane he is talking to, sitting in a watch, reads as listening", f"{orb_state}")
-        # The agent-state file (2026-11-03) retired the rest of 018: with no agent-state word for a lane,
+        # TNI spec 002 FR11 retired the rest of 018: with no agent-state word for a lane,
         # the page derives nothing from watches and says unknown. Working/idle comes from the file.
         check(orb_state["headsDown"] == "unknown",
               "FR11: a lane with no agent-state word reads unknown, not a derived thinking", f"{orb_state}")
@@ -515,7 +517,7 @@ with sync_playwright() as pw:
         # `watching_lanes` into the page (the `lane` handler ignores it).
         deliver(page, {"type": "ready", "lanes": ["claude", "codex"], "lane": "claude",
                        "watching_lanes": ["claude"], "lane_states": {}, "waiting": {}})
-        # Busy is the agent-state file's word now (agent_state.py), so codex is made working by it.
+        # Busy is the agent-state file's word now (TNI spec 002 FR11), so codex is made working by it.
         deliver(page, {"type": "lane_activity", "server_epoch": 0, "lanes": {},
                        "fleet_state": {"codex": {"state": "working"}, "claude": {"state": "idle"}}})
         # 2.5s, not 1.4s: the clock is stamped at the state change and the tick fires on the
@@ -585,7 +587,7 @@ with sync_playwright() as pw:
 
         # ------------------------------------------------ 013 AC-13: the receipt, TWO states
         #
-        # 🔴 **RULED DOWN FROM THREE, by JJ, 2026-08-24**, from an observation sharper than the
+        # 🔴 **RULED DOWN FROM THREE, by JJ**, from an observation sharper than the
         # design: *"as soon as one of my terms enters your context window, that's read by you."*
         # Delivered and read are the SAME instant here, so the middle state was drawing a
         # distinction that does not exist, and the third ("answered") was not a delivery state at

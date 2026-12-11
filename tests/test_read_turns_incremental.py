@@ -1,4 +1,4 @@
-"""`store.read_turns` reads only what was appended since its last call (JJ, 2026-10-07).
+"""`store.read_turns` reads only what was appended since its last call (JJ).
 
 The whole-file re-parse on every `/status` held the server's event loop at 92% busy with seven
 agents polling a 10,000-turn log, so every reply reached him ~2.5 s late. These pin the cache's

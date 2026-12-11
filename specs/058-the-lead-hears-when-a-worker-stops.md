@@ -16,7 +16,7 @@ or when the lead remembers to look (`--fleet`, spec 025, attaches state to a ret
 anyone). An agent inside a blocking `watch` cannot notice time passing, so "remember to check" fails
 exactly when it matters: when JJ has ruled and gone quiet, and nobody is driving.
 
-JJ, voice, 2026-10-16 11:37: *"I think we need a deterministic, tool based way for doing this, so that
+JJ, voice: *"I think we need a deterministic, tool based way for doing this, so that
 you don't have to remember to check ... especially when I am idle, after ruling on something."* ·
 11:39: *"So now we have server side pushes, right, landing on the agents. And we now have this
 timeline that knows ... when agents are idle or blocked on me or all of that, right? I wonder if for
@@ -77,7 +77,7 @@ the facts and a `next` hint. The lead's judgment does the rest (the dumb-tool ru
 - **FR8 — Config and `describe`.** The four `COMMAND_BRIDGE_LIAISON_*` seconds are registered in
   `config.SETTINGS` and `.env.example`; `describe` documents the alerts, `alerts`, the `alert` reason,
   `auto_idle` and the settings (Convention 3, 5).
-- **Amended 2026-11-11 (JJ, 11:33:08, "yes, let's go with both").** One lead had 662 wakes in 7 days
+- **Amended (JJ, "yes, let's go with both").** One lead had 662 wakes in 7 days
   that only re-armed its watch, about 29% of its tokens. FR6: only `worker_blocked` and
   `worker_stalled` wake (`/status` gains `lane_alerts_urgent`); `worker_idle` and `teardown_ready` are
   still taken and ride whatever exit comes next. FR7: the automatic idle no longer wakes; it rides the

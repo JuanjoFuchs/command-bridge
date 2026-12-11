@@ -1,6 +1,6 @@
 """The live frame's channel in the canvas page: data in, acts out, only through that frame's own iframe.
 
-JJ 2026-11-19 12:22:12: "Command Bridge only holds the ability to render a live frame and the communication channel
+JJ: "Command Bridge only holds the ability to render a live frame and the communication channel
 and protocol back through it". The page shows a live frame's folder in a sandboxed iframe (scripts, no same-origin),
 posts it {type: "cb-live-data", data, version, viewport} on load and on every new version, and takes {type:
 "cb-live-act"} and {type: "cb-live-size"} back ONLY from that iframe's window (vela 12:28: "an act from another window
@@ -26,7 +26,7 @@ def _fn(name: str) -> str:
 
 def _node(prog: str):
     assert NODE is not None
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 

@@ -34,9 +34,6 @@ jobs:
   build-packages:
     needs: test
     runs-on: ubuntu-latest
-    environment: release
-    permissions:
-      id-token: write
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -73,6 +70,20 @@ jobs:
         run: twine check dist/*
 
       - uses: actions/upload-artifact@v4
+        with:
+          name: python-packages
+          path: dist/
+
+  # AFTER THE BUNDLE: PyPI has no unpublish, so a bundle that doesn't start stops the release while
+  # nothing of it is public yet.
+  publish:
+    needs: [build-packages, build-windows-bundle]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
         with:
           name: python-packages
           path: dist/
@@ -116,16 +127,23 @@ jobs:
       - name: Install with every backend
         run: pip install -e ".[all]" pyinstaller
 
-      # piper.train pulls torch and pytorch_lightning — the training half of piper-tts, useless
+      # piper_tts.train pulls torch and pytorch_lightning — the training half of piper-tts, useless
       # for inference and gigabytes on its own. Excluding it is the difference between a 304 MB
       # bundle and an unusable one.
+      #
+      # PyInstaller packs the Python it sees imported, never a file a package opens itself, so each
+      # package with such files is named: our own page and its libraries, faster_whisper's
+      # speech detector, and what each voice needs to say a word (kokoro's settings and the espeak
+      # library it loads, piper's espeak files: piper_tts, for `piper` is only its old name).
       - name: Build the bundle
         shell: bash
         run: |
           python -m PyInstaller --onedir --name command-bridge --console \
-            --collect-submodules onnxruntime --collect-data piper --collect-binaries sherpa_onnx \
-            --hidden-import sherpa_onnx --hidden-import piper --hidden-import piper.voice \
-            --exclude-module piper.train --exclude-module torch --exclude-module torchaudio \
+            --collect-data command_bridge --collect-data faster_whisper \
+            --collect-data kokoro_onnx --collect-all espeakng_loader --collect-data piper_tts \
+            --collect-submodules onnxruntime --collect-binaries sherpa_onnx \
+            --hidden-import sherpa_onnx --hidden-import piper --hidden-import piper_tts.voice \
+            --exclude-module piper_tts.train --exclude-module torch --exclude-module torchaudio \
             --exclude-module pytorch_lightning --exclude-module matplotlib --exclude-module tkinter \
             command_bridge/__main__.py
 
@@ -137,6 +155,10 @@ jobs:
           ./dist/command-bridge/command-bridge.exe describe > /dev/null
           ./dist/command-bridge/command-bridge.exe doctor || true
           ./dist/command-bridge/command-bridge.exe download --list > /dev/null
+
+      - name: The bundle serves its page, and speaks with each voice
+        shell: bash
+        run: python scripts/bundle_smoke.py --speak kokoro --speak piper --models "$RUNNER_TEMP/models" -- dist/command-bridge/command-bridge.exe
 
       - name: Zip it
         shell: pwsh
@@ -152,7 +174,7 @@ jobs:
 
   create-release:
     runs-on: ubuntu-latest
-    needs: [build-packages, build-windows-bundle]
+    needs: publish
     permissions:
       contents: write
     steps:

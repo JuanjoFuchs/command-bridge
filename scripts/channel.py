@@ -25,6 +25,8 @@ import tempfile
 import time
 import urllib.request
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 8799
 TOKEN = "channel-check"
@@ -40,7 +42,11 @@ def check(ok, label, detail=""):
 
 
 def api(path, payload=None):
-    url = f"http://127.0.0.1:{PORT}{path}?token={TOKEN}"
+    # ⚠ NAME THE SESSION (stale since spec 059 Stage 1, 1d532ec): `serve --session chan` makes chan
+    # the ACTIVE session the page shows, but a call with no `session` goes to the DEFAULT one, `main`. A /say
+    # there is for a session the page is not showing, so it was HELD as off-lane: reason off_lane, nothing in
+    # the undelivered queue, a muted user "not receiving", and no hold while he spoke (4 failures, one cause).
+    url = f"http://127.0.0.1:{PORT}{path}?token={TOKEN}&session={SESSION}"
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(
         url, data=data, headers={"Content-Type": "application/json"} if data else {})
@@ -57,12 +63,28 @@ server = subprocess.Popen(
      "--session", SESSION, "--port", str(PORT), "--token", TOKEN],
     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
 
+def wait_for_health(limit_s=90):
+    """Until the server answers /health, instead of a fixed sleep that a loaded machine outruns."""
+    deadline = time.time() + limit_s
+    while time.time() < deadline:
+        if server.poll() is not None:
+            raise SystemExit(f"the server exited before it was healthy (code {server.returncode})")
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=2) as r:
+                if json.loads(r.read().decode() or "{}").get("ok"):
+                    return
+        except Exception:
+            pass
+        time.sleep(0.3)
+    raise SystemExit(f"the server was not healthy within {limit_s}s")
+
+
 try:
-    time.sleep(7)
+    wait_for_health()
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = browser_low.launch(p)
         page = browser.new_page()
         page.goto(f"http://127.0.0.1:{PORT}/?token={TOKEN}", wait_until="load")
         page.wait_for_function("() => window.__voiceTunnel && window.__voiceTunnel.connected", timeout=15000)
@@ -151,6 +173,19 @@ try:
         check(st["speech_active"] is False and st["user_speaking"] is False,
               "frames stopping reads as speech stopping",
               f"speech_active={st['speech_active']} user_speaking={st['user_speaking']}")
+        # READ THROUGH WHAT THE FAKE SPEECH LOGGED FIRST (mizar's slot: HTTP 428). The pumped
+        # frames are real audio to the segmenter, so they can close an utterance and log a turn; `say`
+        # refuses while a turn is unread (spec 007: "exit with an error and not stream what
+        # you're saying if there was a turn from me that you didn't see"). An agent would `watch` first;
+        # the harness acknowledges the cursor the same way the watch does. Round 3 (the run,
+        # still 428): the cursor came from the /status read ABOVE, before the fake utterance had finished
+        # transcribing, so its turn landed after the consume. Read only once nothing is pending.
+        deadline = time.time() + 15
+        while time.time() < deadline and (st.get("speech_pending") or st.get("utterance_open")):
+            time.sleep(0.2)
+            st = api("/status")
+        print(f"   read through turn {st['last_turn_id']} (speech_pending={st.get('speech_pending')})")
+        api("/consumed", {"cursor": st["last_turn_id"]})
         t0 = time.time()
         r = api("/say", {"text": "This can go now."})
         check(r["held_for"] < 2.0, "and released once he stops",

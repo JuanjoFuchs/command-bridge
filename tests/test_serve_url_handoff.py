@@ -1,6 +1,6 @@
 """When the server is up, `doctor` hands the human the full client URL — WITH its token.
 
-The gap this pins (JJ 2026-09-07): an agent restarts the server DETACHED, never sees the serve
+The gap this pins (JJ): an agent restarts the server DETACHED, never sees the serve
 banner (it goes to a pipe), verifies with `doctor`, and then handed the human a TOKENLESS URL from
 memory — so the page loaded but the microphone could not connect and he had to ask "don't we need a
 token?". `doctor` now surfaces the live, tokened URL and tells the agent to give it over whole. It

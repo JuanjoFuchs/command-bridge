@@ -1,4 +1,4 @@
-"""How full each agent's context window is, for its card (JJ, 2026-10-16, by voice from the car: "I need to
+"""How full each agent's context window is, for its card (JJ, by voice from the car: "I need to
 see in each agent's context window").
 
 USED is objective and read from the lane's own session log: the last MAIN-CHAIN assistant message's usage
@@ -27,12 +27,16 @@ TAIL_BYTES = 1_000_000
 the whole log (5 MB and growing) on every activity push is what the tail avoids."""
 
 LIMIT_TTL_S = 60.0
-"""A limit changes only when the model does, so a pane's status bar is read at most once a minute."""
+"""A pane whose status bar gave no limit yet (the footer hidden while a tool runs) is read again after this."""
+LIMIT_NET_S = 1800.0
+"""A limit changes only when the model does, and the model is in the lane's log: a pane's status bar is read once per
+(pane, model), again at once when the log's model changes, and otherwise only after this net. Read once a minute, the
+footer cost a herdr process a minute for every registered lane, 31 on his registry (procyon, from status herdr_calls)."""
 
 _BAR = re.compile(r"(\d+(?:\.\d+)?)([kM])\s*/\s*(\d+(?:\.\d+)?)([kM])")
 
 _used_cache: dict[str, tuple[float, int, dict | None]] = {}   # log path -> (mtime, size, reading)
-_limit_cache: dict[str, tuple[float, int | None]] = {}        # pane -> (read at, limit)
+_limit_cache: dict[str, tuple[float, int | None, str | None]] = {}   # pane -> (read at, limit, the log's model then)
 
 
 def _tokens(n: str, unit: str) -> int:
@@ -130,28 +134,31 @@ def view(used: int, limit: int | None) -> dict[str, Any]:
     return {"used": used, "limit": limit, "pct": pct, "level": level}
 
 
-def _limit_for(pane: str | None, read_bar: Callable[[str], str | None]) -> int | None:
-    """The pane's window size, re-read at most once a minute. The footer is not always on screen (while a
-    tool runs it can read "Showing detailed transcript"), and the limit only changes with the model, so a
-    read that finds no bar KEEPS the last limit seen rather than dropping the card to tokens only."""
+def _limit_for(pane: str | None, read_bar: Callable[[str], str | None], model: str | None = None) -> int | None:
+    """The pane's window size, read once per (pane, `model`, the model its log names now): again at once when the
+    model changes, after LIMIT_NET_S otherwise, and after LIMIT_TTL_S while no bar has given one. The footer is not
+    always on screen (while a tool runs it can read "Showing detailed transcript"), so a read that finds no bar KEEPS
+    the last limit seen for the same model rather than dropping the card to tokens only; another model's limit is
+    never kept."""
     if not pane:
         return None
     now = time.monotonic()
     hit = _limit_cache.get(pane)
-    if hit and now - hit[0] < LIMIT_TTL_S:
+    same = hit is not None and hit[2] == model
+    if hit is not None and same and now - hit[0] < (LIMIT_NET_S if hit[1] is not None else LIMIT_TTL_S):
         return hit[1]
     try:
         limit = parse_limit(read_bar(pane))
     except Exception:
         limit = None
-    if limit is None and hit:
+    if limit is None and hit is not None and same:
         limit = hit[1]
-    _limit_cache[pane] = (now, limit)
+    _limit_cache[pane] = (now, limit, model)
     return limit
 
 
 # ---- view (2): the documents in the window ---------------------------------------------------------
-# JJ, 2026-10-16: "which guides or which documents from [my notes] in other repos are currently or have
+# JJ: "which guides or which documents from [my notes] in other repos are currently or have
 # been read since the last compaction ... And in which agent's context window?" A main-chain Read of a .md
 # document, or an @-file attachment of one, after the lane's LAST `compact_boundary` (what came before was
 # summarised away). A Read with offset/limit is `partial`: a partial read reads as complete to the agent
@@ -418,21 +425,35 @@ HARNESS_DOCS = ("CLAUDE.md", "AGENTS.md")
 in the session log, yet they are always in the window, compaction or not (mizar, 2026-11-13)."""
 
 
+HARNESS_DOCS_TTL_S = 30.0
+"""How long which instruction files a working folder has is trusted. The board is built every couple of seconds and
+asked the disk for each lane's CLAUDE.md and AGENTS.md every time; a folder gains or loses one rarely."""
+_HARNESS_SEEN: dict[str, tuple[float, tuple[str, ...]]] = {}   # cwd -> (looked at, the names there)
+
+
 def _harness_docs(cwd: str | None, have: set[str]) -> list[dict]:
+    if not cwd:
+        return []
+    now = time.monotonic()
+    hit = _HARNESS_SEEN.get(cwd)
+    if hit is None or now - hit[0] >= HARNESS_DOCS_TTL_S:
+        hit = (now, tuple(n for n in HARNESS_DOCS if os.path.isfile(os.path.join(cwd, n))))
+        _HARNESS_SEEN[cwd] = hit
     out = []
-    for name in HARNESS_DOCS:
-        path = os.path.join(cwd, name) if cwd else ""
-        if path and os.path.isfile(path) and _doc_key(path) not in have:
+    for name in hit[1]:
+        path = os.path.join(cwd, name)
+        if _doc_key(path) not in have:
             out.append({"path": path.replace("\\", "/"), "name": name, "partial": False, "at": None,
                         "via": "harness"})
     return out
 
 
-def docs_for_lanes(registry: list[dict]) -> dict[str, list[dict]]:
+def docs_for_lanes(registry: list[dict], fresh: dict[str, dict] | None = None) -> dict[str, list[dict]]:
     """`{lane: [doc, ...]}` for every Claude Code lane: what it read, newest first, then the instruction
-    files the harness loaded from its working folder (`via: harness`)."""
+    files the harness loaded from its working folder (`via: harness`). `fresh`: `_freshest(registry)` when the
+    caller already has it (one board build picks each lane's log once)."""
     out: dict[str, list[dict]] = {}
-    for lane, reg in _freshest(registry).items():
+    for lane, reg in (_freshest(registry) if fresh is None else fresh).items():
         docs = read_docs(reg.get("log_path"))
         out[lane] = docs + _harness_docs(reg.get("cwd"), {_doc_key(d["path"]) for d in docs})
     return out
@@ -451,16 +472,28 @@ def docs_by_document(per_lane: dict[str, list[dict]]) -> list[dict]:
     return sorted(by.values(), key=lambda r: (-len(r["lanes"]), r["name"].lower()))
 
 
-def for_lanes(registry: list[dict], read_bar: Callable[[str], str | None]) -> dict[str, dict]:
+def for_lanes(registry: list[dict], read_bar: Callable[[str], str | None],
+              live_panes: set[str] | None = None, fresh: dict[str, dict] | None = None) -> dict[str, dict]:
     """`{lane: view}` for every Claude Code lane in the fleet registry, from its FRESHEST log (a relaunched
-    lane leaves its old panes' entries behind). `read_bar(pane)` returns the pane's last lines."""
+    lane leaves its old panes' entries behind). `read_bar(pane)` returns the pane's last lines.
+
+    `live_panes` is the pane ids herdr lists now, or None when that list isn't known (never read, or too old to
+    trust). When it is known, a pane NOT in it is never read: it shows no footer, so the read found no bar and was
+    tried again every LIMIT_TTL_S, one herdr process a minute for each dead pane (the registry is never pruned, so
+    most registered lanes can point at panes herdr no longer lists). Its card takes the limit
+    from the model map instead, as a footer that never shows does. `fresh`: as `docs_for_lanes`."""
     out: dict[str, dict] = {}
-    for lane, reg in _freshest(registry).items():
+    for lane, reg in (_freshest(registry) if fresh is None else fresh).items():
         reading = read_used(reg.get("log_path"))
         if reading is None:
             continue
         # THE FOOTER FIRST, then the model id through his map (COMMAND_BRIDGE_CONTEXT_WINDOWS), else tokens
         # only (mizar's slot, 2026-11-13: in the verbose transcript view no pane shows a footer at all).
-        limit = _limit_for(reg.get("pane"), read_bar) or config.context_windows().get(str(reading.get("model")))
+        model = reading.get("model")
+        pane = reg.get("pane")
+        if live_panes is not None and pane not in live_panes:
+            pane = None
+        limit = (_limit_for(pane, read_bar, str(model) if model else None)
+                 or config.context_windows().get(str(model)))
         out[lane] = view(reading["used"], limit)
     return out

@@ -123,7 +123,7 @@ def _feed_until_done(b, sr, seconds=3.0):
 
 
 def test_soft_speech_after_a_long_quiet_stretch_is_kept():
-    """JJ, 2026-10-27 12:02: "Somehow the transcription didn't pick that up." Turn 16295 closed on a
+    """JJ: "Somehow the transcription didn't pick that up." Turn 16295 closed on a
     pause ("But it has to"); his next words began 9 s later and never reached ASR. The discard test
     averaged energy over the WHOLE buffer, silent run-up included, so soft speech after a quiet stretch
     read as noise. Spec 027 fixed the same averaging for pieces (`has_speech`); this is the turn."""

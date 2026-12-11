@@ -34,7 +34,7 @@ def test_a_single_agent_watch_counts_all_speech():
 
 
 def test_a_closed_or_disconnected_mic_is_never_talking():
-    """JJ, 2026-09-29: a pre-say `--reply` held 2.5 min right after a page reload. A dropped socket
+    """JJ: a pre-say `--reply` held 2.5 min right after a page reload. A dropped socket
     can leave the speech flags set; nobody can be talking into a closed or disconnected mic, so the
     check must say no and let the pre-say resolve (the clip is held server-side anyway)."""
     assert cli._talking_to_me(True, {"lane": "magnus", "clients": 0}, "magnus") is False

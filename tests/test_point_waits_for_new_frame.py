@@ -1,6 +1,6 @@
 """`point <id> --look` right after the frame's file is written lands the camera on THAT frame.
 
-JJ, 2026-10-23 10:46: "I am not seeing that frame. For whatever reason you have focused the driving frame
+JJ: "I am not seeing that frame. For whatever reason you have focused the driving frame
 from two hours ago." · "You need to fix that by the way."
 
 The live case: magnus ran `canvas copy evasion-hit --from kepler --lane magnus`, then at once

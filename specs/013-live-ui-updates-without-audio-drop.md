@@ -23,7 +23,7 @@ This spec makes a canvas UI update apply to the LIVE page without ever touching 
 and the voice WebSocket live in the PARENT document (`web/index.html`); the canvas is an
 `<iframe src="/canvas?embed=1">` (`page.py`) inside it. A canvas update should therefore reload ONLY
 the canvas iframe — re-running its JS, re-applying its CSS, and restoring its frames from the
-`/events` replay — while the parent, and so the audio, is never reloaded. JJ, 2026-09-03: *"I want
+`/events` replay — while the parent, and so the audio, is never reloaded. JJ: *"I want
 these UI updates to not mess with the audio ... do the whole thing."*
 
 > **Completion rule:** This spec is not complete until all acceptance criteria are verified through

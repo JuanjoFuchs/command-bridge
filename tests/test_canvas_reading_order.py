@@ -1,9 +1,9 @@
 """Canvas frames sit in reading order: creation order, left to right, then down.
 
-JJ, 2026-11-13 17:17:05-44 (via magnus): *"I think the way we put frames in the canvas should follow an
+JJ: *"I think the way we put frames in the canvas should follow an
 order like it should go top to bottom left to right"* · *"and the frames should stack that way. So that if
 I want to find a specific frame, I know roughly where it should be in the canvas if I follow this logic."*
-JJ, 2026-11-14 11:39:14, on creation vs last-edited order: *"it should be by created. I agree."*
+JJ, on creation vs last-edited order: *"it should be by created. I agree."*
 
 Design: sessions/main.canvas/regulus/reading-order-design.md. The seam is the page's own packer,
 `packFrames` in canvas/page.py, run under node: frames in (creation order, sizes, pinned spots), spots
@@ -46,7 +46,7 @@ def pack(items, aspect=LAPTOP):
         js_items.append({"w": w, "h": h, "at": at, "ink": len(it) > 3 and it[3] == "ink"})
     js = (_block(PAGE, "function packFrames(") +
           f"\nconsole.log(JSON.stringify(packFrames({json.dumps(js_items)}, {aspect}, {GAP})));")
-    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     return [tuple(s["at"]) for s in json.loads(out)]
 
 
@@ -109,7 +109,7 @@ def test_a_deleted_frame_leaves_its_gap_until_the_repack():
 
 
 def test_the_board_takes_the_screens_shape():
-    # As the skyline did (JJ, 2026-10-22, against a column of frames): wide on a computer, tall on a phone.
+    # As the skyline did (JJ, against a column of frames): wide on a computer, tall on a phone.
     def extent(spots, sizes):
         return (max(x + w for (x, _), (w, _) in zip(spots, sizes, strict=True)),
                 max(y + h for (_, y), (_, h) in zip(spots, sizes, strict=True)))
@@ -135,7 +135,7 @@ def test_frames_added_one_at_a_time_match_a_fresh_pack_of_the_same_frames():
 
 def test_the_browser_mix_added_one_at_a_time_still_packs_wider_than_tall():
     # mizar's away run, 2026-11-14: test_canvas_skyline's six DESKTOP frames, added one by one on a
-    # 1440x900 laptop, came out 2138x2536, a column: JJ's 10-22 "it follows like a vertical pattern".
+    # 1440x900 laptop, came out 2138x2536, a column: JJ's "it follows like a vertical pattern".
     desktop = [(1360, 500), (500, 500), (1360, 700), (700, 400), (1360, 400), (1360, 600)]
     board = pinned_board(desktop, 1440 / 900)
     spots = [tuple(b[2]) for b in board]
@@ -240,7 +240,7 @@ def out_of_order(items, aspect=LAPTOP):
     js = (_block(PAGE, "function packFrames(") + "\n" + _block(PAGE, "function outOfReadingOrder(") +
           f"\nconst it = {json.dumps(js_items)};"
           f"\nconsole.log(JSON.stringify(outOfReadingOrder(it, packFrames(it, {aspect}, {GAP}))));")
-    return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
 
 def test_a_lane_on_the_skylines_spots_is_found_out_of_order():

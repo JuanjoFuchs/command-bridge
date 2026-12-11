@@ -1,6 +1,6 @@
 """Spec 036: a heads-up on his phone for a clip an agent marked important, even with the orb off.
 
-JJ, 2026-10-09: *"I would like you to be able to send me notifications for important stuff even when
+JJ: *"I would like you to be able to send me notifications for important stuff even when
 the orb is off."* · *"But just as a notification, right? So that when I turn the orb on, I get to hear
 it."* So a notice is NOT the message: the clip stays a held clip exactly as before, and the notice only
 says it is waiting. Its `played` receipt resolves the notice, and the phone clears the notification.

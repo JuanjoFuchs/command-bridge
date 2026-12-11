@@ -22,6 +22,7 @@ that can take down the thing it measures is worse than no instrument. Every writ
 """
 from __future__ import annotations
 
+import contextvars
 import datetime
 import json
 import os
@@ -39,6 +40,7 @@ interleaved half-line would corrupt the file for every later read."""
 
 STAGES = (
     "utterance_end",   # the VAD closed a turn; the clock the user experiences starts here
+    "turn_started",    # the session's turn worker reached it (the wait behind earlier turns)
     "transcribed",     # ASR returned text
     "turn_logged",     # the turn hit the JSONL and the client was told
     "consumed",        # the agent reported it had read that far  <- agent think time starts
@@ -59,6 +61,32 @@ def path(session: str) -> str:
     return os.path.join(config.session_dir(), f"{session}{SUFFIX}")
 
 
+BOOT = "%x-%x" % (os.getpid(), int(time.time()))
+"""This process (pid and start time). Turn ids are made from it (`turn_id`), so they never repeat across restarts."""
+
+SERVER_BOOT: str | None = None
+"""BOOT once `mark_server` has said this process is the server; None in a CLI process. Only the server's stamps carry
+it (`server_boot`): the timing file appends across restarts, so a change of it is a boundary no exchange is grouped
+across, while the CLI writes into the same file from processes of its own (`live trust`, the `say`
+fallback) and those must neither cut a turn nor be dropped."""
+
+
+def mark_server() -> None:
+    """This process is the server: its stamps carry `server_boot` from now on. Called once by `server.run`."""
+    global SERVER_BOOT
+    SERVER_BOOT = BOOT
+
+
+def turn_id(n: int) -> str:
+    """A turn's id, unique across restarts: this process plus its turn counter."""
+    return "%s.%d" % (BOOT, n)
+
+
+CURRENT_UTT: contextvars.ContextVar[str | None] = contextvars.ContextVar("command_bridge_utt", default=None)
+"""The id of the turn being worked on, set by the server around one turn's `_emit`: every stamp made inside it carries
+`utt`, so `_exchanges` can group a turn's stages even when two turns overlap (the turn queue makes that normal)."""
+
+
 def stamp(session: str, stage: str, **fields: Any) -> None:
     """Record one event. Never raises — diagnostics must not be able to break a conversation."""
     try:
@@ -67,6 +95,11 @@ def stamp(session: str, stage: str, **fields: Any) -> None:
             "mono": round(time.monotonic(), 4),
             "wall": datetime.datetime.now().astimezone().isoformat(timespec="milliseconds"),
         }
+        if SERVER_BOOT is not None:
+            record["server_boot"] = SERVER_BOOT
+        utt = CURRENT_UTT.get()
+        if utt is not None:
+            record["utt"] = utt
         record.update(fields)
         os.makedirs(config.session_dir(), exist_ok=True)
         line = json.dumps(record, ensure_ascii=False)
@@ -95,24 +128,77 @@ def read(session: str, limit: int = 0) -> list[dict[str, Any]]:
     return events[-limit:] if limit else events
 
 
+def _runs(events: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """The log cut at each restart: a `server_start` line, or a change in `server_boot`, which only the server stamps.
+    A stamp the CLI wrote (no `server_boot`, or the older `boot` key) never cuts. The marker is no step."""
+    runs: list[list[dict[str, Any]]] = [[]]
+    boot = None
+    for ev in events:
+        if ev.get("stage") == "server_start":
+            runs.append([])
+            boot = None
+            continue
+        b = ev.get("server_boot")
+        if b is not None:
+            if boot is not None and b != boot:
+                runs.append([])
+            boot = b
+        runs[-1].append(ev)
+    return [r for r in runs if r]
+
+
+def _group(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One run's events (one server process) as exchanges: by turn id, or by the old cut when it has none."""
+    grouped: list[dict[str, Any]] = []
+    if any(ev.get("utt") is not None for ev in events):
+        by_utt: dict[Any, dict[str, Any]] = {}
+        last_logged: dict[str, Any] | None = None
+        latest: dict[str, Any] | None = None
+        for ev in events:
+            utt = ev.get("utt")
+            if utt is not None:
+                ex = by_utt.get(utt)
+                if ex is None:
+                    ex = by_utt[utt] = {"started": ev.get("wall"), "events": []}
+                    grouped.append(ex)
+                ex["events"].append(ev)
+                latest = ex
+                if ev.get("stage") == "turn_logged":
+                    last_logged = ex
+            elif (last_logged or latest) is not None:
+                (last_logged or latest)["events"].append(ev)     # type: ignore[index]
+    else:
+        current: dict[str, Any] | None = None
+        for ev in events:
+            if ev.get("stage") == "utterance_end":
+                if current:
+                    grouped.append(current)
+                current = {"started": ev.get("wall"), "events": [ev]}
+            elif current is not None:
+                current["events"].append(ev)
+        if current:
+            grouped.append(current)
+    return grouped
+
+
 def _exchanges(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Group events into exchanges, one per turn, each with its stage-to-stage deltas.
 
-    An exchange starts at `utterance_end` and runs to the next one. Stages that never fired are
-    simply absent — a turn the agent chose not to answer has no `say_requested`, and that is
-    information, not a gap to paper over.
+    An exchange starts at `utterance_end`. Stages that never fired are simply absent — a turn the agent chose not to
+    answer has no `say_requested`, and that is information, not a gap to paper over.
+
+    BY TURN ID WHEN THE LOG HAS THEM: with the server's turn queue, a second sentence
+    closes while the first is still being transcribed, so cutting at each `utterance_end` gave an empty exchange, then
+    one holding both turns' steps. Each turn's stamps carry the id given at its close (`utt`). A stamp with no id (the
+    agent's `consumed`, `say_requested`, `spoken`, `played`) joins the turn logged last before it: a reply answers the
+    turn the agent read. A log with no ids at all, written before them, still cuts at each `utterance_end`.
+
+    NEVER ACROSS A RESTART: the log appends across server processes, so it is first cut into runs at
+    each `server_start` and wherever the server's stamped `server_boot` changes, and each run is grouped on its own.
     """
     grouped: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
-    for ev in events:
-        if ev.get("stage") == "utterance_end":
-            if current:
-                grouped.append(current)
-            current = {"started": ev.get("wall"), "events": [ev]}
-        elif current is not None:
-            current["events"].append(ev)
-    if current:
-        grouped.append(current)
+    for run in _runs(events):
+        grouped.extend(_group(run))
 
     for ex in grouped:
         evs = ex.pop("events")

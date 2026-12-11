@@ -80,7 +80,7 @@ def test_a_clip_synthesizing_when_he_arrives_plays(monkeypatch):
 
 
 def test_a_switch_hands_the_page_the_new_sessions_agents(monkeypatch):
-    """JJ, 2026-10-21, in tinkerers: the page still showed main's five agent cards after the switch,
+    """JJ, in tinkerers: the page still showed main's five agent cards after the switch,
     because only `ready` or `lane` replace its lane list. A demo session must not show private agents."""
     main, demo, page = _two_sessions(monkeypatch, synth_s=0.0)
     main.lanes.add("rigel")

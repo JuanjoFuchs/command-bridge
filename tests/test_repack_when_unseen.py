@@ -53,7 +53,7 @@ def _run(steps: str) -> dict:
     assert NODE is not None
     prog = _SIM + "\n" + steps + "\nprocess.stdout.write(JSON.stringify({laidOut, waiting: [...repackLater], " \
         "pinnedMagnus: pinned('magnus'), pinnedAtlas: pinned('atlas')}));"
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20, check=True)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20, check=True)
     return json.loads(out.stdout)
 
 

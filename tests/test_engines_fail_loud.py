@@ -2,7 +2,7 @@
 
 2026-11-09 10:22: a restart ran on an interpreter without `kokoro_onnx`. The server came up, `/health`
 answered, `say --now` returned `spoke: queued`, and five clips died in a background task nobody read.
-JJ, 10:29:40: "I think since the restart, the command bridge server is dropping your say."
+JJ: "I think since the restart, the command bridge server is dropping your say."
 magnus, 10:32: make a restart that loses the engines fail loudly.
 """
 import asyncio
@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from command_bridge import cli, config, server, timing
+from command_bridge import cli, config, server, timing, tts
 
 
 # ------------------------------------------------------------------------------ `serve` refuses
@@ -292,6 +292,97 @@ def test_doctor_says_when_the_server_does_not_report_its_voice(monkeypatch):
     assert _voice_check(monkeypatch, {"clients": 0})["status"] == "degraded"
 
 
+def test_doctor_says_when_the_running_voice_fell_back_to_the_cpu(monkeypatch):
+    c = _voice_check(monkeypatch, {"voice_engine": _engine(device="cpu", fell_back="asked for CUDA, onnxruntime put "
+                                                                                 "the voice on the CPU")})
+    assert c["status"] == "degraded" and "on the CPU" in c["detail"] and "COMMAND_BRIDGE_TTS_PROVIDER" in c["remedy"]
+
+
+# ---------------------------------------------- a CUDA voice that onnxruntime silently put on the CPU
+def _fake_ort(providers):
+    """onnxruntime, stood in for: its session reports `providers`, as a real one does after a silent fallback."""
+    import types
+
+    class _Sess:
+        def get_providers(self):
+            return list(providers)
+
+    class _RunOptions:
+        def add_run_config_entry(self, *_a):
+            pass
+    return types.SimpleNamespace(SessionOptions=lambda: types.SimpleNamespace(), RunOptions=_RunOptions,
+                                 InferenceSession=lambda *_a, **_k: _Sess())
+
+
+def _built(monkeypatch, providers):
+    import sys
+    import types
+    monkeypatch.setitem(sys.modules, "onnxruntime", _fake_ort(providers))
+    monkeypatch.setattr(tts.config, "tts_provider", lambda: "cuda")
+    monkeypatch.setattr(tts.config, "add_cuda_dll_dirs", lambda: None)
+    eng = tts._ResidentKokoro()
+    kokoro_cls = types.SimpleNamespace(from_session=lambda sess, voices: types.SimpleNamespace(sess=sess))
+    eng._build_kokoro(kokoro_cls, "model.onnx", "voices.bin")
+    return eng
+
+
+def test_a_cuda_session_that_lands_on_the_cpu_is_recorded_with_why(monkeypatch):
+    eng = _built(monkeypatch, ["CPUExecutionProvider"])
+    assert eng.device == "cpu" and eng.fell_back and "asked for CUDA" in eng.fell_back
+    assert "CPUExecutionProvider" in eng.fell_back, "the session's own providers say what it got"
+
+
+def test_a_cuda_session_on_the_gpu_records_nothing(monkeypatch):
+    eng = _built(monkeypatch, ["CUDAExecutionProvider", "CPUExecutionProvider"])
+    assert eng.device == "gpu" and eng.fell_back is None
+
+
+def test_a_rebuild_that_reaches_the_gpu_clears_an_old_fallback(monkeypatch):
+    """A reload (the GPU lent and given back, a recycle) that lands on the GPU this time must not keep saying CPU."""
+    import sys
+    eng = _built(monkeypatch, ["CPUExecutionProvider"])
+    assert eng.fell_back
+    monkeypatch.setitem(sys.modules, "onnxruntime", _fake_ort(["CUDAExecutionProvider", "CPUExecutionProvider"]))
+    eng._build_kokoro(types.SimpleNamespace(from_session=lambda sess, voices: types.SimpleNamespace(sess=sess)),
+                      "model.onnx", "voices.bin")
+    assert eng.fell_back is None
+
+
+def test_the_load_stamp_says_why(monkeypatch):
+    """`engine_loaded` (memstat.loading's record of the load) carries the fallback, so the log shows it too."""
+    import contextlib
+    import sys
+
+    from command_bridge import memstat
+    monkeypatch.setitem(sys.modules, "onnxruntime", _fake_ort(["CPUExecutionProvider"]))
+    monkeypatch.setitem(sys.modules, "kokoro_onnx", types.SimpleNamespace(
+        Kokoro=types.SimpleNamespace(from_session=lambda sess, voices: types.SimpleNamespace(sess=sess))))
+    monkeypatch.setattr(tts.config, "tts_provider", lambda: "cuda")
+    monkeypatch.setattr(tts.config, "add_cuda_dll_dirs", lambda: None)
+    monkeypatch.setattr(tts.config, "kokoro_model", lambda: "model.onnx")
+    monkeypatch.setattr(tts.config, "kokoro_voices_bin", lambda: "voices.bin")
+    seen: dict = {}
+
+    @contextlib.contextmanager
+    def loading(engine, phase="load"):
+        facts: dict = {}
+        yield facts
+        seen.update(engine=engine, **facts)
+    monkeypatch.setattr(memstat, "loading", loading)
+    tts._ResidentKokoro()._load()
+    assert seen["engine"] == "tts" and seen["provider"] == "cpu" and "asked for CUDA" in seen["fell_back"]
+
+
+def test_status_carries_the_fallback(monkeypatch):
+    import types
+    monkeypatch.setattr(tts.config, "tts_backend", lambda: "kokoro")
+    monkeypatch.setattr(tts, "_KOKORO", types.SimpleNamespace(loaded=True, device="cpu", fell_back="asked for CUDA",
+                                                              unavailable_reason=None))
+    monkeypatch.setattr(tts, "cannot_speak", lambda: None)
+    e = tts.engine_state()
+    assert e["device"] == "cpu" and e["fell_back"] == "asked for CUDA"
+
+
 def test_status_reports_the_servers_own_voice(state, monkeypatch):
     _dead_engine(monkeypatch)
     engine = state.snapshot()["voice_engine"]
@@ -303,9 +394,12 @@ _NO_KOKORO = "import sys; sys.modules['kokoro_onnx'] = None; "
 
 
 def _env(tmp_path):
-    """A real process's environment, its session and home folders the test's own."""
+    """A real process's environment. The gatherer's and the companion's commands are set, overriding his repo
+    `.env`, so a serve that a planted-broken guard lets start can't launch the real gatherer or TNI (mizar). The
+    gatherer's is a name nothing answers to, as conftest's: empty would fall back to TNI's real `agents.js`."""
     return {**os.environ, "COMMAND_BRIDGE_DIR": str(tmp_path), "COMMAND_BRIDGE_HOME": str(tmp_path),
-            "COMMAND_BRIDGE_TTS": "kokoro"}
+            "COMMAND_BRIDGE_TTS": "kokoro", "COMMAND_BRIDGE_AGENTS_CMD": "tni-agents-never-started-by-a-test",
+            "COMMAND_BRIDGE_COMPANION_CMD": ""}
 
 
 def _port():

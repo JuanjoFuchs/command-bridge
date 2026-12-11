@@ -146,12 +146,19 @@ def test_frame_not_landing_render_error_nothing_moves_and_it_names_that_frame(bo
     assert_board_as_he_left_it(board, lane)
 
 
+def page_reports(frames: dict) -> None:
+    """What a page's /placed leaves on the server: its reading, and when it arrived. A reading counts for a frame only
+    if it arrived after the frame's last write (canvas.current_reading)."""
+    canvas.state().geometry[LANE] = frames
+    canvas.state().geometry_at[LANE] = time.time()
+
+
 def test_frame_not_landing_too_small_is_judged_without_showing_it(board, voice, monkeypatch):     # noqa: F811
     """The page measures every frame on the lane it has on screen, so a frame the camera has not gone to
     still has its reading."""
     state, _ = voice
     drawn(board, "tiny.md")
-    canvas.state().geometry[LANE] = {"tiny": {"min_font_px": 4.1, "fit_scale": 0.3}}
+    page_reports({"tiny": {"min_font_px": 4.1, "fit_scale": 0.3}})
     out = cli_say(state, monkeypatch, LANE, "tiny")
     assert out["code"] == config.FRAME_REFUSAL_CODE and out["reason"] == "too_small", out
     assert_board_as_he_left_it(board, LANE)
@@ -195,6 +202,9 @@ def test_nothing_is_waited_for_on_a_frame_no_page_can_measure(board, voice, monk
     """A closed canvas measures nothing. The show used to open it and get a reading; with no show, waiting
     for one would cost every first show of a frame the whole render wait, for a reading that isn't coming."""
     state, _ = voice
+    # This measures the RENDER wait. The say's other wait, for the pages' answers to its look (`landed`), is its own
+    # (tests/test_show_landed.py): this file's stand-in socket is no page and never answers a look, so it is set aside.
+    monkeypatch.setattr(config, "LOOK_ANSWER_GRACE_S", 0.0)
     board.put("plan.md", age_s=600)
     board.restart()
     board.events()
@@ -242,8 +252,7 @@ def test_a_measurement_due_just_after_an_edit_is_waited_for_on_the_real_status(b
     way, and it says too small. Nothing here sets `updated` by hand."""
     state, _ = voice
     drawn(board, "tiny.md")
-    page_reports_while_polled(monkeypatch, lambda: canvas.state().geometry.__setitem__(
-        LANE, {"tiny": {"min_font_px": 4.1, "fit_scale": 0.3}}))
+    page_reports_while_polled(monkeypatch, lambda: page_reports({"tiny": {"min_font_px": 4.1, "fit_scale": 0.3}}))
     out = cli_say(state, monkeypatch, LANE, "tiny")
     assert out["code"] == config.FRAME_REFUSAL_CODE and out["reason"] == "too_small", out
     assert_board_as_he_left_it(board, LANE)

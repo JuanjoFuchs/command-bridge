@@ -1,0 +1,8 @@
+{
+ "page": "index.html",
+ "size": [1200, 800],
+ "actions": {
+  "refresh": {"argv": ["{python}", "action.py"], "args": [], "timeout_s": 30, "every_s": 60},
+  "show": {"argv": ["{python}", "action.py"], "args": ["pick"], "timeout_s": 30}
+ }
+}

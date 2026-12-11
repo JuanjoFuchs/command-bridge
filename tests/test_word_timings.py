@@ -152,7 +152,7 @@ class _RecordingSession:
         names = ["waveform"] + (["durations"] if self._with_durations else [])
         return [type("O", (), {"name": n})() for n in names]
 
-    def run(self, _outputs, feeds):
+    def run(self, _outputs, feeds, run_options=None):   # onnxruntime's own signature: the run options are third
         self.feeds.append(feeds)
         n = feeds["input_ids"].shape[1]
         out = [np.zeros(n * tts.KOKORO_UNIT_SAMPLES, dtype=np.float32)]
@@ -285,7 +285,7 @@ def _split_numbers(monkeypatch):
 
 
 def test_a_mark_after_a_misaligned_sentence_lands_on_its_own_word(monkeypatch):
-    """JJ, 2026-10-15 10:00: "Now the pointing was a bit out of sync." The say reported
+    """JJ: "Now the pointing was a bit out of sync." The say reported
     `timing: measured`, but `words` fell back to sound GROUPS for the whole reply when one piece
     split a number, and `cue.schedule` indexes that list by WORD position, so a mark pointed at
     whatever group happened to sit at that index: up to 1.2 s early or late on the live clip."""
@@ -320,7 +320,7 @@ def test_words_stay_one_per_word_and_say_which_are_estimated(monkeypatch):
 
 
 def test_warm_runs_the_model_once_so_the_first_reply_is_not_the_first_inference(monkeypatch):
-    """JJ, 2026-10-10 10:00: "synthesization took a while for Rigel." Rigel's was the first
+    """JJ: "synthesization took a while for Rigel." Rigel's was the first
     synthesis of that server run: RTF 0.72 against 0.12 for the next fifteen. Every run since the
     GPU voice (2026-10-06) shows it, first say 2.5-6x slower than the rest, because `warm` loaded
     the model at serve time but never ran it, so the first run's one-time setup landed on a reply."""

@@ -25,6 +25,8 @@ import urllib.error
 import urllib.request
 import wave
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
@@ -140,12 +142,42 @@ def _fake_mic_script(wav_path: str) -> str:
 
 
 def http_json(url: str, payload=None, timeout=30):
+    """⚠ Every authed URL names `&session=` (stale since spec 059 Stage 1, 1d532ec): `serve
+    --session e2e` makes e2e the ACTIVE session the page shows, but a request with no `session` goes to the
+    DEFAULT session, `main`, so /status named main and /say held the reply as if the page were elsewhere."""
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(
         url, data=data, headers={"Content-Type": "application/json"} if data else {}
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode() or "{}")
+
+
+def say_after_reading(port: int, token: str, session: str, payload: dict, timeout=120) -> dict:
+    """`/say` the way an agent does: read through what he said first.
+
+    The fake microphone loops, so the segmenter keeps logging turns, and `say` refuses with HTTP 428 while
+    one is unread (spec 007). the run: the cursor came from a /status read BEFORE the fake
+    utterance finished transcribing, so the turn it was waiting on landed after the consume. So: wait for
+    the speech to settle (nothing pending, no utterance open; at most 10 s, since the loop may never stop),
+    read through the last turn, then say. A turn that still slips in between is read through and the say
+    retried, at most twice, and printed, so a refusal for any other reason still fails the run."""
+    base = f"http://127.0.0.1:{port}"
+    q = f"?token={token}&session={session}"
+    for attempt in range(3):
+        deadline = time.time() + 10
+        st = http_json(f"{base}/status{q}")
+        while time.time() < deadline and (st.get("speech_pending") or st.get("utterance_open")):
+            time.sleep(0.2)
+            st = http_json(f"{base}/status{q}")
+        http_json(f"{base}/consumed{q}", {"cursor": st.get("last_turn_id")}, timeout=10)
+        try:
+            return http_json(f"{base}/say{q}", payload, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code != 428 or attempt == 2:
+                raise
+            print(f"   (say refused 428 on attempt {attempt + 1}: a turn landed after the read; reading again)")
+    raise AssertionError("unreachable")
 
 
 def wait_for_server(port: int, timeout: float = 30.0) -> None:
@@ -207,7 +239,7 @@ def run(headed: bool, keep: bool) -> int:
         except urllib.error.HTTPError as exc:
             check(exc.code == 403, "AC-7 request with a wrong token is refused", f"HTTP {exc.code}")
 
-        status = http_json(f"http://127.0.0.1:{port}/status?token={token}", timeout=5)
+        status = http_json(f"http://127.0.0.1:{port}/status?token={token}&session={session}", timeout=5)
         check(status.get("session") == session, "valid token reaches /status")
 
         # --- drive a real browser ------------------------------------------------
@@ -218,10 +250,10 @@ def run(headed: bool, keep: bool) -> int:
             "--autoplay-policy=no-user-gesture-required",
         ]
         try:
-            browser = pw.chromium.launch(headless=not headed, channel="chrome", args=args)
+            browser = browser_low.launch(pw, headless=not headed, channel="chrome", args=args)
             which = "chrome"
         except Exception:
-            browser = pw.chromium.launch(headless=not headed, args=args)
+            browser = browser_low.launch(pw, headless=not headed, args=args)
             which = "bundled chromium"
         ok(f"browser launched ({which})")
 
@@ -305,7 +337,7 @@ def run(headed: bool, keep: bool) -> int:
         # --- AC-E3: say -> audio arrives and plays -------------------------------
         print("\n== speaking back ==")
         before = page.evaluate("() => window.__voiceTunnel.played.length")
-        said = http_json(f"http://127.0.0.1:{port}/say?token={token}", {"text": REPLY}, timeout=120)
+        said = say_after_reading(port, token, session, {"text": REPLY}, timeout=120)
         check(said.get("queued") is True, "AC-E3 say queued a clip", json.dumps(said))
         page.wait_for_function(
             f"() => window.__voiceTunnel.played.length > {before}", timeout=60000
@@ -319,7 +351,7 @@ def run(headed: bool, keep: bool) -> int:
         final = {}
         ack_deadline = time.time() + 15
         while time.time() < ack_deadline:
-            final = http_json(f"http://127.0.0.1:{port}/status?token={token}", timeout=10)
+            final = http_json(f"http://127.0.0.1:{port}/status?token={token}&session={session}", timeout=10)
             if final.get("last_played") == said.get("id"):
                 break
             time.sleep(0.25)
@@ -336,8 +368,8 @@ def run(headed: bool, keep: bool) -> int:
         before = page.evaluate("() => window.__voiceTunnel.played.length")
         ids = []
         for i in range(3):
-            r = http_json(f"http://127.0.0.1:{port}/say?token={token}",
-                          {"text": f"Queued reply number {i + 1}.", "async": True}, timeout=60)
+            r = say_after_reading(port, token, session,
+                                  {"text": f"Queued reply number {i + 1}.", "async": True}, timeout=60)
             ids.append(r)
         page.wait_for_function(
             f"() => window.__voiceTunnel.played.length >= {before + 3}", timeout=90000
@@ -353,12 +385,14 @@ def run(headed: bool, keep: bool) -> int:
         # --- the orb is the microphone control -----------------------------------
         # One control, not two. Live: "it doesn't make sense that it's a separate button from
         # the middle orb... Maybe I can tap it again to mute and unmute."
-        print("\n== orb mutes ==")
-        check(page.locator("#mute").count() == 0,
-              "the separate mute button is gone, the orb owns it")
+        print("\n== mute ==")
+        # STALE: this asserted "the separate mute button is gone, the orb owns it". #mute has
+        # been on the page since at least 9c26ff9, and since 06e2a10 the orb is not on screen
+        # at all (fleet mode). The mute switch is #mute; its aria-checked is the control's own state.
+        check(page.locator("#mute").count() == 1, "the mute switch is on the page")
         # A connected client is NOT a listening one. A page that loaded but was never tapped
         # holds an open socket and sends no audio, and the agent used to have no way to tell.
-        started = http_json(f"http://127.0.0.1:{port}/status?token={token}", timeout=10)
+        started = http_json(f"http://127.0.0.1:{port}/status?token={token}&session={session}", timeout=10)
         check(started.get("capturing") is True,
               "the server knows the microphone is actually running",
               json.dumps(started.get("capturing")))
@@ -374,7 +408,7 @@ def run(headed: bool, keep: bool) -> int:
             deadline = time.time() + seconds
             latest = {}
             while time.time() < deadline:
-                latest = http_json(f"http://127.0.0.1:{port}/status?token={token}", timeout=10)
+                latest = http_json(f"http://127.0.0.1:{port}/status?token={token}&session={session}", timeout=10)
                 if predicate(latest):
                     return latest
                 time.sleep(0.25)
@@ -406,8 +440,7 @@ def run(headed: bool, keep: bool) -> int:
         # listening orb over a microphone that was off. Live, 2026-08-03: "whenever I mute, it
         # says muted. But if you speak after that, it goes back to listening."
         spoke = page.evaluate("() => window.__voiceTunnel.played.length")
-        http_json(f"http://127.0.0.1:{port}/say?token={token}",
-                  {"text": "Speaking while you are muted."}, timeout=120)
+        say_after_reading(port, token, session, {"text": "Speaking while you are muted."}, timeout=120)
         page.wait_for_function(f"() => window.__voiceTunnel.played.length > {spoke}", timeout=60000)
         page.wait_for_timeout(400)
         check(page.evaluate(ORB_LABEL) == "Muted",
@@ -422,11 +455,12 @@ def run(headed: bool, keep: bool) -> int:
         check(page.evaluate("() => window.__voiceTunnel.framesSent") > resumed,
               "audio flows again after unmuting")
 
-        # VERBOSE IS GONE (the only mode, JJ 2026-09-02; flag, route and control removed 2026-11-13).
+        # VERBOSE IS GONE (the only mode, JJ; flag, route and control removed).
         # This step used to click #verbose, which had not existed since 09-02. What is left to check:
         # no control, and the server carries no flag.
         check(page.locator("#verbose").count() == 0, "there is no verbose control")
-        check("verbose" not in http_json(f"http://127.0.0.1:{port}/status?token={token}", timeout=10),
+        check("verbose" not in http_json(f"http://127.0.0.1:{port}/status?token={token}&session={session}",
+                                         timeout=10),
               "the server carries no verbose flag")
         top.reload()
         page = ui_frame(top)
@@ -440,7 +474,7 @@ def run(headed: bool, keep: bool) -> int:
         check(restarted.get("capturing") is True,
               "capture resumes after a reload and the server is told",
               json.dumps(restarted.get("capturing")))
-        ack = http_json(f"http://127.0.0.1:{port}/consumed?token={token}",
+        ack = http_json(f"http://127.0.0.1:{port}/consumed?token={token}&session={session}",
                         {"cursor": 0, "state": "thinking"}, timeout=10)
         check("verbose" not in ack and ack.get("consumed") == 0,
               "the watch acknowledgement carries no verbose flag", json.dumps(ack))
@@ -454,12 +488,15 @@ def run(headed: bool, keep: bool) -> int:
         # that ships.
         print("\n== the CLI an agent drives ==")
 
-        def cli(*argv, timeout=180):
+        def cli(*argv, timeout=180, wait_s=None):
+            # `watch --timeout` is retired (it returns `retired_flag` at once, before the wait opens); a
+            # bounded wait is the COMMAND_BRIDGE_WATCH_MAX_S ceiling now.
             r = subprocess.run(
                 [PY, "-c",
                  f"import sys; sys.path.insert(0, r'{ROOT}'); from command_bridge.cli import main; "
                  f"raise SystemExit(main({list(argv)!r}))"],
-                cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout,
+                cwd=ROOT, capture_output=True, text=True, timeout=timeout,
+                env=env if wait_s is None else {**env, "COMMAND_BRIDGE_WATCH_MAX_S": str(wait_s)},
             )
             try:
                 return json.loads(r.stdout or "{}"), r.returncode
@@ -478,7 +515,8 @@ def run(headed: bool, keep: bool) -> int:
               "command-bridge status reaches the running server via the runtime file",
               json.dumps(st)[:200])
 
-        w, rc = cli("watch", "--session", session, "--since", "-1", "--timeout", "5")
+        w, rc = cli("watch", "--session", session, "--since", "-1", wait_s=5)
+        print(f"   watch --since -1: reason={w.get('reason')} turns={len(w.get('turns') or [])}")
         check(rc == 0 and len(w.get("turns") or []) >= 1, "command-bridge watch --since -1 returns the turn")
         check(w.get("cursor") == w["turns"][-1]["id"], "command-bridge watch returns a usable cursor")
 
@@ -491,7 +529,8 @@ def run(headed: bool, keep: bool) -> int:
         # Use an IDLE session, not the live one. The fake mic loops, so the live session keeps
         # producing real turns and a "nothing new" assertion against it is inherently racy —
         # it would fail for the right reason and read as a bug.
-        empty, rc = cli("watch", "--session", "e2eidle", "--since", "-1", "--timeout", "2")
+        empty, rc = cli("watch", "--session", "e2eidle", "--since", "-1", wait_s=2)
+        print(f"   idle watch: reason={empty.get('reason')}")
         check(rc == 0 and empty.get("turns") == [] and empty.get("cursor") == -1,
               "command-bridge watch times out to an empty heartbeat, not an error",
               json.dumps(empty)[:200])
@@ -499,7 +538,8 @@ def run(headed: bool, keep: bool) -> int:
         # An empty watch must say whether anyone is actually listening. This is the moment the
         # agent is about to block again, and "a page is open but was never tapped" is invisible
         # from every other signal — clients:1 looks identical to a live microphone.
-        live_watch, rc = cli("watch", "--session", session, "--since", "999999", "--timeout", "2")
+        live_watch, rc = cli("watch", "--session", session, "--since", "999999", wait_s=2)
+        print(f"   live watch: reason={live_watch.get('reason')}")
         check("listening" not in live_watch,      # absent = true (spec 061 FR7)
               "an empty watch on a live session reports listening=true",
               json.dumps(live_watch)[:200])

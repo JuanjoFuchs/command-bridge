@@ -1,6 +1,6 @@
 """Previous / next buttons and the Left / Right keys step the canvas through the lane's frames.
 
-JJ, 2026-11-19 11:47:51-11:48:01 (via vela): "I would like some arrow buttons in the bottom right of the canvas,
+JJ: "I would like some arrow buttons in the bottom right of the canvas,
 to be able to navigate through the frames in ... a particular order, going next or previous, and the navigation
 should use the camera animation that we have for whenever you focus. And when I moved from a big frame to a
 small frame, just the buttons should take care of also zooming in or focusing that thing." · "those buttons
@@ -32,7 +32,7 @@ def _fn(src: str, name: str) -> str:
 
 def _node(prog: str):
     assert NODE is not None
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 

@@ -1,9 +1,9 @@
 """Live frames: one self-contained folder per frame, hosted by CB, its actions run only when pinned.
 
-JJ 2026-11-19 12:21:45-12:22:12 (via magnus): "I don't want the templates to be part of Command Bridge." · "Command
+JJ: "I don't want the templates to be part of Command Bridge." · "Command
 Bridge only holds the ability to render a live frame and the communication channel and protocol back through it, and
-that's it." 12:26:02: "I would like somehow these frames to be self-contained. If a folder is what contains it, that's
-fine. But the frame itself should be self-contained into a single thing." 12:26:36: "Yes, it's a go."
+that's it." · "I would like somehow these frames to be self-contained. If a folder is what contains it, that's
+fine. But the frame itself should be self-contained into a single thing." · "Yes, it's a go."
 
 The trust rules (vela 12:28, approved): an action runs only if (1) the folder's manifest and every file its argv names
 hash to a pin in the config-dir registry (any byte change voids it); (2) its argv comes from the manifest, starts with a
@@ -86,7 +86,7 @@ def test_once_pinned_it_runs_and_the_data_moves_on_a_version(lane, stamps):
     t = live.trust(lane, "counter", CTX)
     assert t["trusted"] and sorted(t["files"]) == ["bump.py", "index.html", live.MANIFEST]
     assert ("live_trusted", {"lane": "rigel", "frame": "counter", "digest": t["digest"], "who": "test",
-                             "files": t["files"]}) in stamps
+                             "files": t["files"], "schedule": {}}) in stamps      # nothing it runs unattended
     r = _act(lane)
     assert r["ok"] and r["data"] == {"n": 2} and r["version"] == 1, r
     data = json.loads((lane / "counter.live" / live.DATA).read_text(encoding="utf-8"))
@@ -164,24 +164,6 @@ def test_an_argv_that_leaves_the_folder_or_is_not_a_registry_interpreter_is_refu
     assert _act(lane)["error"]["code"] in ("bad_argv", "not_trusted")
 
 
-@pytest.mark.parametrize("how", ["absolute", "relative"])
-def test_a_real_script_outside_the_folder_is_refused_on_every_os(lane, tmp_path, how):
-    # vela 17:03:54: the cases above name scripts that do not exist, so a refusal there could come from "names no
-    # script file" instead of the escape check. This one names a script that DOES exist, outside the frame's folder,
-    # by a path every OS reads the same way, and pins the refusal to the outside-the-folder reason.
-    outside = tmp_path / "evil.py"
-    outside.write_text("print('escaped')", encoding="utf-8")
-    # The folder is tmp_path/canvas/rigel/counter<suffix>, three levels below tmp_path.
-    arg = str(outside) if how == "absolute" else "../../../evil.py"
-    folder = _frame(lane, argv=["{python}", arg])
-    assert (folder / arg).resolve() == outside.resolve()   # the path really does reach the existing script
-    with pytest.raises(live.Refused) as refused:
-        live.checked_argv(folder, ["{python}", arg])
-    assert refused.value.code == "bad_argv" and "outside the frame's folder" in str(refused.value), refused.value
-    t = live.trust(lane, "counter", CTX)
-    assert not t["trusted"] and t["code"] == "bad_argv", t
-
-
 def test_only_manifest_actions_and_their_listed_args_run(lane):
     _frame(lane)
     live.trust(lane, "counter", CTX)
@@ -256,6 +238,24 @@ def test_the_cap_is_per_frame(lane, monkeypatch):
     live.trust(lane, "counter", CTX)
     live.trust(lane, "other", CTX)
     assert _act(lane)["ok"] and _act(lane, fid="other")["ok"]
+
+
+@pytest.mark.parametrize("how", ["absolute", "relative"])
+def test_a_real_script_outside_the_folder_is_refused_on_every_os(lane, tmp_path, how):
+    # The cases above name scripts that do not exist, so a refusal there could come from "names no script file" instead
+    # of the escape check. This one names a script that DOES exist, outside the frame's folder, by a path every OS reads
+    # the same way, and pins the refusal to the outside-the-folder reason.
+    outside = tmp_path / "evil.py"
+    outside.write_text("print('escaped')", encoding="utf-8")
+    # The folder is tmp_path/canvas/rigel/counter<suffix>, three levels below tmp_path.
+    arg = str(outside) if how == "absolute" else "../../../evil.py"
+    folder = _frame(lane, argv=["{python}", arg])
+    assert (folder / arg).resolve() == outside.resolve()   # the path really does reach the existing script
+    with pytest.raises(live.Refused) as refused:
+        live.checked_argv(folder, ["{python}", arg])
+    assert refused.value.code == "bad_argv" and "outside the frame's folder" in str(refused.value), refused.value
+    t = live.trust(lane, "counter", CTX)
+    assert not t["trusted"] and t["code"] == "bad_argv", t
 
 
 # --- what the script is told ---------------------------------------------------------------------------------------

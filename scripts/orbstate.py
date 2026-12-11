@@ -36,6 +36,8 @@ import tempfile
 import time
 import urllib.request
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GOLDEN = os.path.join(ROOT, "tests", "golden", "orb-states.json")
 PORT = 8801
@@ -79,7 +81,9 @@ def check(ok, label, detail=""):
 
 
 def api(path, payload=None):
-    url = f"http://127.0.0.1:{PORT}{path}?token={TOKEN}"
+    # Name the session (spec 059 Stage 1, 1d532ec): with none, a call goes to the DEFAULT session
+    # `main`, not the `orb` session this server makes active, so /status and /consumed read the wrong one.
+    url = f"http://127.0.0.1:{PORT}{path}?token={TOKEN}&session={SESSION}"
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(
         url, data=data, headers={"Content-Type": "application/json"} if data else {})
@@ -107,13 +111,29 @@ server = subprocess.Popen(
      "--session", SESSION, "--port", str(PORT), "--token", TOKEN],
     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
 
+def wait_for_health(limit_s=90):
+    """Until the server answers /health, instead of a fixed sleep that a loaded machine outruns."""
+    deadline = time.time() + limit_s
+    while time.time() < deadline:
+        if server.poll() is not None:
+            raise SystemExit(f"the server exited before it was healthy (code {server.returncode})")
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=2) as r:
+                if json.loads(r.read().decode() or "{}").get("ok"):
+                    return
+        except Exception:
+            pass
+        time.sleep(0.3)
+    raise SystemExit(f"the server was not healthy within {limit_s}s")
+
+
 try:
-    time.sleep(7)
+    wait_for_health()
     from pagesplit import ui_frame
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(args=[
+        browser = browser_low.launch(p, args=[
             "--use-fake-device-for-media-stream",   # a REAL MediaDevices, silent hardware
             "--use-fake-ui-for-media-stream",       # auto-grant, no prompt to click
             "--autoplay-policy=no-user-gesture-required",
@@ -308,9 +328,28 @@ try:
         # think as "Listening". Reported 2026-08-07: "I haven't seen the thinking that often."
         import subprocess as _sp2
 
-        _sp2.run([sys.executable, "-m", "command_bridge", "watch", "--session", SESSION,
-                  "--since", str(api("/status")["turns_logged"] - 1), "--timeout", "2"],
-                 capture_output=True, text=True, cwd=ROOT, env=env)
+        # ⚠ ROUND 3: `watch --timeout` is RETIRED. A watch given it returns at once with
+        # reason `retired_flag`, before it ever opens /watching, so no open or close edge reached the server
+        # and the three checks below failed for that reason alone (the mute "returning after 0.4 s" was
+        # this, not a cbe5f1c regression). A bounded wait is the COMMAND_BRIDGE_WATCH_MAX_S ceiling now.
+        # The cursor is the last turn's ID: `turns_logged - 1` is a count, and an id above it reads as
+        # an unread turn, which ends the wait at once.
+        def _watch_env(wait_s):
+            return {**env, "COMMAND_BRIDGE_WATCH_MAX_S": str(wait_s)}
+
+        def _last_id():
+            return api("/status")["last_turn_id"]
+
+        def _reason(out):
+            try:
+                return json.loads(out or "{}").get("reason")
+            except Exception:
+                return f"non-json: {(out or '')[:80]!r}"
+
+        r = _sp2.run([sys.executable, "-m", "command_bridge", "watch", "--session", SESSION,
+                      "--since", str(_last_id())],
+                     capture_output=True, text=True, cwd=ROOT, env=_watch_env(2))
+        print(f"   watch 1 returned: reason={_reason(r.stdout)}")
         time.sleep(0.8)
         check(api("/status")["agent_state"] == "thinking",
               "a watch that RETURNED leaves the agent thinking",
@@ -318,28 +357,25 @@ try:
         check(page.evaluate("() => (window.__voiceTunnel.orb || {}).label") == "Thinking",
               "and the orb says so without anyone declaring it")
 
-        # ---------------------------------------------------------------- watch wakes on mute
-        # A BLOCKED WATCH MUST RETURN WHEN HE PRESSES A BUTTON, not only when he speaks.
-        #
-        # Reported 2026-08-07, after four abandonments in one session: "the fact that the guide said
-        # that when muted we should stop watching doesn't make any sense. Because how else would
-        # you know when I am muted? ... let's make sure that whenever I mute or unmute, that
-        # resolves the watch so that you immediately get notified whenever that button was
-        # pressed, similar to the verbose mode."
-        #
-        # The old contract made those states invisible AND told the agent to stop looking, so the
-        # only way to notice he had come back was to guess when to poll.
+        # ---------------------------------------------------------------- a mute rides back, it does not wake
+        # THE MUTE IS REPORTED, NOT A WAKE (stale; the rule changed in cbe5f1c).
+        # It used to be the opposite: "whenever I mute or unmute, that resolves the watch". JJ
+        # narrowed it: "I'd stop waking on mute and unmute, but keep the wake when you turn the
+        # orb on or open the page" — each wake cost a ~50 s re-arm during which his next turn sat unread. So a
+        # mute pressed during a wait does NOT end it; it rides back in `changed` (event `control`) on whatever
+        # does end the wait — here the timeout. The orb-on wake is pinned by tests/test_watch.py (cbe5f1c).
         import subprocess as _sp
         import threading as _th
 
-        cursor_now = api("/status")["turns_logged"] - 1
+        cursor_now = _last_id()
         result = {}
+        WAIT_S = 8
 
         def _blocked_watch():
             t0 = time.time()
             r = _sp.run([sys.executable, "-m", "command_bridge", "watch", "--session", SESSION,
-                         "--since", str(cursor_now), "--timeout", "25"],
-                        capture_output=True, text=True, cwd=ROOT, env=env)
+                         "--since", str(cursor_now)],
+                        capture_output=True, text=True, cwd=ROOT, env=_watch_env(WAIT_S))
             result["elapsed"] = time.time() - t0
             result["out"] = r.stdout.strip()
 
@@ -352,10 +388,12 @@ try:
             woke = json.loads(result.get("out") or "{}")
         except Exception:
             woke = {}
-        check(woke.get("event") == "control",
-              "pressing MUTE wakes a blocked watch", f"after {result.get('elapsed', -1):.1f}s")
-        check(woke.get("changed", {}).get("muted") is True,
-              "and names which button moved", f"changed={woke.get('changed')}")
+        print(f"   watch 2 (mute pressed mid-wait) returned after {result.get('elapsed', -1):.1f}s: "
+              f"reason={woke.get('reason')} event={woke.get('event')} changed={woke.get('changed')}")
+        check(result.get("elapsed", 0) >= WAIT_S - 1.5,
+              "pressing MUTE does NOT end a blocked watch (cbe5f1c)", f"returned after {result.get('elapsed', -1):.1f}s")
+        check(woke.get("event") == "control" and woke.get("changed", {}).get("muted") is True,
+              "but it rides back, naming which button moved", f"event={woke.get('event')} changed={woke.get('changed')}")
         nxt = woke.get("next") or ""
         # Assert the PROPERTY, not the wording: the hint must hand back a runnable watch and must
         # never tell the agent to stop. An earlier version of this check pinned the exact phrase
@@ -368,19 +406,21 @@ try:
         # reverse: it pinned `watch --session`, but the CLI's resume hints have all been the
         # session-defaulting `watch --since <cursor>` since 2026-09-04 (cli.py builds them that way),
         # so the assertion asserted a spelling the code had retired. Match the canonical form.
-        check("command-bridge watch --since" in nxt and "stop watching" not in nxt,
+        # ...and since spec 061 FR3 `next` carries the session it came from (`--session orb`, this harness's
+        # session, which is not the default), so the check is "a watch on THIS session from a cursor", not
+        # one exact spelling (round 3: the old substring could never match `--session orb`).
+        check(nxt.startswith("command-bridge watch") and f"--session {SESSION}" in nxt and "--since" in nxt
+              and "stop watching" not in nxt,
               "and hands back a runnable watch instead of telling the agent to stop",
               f"next={nxt!r}")
-        check(result.get("elapsed", 99) < 20,
-              "it returns promptly rather than riding out the timeout",
-              f"{result.get('elapsed', -1):.1f}s")
         page.click("#mute")                # back to unmuted for the checks that follow
         time.sleep(0.6)
 
         # No branch of the hint may ever tell the agent to stop watching again.
         raw = _sp.run([sys.executable, "-m", "command_bridge", "watch", "--session", SESSION,
-                       "--since", str(api("/status")["turns_logged"] - 1), "--timeout", "2"],
-                      capture_output=True, text=True, cwd=ROOT, env=env).stdout
+                       "--since", str(_last_id())],
+                      capture_output=True, text=True, cwd=ROOT, env=_watch_env(2)).stdout
+        print(f"   watch 3 returned: reason={_reason(raw)}")
         check("stop watching" not in raw, "no hint tells the agent to stop watching", raw[-90:])
 
         # ---------------------------------------------------------------- collapse
@@ -408,8 +448,9 @@ try:
         time.sleep(0.3)
         check(page.evaluate("() => document.getElementById('log').hidden"),
               "tapping collapse hides the transcript")
-        check(page.evaluate("() => document.getElementById('orb').offsetHeight > 0"),
-              "the orb and its buttons stay")
+        # #power, not the orb: in fleet mode the orb has no box at all (06e2a10), the session control does.
+        check(page.evaluate("() => document.getElementById('power').offsetHeight > 0"),
+              "the session control and its buttons stay")
         check(page.evaluate("() => document.body.scrollHeight <= window.innerHeight + 1"),
               "and the page still fits without a hole where the transcript was")
 
@@ -438,23 +479,15 @@ try:
           document.getElementById('log').appendChild(d);
         }""")
         time.sleep(0.2)
-        geo = page.evaluate("""() => {
-          const r = (id) => document.getElementById(id).getBoundingClientRect();
-          const c = r('collapse'), ctl = r('controls'), lg = r('log'), o = r('orbwrap');
-          // Spec 014 FR1 moved the control row into the HEADER, so "below the controls" is now
-          // "below the header" — the same claim (the toggle belongs to the transcript, not to the
-          // orb's row) measured against where those controls actually live.
-          return { belowControls: c.top >= document.getElementById('head')
-                                             .getBoundingClientRect().bottom - 1,
-                   aboveLog: c.bottom <= lg.top + 1,
-                   centered: Math.abs((c.left + c.right) / 2 - (o.left + o.right) / 2) < 6,
-                   labelled: document.getElementById('collapse').textContent.trim()
-                             .toLowerCase().startsWith('transcript') };
-        }""")
-        check(geo["belowControls"], "the transcript header sits below the control row")
-        check(geo["aboveLog"], "and directly above the transcript it controls")
-        check(geo["centered"], "centered on the orb")
-        check(geo["labelled"], "and it says what it opens rather than being a bare icon")
+        # RETIRED (mizar's slot): "the transcript header sits below the control row" and "directly
+        # above the transcript", and earlier "centered on the orb". All three measured the single-column page,
+        # where the controls, the orb and the transcript stacked down the middle. Since 06e2a10 every
+        # page is the fleet home (the controls in the top bar, the transcript in its own column, no orb box),
+        # so those rects no longer relate that way; layout.py measures the fleet header and transcript.
+        # What still holds anywhere: the toggle says what it opens.
+        geo = page.evaluate("""() => ({
+          labelled: document.getElementById('collapse').textContent.trim().toLowerCase().startsWith('transcript') })""")
+        check(geo["labelled"], "the transcript toggle says what it opens rather than being a bare icon")
 
         # ---------------------------------------------------------------- the FIRST TAP
         # A SECOND browser, with Chrome's own fake capture device and NO getUserMedia stub.
@@ -632,24 +665,12 @@ try:
         # right-hand anchor is the mute button alone; the sameRow / muteFirst ordering checks that
         # keyed off verbose are gone with it. What still matters is that the control row sits above
         # the orb, in the header (spec 014 FR1), close under it and not overlapping.
-        row = page.evaluate("""() => {
-          const r = (id) => document.getElementById(id).getBoundingClientRect();
-          const m = r('mute'), o = r('orbwrap');
-          return { above: m.bottom <= o.top + 1,
-                   gap: o.top - m.bottom };
-        }""")
-        check(row["above"], "the control row sits above the orb, in the header (spec 014 FR1)",
-              f"gap={row['gap']}")
-        check(row["gap"] < 26, "close under the orb, not floating", f"gap={row['gap']:.0f}px")
-        width = page.evaluate("""() => {
-          const r = (id) => document.getElementById(id).getBoundingClientRect();
-          return { mic: r('mic').width, controls: r('controls').width, orb: r('orbwrap').width };
-        }""")
+        # The orb-relative row checks ("above the orb", "close under it", "a cluster no wider than the orb")
+        # are RETIRED: since 06e2a10 the orb has no box in fleet mode, which is every page, so they compared
+        # against a zero rect. The fleet header's geometry is layout.py's. The picker width still matters.
+        width = page.evaluate("""() => ({ mic: document.getElementById('mic').getBoundingClientRect().width })""")
         check(width["mic"] <= 160, "the picker is not the widest thing on the page",
               f"mic={width['mic']:.0f}px")
-        check(width["controls"] <= width["orb"] * 1.35,
-              "and the three read as one cluster under the orb, not a spanning bar",
-              f"controls={width['controls']:.0f}px orb={width['orb']:.0f}px")
 
         browser.close()
 finally:

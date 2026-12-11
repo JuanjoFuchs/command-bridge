@@ -1,6 +1,6 @@
 """A frame that needs a <script> to draw is reported as not rendering, so `say` is refused about it.
 
-JJ, 2026-10-15 12:16: "The things have not rendered, I only see the titles and the legends." strip-mock.html
+JJ: "The things have not rendered, I only see the titles and the legends." strip-mock.html
 drew its strips with an inline <script>; canvas frames are inserted as HTML and run no scripts, so only
 the static titles showed, and `say`'s frame gate (1ad7206) saw a rendered frame and let the explanation
 through. Now the frame's own source says it will not draw: `status` carries a `render_error` for it,

@@ -1,4 +1,4 @@
-"""Shell commands as fleet activity (JJ, 2026-09-28): "git would be the box, and inside of git we
+"""Shell commands as fleet activity (JJ): "git would be the box, and inside of git we
 would have status, commit." `normalize_command` turns a free-text command line into the
 (command, subcommand) pairs the fleet charts, dropping noise rather than inventing commands."""
 import datetime as dt

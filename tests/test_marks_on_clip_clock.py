@@ -59,7 +59,7 @@ const MARKS = [{ selector: "#a", at: 0.5 }, { selector: "#b", at: 2.0 }];
 def _lit(steps: str) -> list:
     assert NODE is not None
     out = subprocess.run([NODE, "-e", _SIM + "\n" + steps + "\nprocess.stdout.write(JSON.stringify(lit));"],
-                         capture_output=True, text=True, timeout=20, check=True)
+                         capture_output=True, text=True, encoding="utf-8", timeout=20, check=True)
     return json.loads(out.stdout)
 
 

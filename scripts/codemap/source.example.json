@@ -1,0 +1,2 @@
+{"registry": "<the fleet registry folder, one JSON per pane: {lane, session_id, registered_at}>",
+ "gatherer": "http://127.0.0.1:8792"}

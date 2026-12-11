@@ -35,6 +35,8 @@ import tempfile
 import time
 import urllib.request
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = os.path.join(ROOT, "bin", "command-bridge-run.py")
 PORT = 8797                     # NOT 8765 (live) and NOT 8796 (framefit)
@@ -154,7 +156,7 @@ def main() -> int:
         scale_min: dict[str, float] = {}
 
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
             for cid, (w, h), content, expect in cases:
                 _post("/canvas/clear", {"lane": live})
                 page = browser.new_page(viewport={"width": w, "height": h})

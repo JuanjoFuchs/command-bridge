@@ -1,10 +1,10 @@
 """`canvas copy` of a live frame brings its data with its page, so his first tap on the copy is not refused.
 
-JJ 2026-11-19 11:51:57 (via vela): "I just clicked the Active Agents only check on the taskboard and the first time it
+JJ: "I just clicked the Active Agents only check on the taskboard and the first time it
 failed. But now and the second time it worked." magnus had run `canvas copy tasks --from vela` (11:51:03). The copy
 took vela's page (drawn at version 5) and left magnus's own data from yesterday (version 4) beside it, so his first tap
-was refused `conflict`. That fix (af96fce) copied the template app's four files; the template apps are retired (JJ
-12:21), and a live frame is one `.live` folder copied whole, data.json included. Its intent, kept: the copy acts at the
+was refused `conflict`. That fix (af96fce) copied the template app's four files; the template apps are retired (JJ),
+and a live frame is one `.live` folder copied whole, data.json included. Its intent, kept: the copy acts at the
 version its page shows, and a plain frame still copies as itself.
 
 Driven through `cli.main`, no server: the copy is a file op.

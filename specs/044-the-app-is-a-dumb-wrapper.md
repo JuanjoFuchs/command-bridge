@@ -13,7 +13,7 @@ blocks: []
 
 Every behaviour change to the phone has meant a new APK, a copy to the Drive and an install on his
 phone: spec 040's "Heard you" notification and spec 043's orb-off hang-up were both pure POLICY (when
-to notify, when to hold the call) that happened to be written in Kotlin. JJ, voice, 2026-10-10:
+to notify, when to hold the call) that happened to be written in Kotlin. JJ, voice:
 *"I would like to architect this thing in a way that we don't need so many Android app updates and it
 can be controlled by the thing inside... so that the APK is just a dumb wrapper."* · *"I'm going to
 skip that version [0.7.1] in favor of this new architecture... Start building it."*
@@ -50,7 +50,7 @@ stays up in the car with the screen off. The server is the one place that is awa
   version, ops and last reported state.
   *(2026-10-28, app 0.9.1)* `hello_ack` also carries `channel` (bool, the conversation's state now),
   and the app ADOPTS it on every connect instead of re-asserting its own flag. It sends `channel` on
-  connect only for a tap made while no socket was up. JJ, 2026-10-21: *"even though the UI on the
+  connect only for a tap made while no socket was up. JJ: *"even though the UI on the
   phone was showing that the orb was off, somehow [it] triggered for it to listen to me."* A close
   the page made while the app's socket was down left the app's flag open, and its next reconnect
   reopened the mic.

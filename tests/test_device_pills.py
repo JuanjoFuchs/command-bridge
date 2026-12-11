@@ -374,10 +374,8 @@ def script() -> str:
 
     Spec 023: the shell's script first (the route and the context it is read off live there), then
     the UI frame's (the pickers and the pills)."""
-    def first(raw: str) -> str:
-        start = raw.index("<script>") + len("<script>")
-        return raw[start:raw.index("</script>", start)]
-    return first(PAGE.with_name("shell.html").read_text(encoding="utf-8")) + "\n" + first(page())
+    from tests.page_script import page_script
+    return page_script(PAGE.with_name("shell.html").read_text(encoding="utf-8")) + "\n" + page_script(page())
 
 
 # Comments, string bodies and regex literals blanked, so a search sees only code (tests/js_blank.py).

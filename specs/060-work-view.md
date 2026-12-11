@@ -16,7 +16,7 @@ one lead almost all the time, so the row spent the full width on cards he rarely
 nothing on the page showed the agents talking to EACH OTHER — the `brief` channel (specs 037/050) was
 invisible.
 
-JJ, voice, 2026-10-26 16:04-16:10: *"I would like to visualize how you communicate to other agents, in
+JJ, voice: *"I would like to visualize how you communicate to other agents, in
 a similar way of how we currently visualize interactions with commands and other files"* · *"move that
 whole row into the repo canvas ... we can call it the work view"* · *"the repo canvas can take the full
 height"* · *"the no-repo files expire immediately so that we only show the latest ones, so that we
@@ -29,7 +29,7 @@ Iterated on `?mock=workview` renders, 16:22-16:32: hands are not a separate thin
 are the tally it already shows; the header needs no "talking to" strip because the tree says it; a
 promoted agent *"should be at the same distance from the left as Magnus. And there shouldn't be a line
 connecting Phoenix to Magnus anymore"*; *"I wouldn't want to change the stacking or the organization
-algorithm that the repos currently follow"*. 16:32: *"Yes, I like it, build it."* 16:33: *"we might
+algorithm that the repos currently follow"*. Then: *"Yes, I like it, build it."* · *"we might
 need to tighten the width of the transcript again."*
 
 ## Functional requirements
@@ -78,18 +78,18 @@ need to tighten the width of the transcript again."*
 
 - Promoting a lane from the page (a tap to promote). Promotion stays `command-bridge liaison`.
 - Drawing briefs between leads (two roots share no line).
-- ~~Nesting deeper than lead → workers; the liaison state is one level.~~ Lifted 2026-10-27 (JJ, 10:48:
+- ~~Nesting deeper than lead → workers; the liaison state is one level.~~ Lifted (JJ:
   *"make sure that the agent tree view supports multiple levels because Mira should be under Phoenix"*):
   `liaison on magnus phoenix:mira,nova` gives a WORKER its own team. The team lead stays a worker under
   its liaison (not promoted, not a root); its team is drawn one level deeper, briefs run through it, and
   the crew strip orders each team after its lead. `?mock=worktree3` renders it.
 
-## Addendum — on a phone in portrait the tree is a row of dots in the top bar (2026-10-28)
+## Addendum — on a phone in portrait the tree is a row of dots in the top bar
 
-JJ, 08:59, on the phone: *"the tree view is taking too much of the very limited width in the phone in
-portrait mode."* Three mocks: a vertical strip of dots (10:30: *"No, I don't think I like that ... I
+JJ, on the phone: *"the tree view is taking too much of the very limited width in the phone in
+portrait mode."* Three mocks: a vertical strip of dots (*"No, I don't think I like that ... I
 would like to explore making the tree horizontal instead, and reclaiming the top bar, because what we
-have is height, not width"*), then compact cards across the top bar (11:20: *"Mm no. What if we do, you
+have is height, not width"*), then compact cards across the top bar (*"Mm no. What if we do, you
 know, your idea of using dots? With the colours, but on horizontal mode."*), then this.
 
 - Under the phone-portrait query (the one the CSS stacks the page on), `#orbs` moves into `#head` in
@@ -111,7 +111,7 @@ know, your idea of using dots? With the colours, but on horizontal mode."*), the
 
 ### Revised the same day: the dots sit on the repo canvas, not in the top bar
 
-JJ, 12:23, on the phone: *"I like the dots. I'm seeing the dots, but I would like to see the dots below
+JJ, on the phone: *"I like the dots. I'm seeing the dots, but I would like to see the dots below
 the top bar, so in the repo canvas, so that the lines can draw, and that way you have more width so that
 the dots can be hopefully just one line."*
 

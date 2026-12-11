@@ -1,4 +1,4 @@
-"""`say` refuses while the frame it is about will not land (JJ, 2026-10-15).
+"""`say` refuses while the frame it is about will not land (JJ).
 
     "I think we should fix the tooling so that your say is refused if your frame doesn't render."
     "And I think part of that check should be the font size. Make sure that it's readable at the

@@ -16,9 +16,9 @@ CUDA, plus their onnxruntime arenas, which never shrink), so a transcription too
 reprocess with large-v3 (peaks ~4.7 GB) ran out of memory on 2026-10-13 (a research note on sharing the
 GPU, option 2).
 
-JJ, voice, 2026-10-15 14:00: *"I actually liked option two better."* · *"Assuming that the reprocess
+JJ, voice: *"I actually liked option two better."* · *"Assuming that the reprocess
 by moving Command Bridge to the CPU would be fast. And then after it finishes, we return Command Bridge
-to the GPU."* · 14:01: *"Perfect. The same happens with the synthesization, right? We move it to the
+to the GPU."* · *"Perfect. The same happens with the synthesization, right? We move it to the
 CPU while we're lending the GPU."*
 
 So the server can lend the GPU on request: speech-to-text and the voice both move to the CPU and their

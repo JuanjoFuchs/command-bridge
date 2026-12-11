@@ -260,7 +260,7 @@ def test_the_correction_runs_before_routing_and_the_wake_gate():
     import inspect
 
     from command_bridge import server
-    src = inspect.getsource(server._emit)
+    src = inspect.getsource(server._emit_turn)              # the turn's body; `_emit` sets its timing id around it
     at = src.index("corrections.apply(")
     assert at < src.index("state.wake.evaluate(")
     assert at < src.index("lanes_mod.resolve(")

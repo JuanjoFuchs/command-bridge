@@ -1,7 +1,7 @@
 """`say --show <frame>`: the frame a clip is about is stored WITH the clip, and is on screen before it plays.
 
-JJ, 2026-10-27, twice in one afternoon — 13:52 to phoenix: *"You didn't focus the frame, so I didn't
-follow what you said"*; 14:51 to magnus: *"You didn't focus the frame, so I didn't understand what you
+JJ, twice in one afternoon — to phoenix: *"You didn't focus the frame, so I didn't
+follow what you said"*; to magnus: *"You didn't focus the frame, so I didn't understand what you
 were saying ... That issue has happened multiple times already. We need to address it."*
 
 The cause: an agent on a lane he was not on said "on screen: X". `point --look` is refused off-lane (the
@@ -31,8 +31,9 @@ from typing import Any
 
 import pytest
 
-from command_bridge import cli, server
+from command_bridge import browser_low, cli, server
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 LIVE = "showlive"    # the lane he is talking to
 BG = "showbg"        # the agent on another lane, saying "on screen"
@@ -190,6 +191,9 @@ def test_two_held_clips_each_carry_their_own_frame(state, sock):
     say(state, "then the risks", BG, show="risks")
 
     switch(state, BG)
+    # One clip at a time (236ad91, vela): the second goes out on the first one's receipt.
+    [first] = sock.clips()
+    asyncio.run(server._on_control(state, json.dumps({"type": "played", "id": first["id"]}), sock))
 
     assert [(c["text"], c.get("show")) for c in sock.clips()] == [
         ("first, the plan", "plan"), ("then the risks", "risks")]
@@ -336,7 +340,7 @@ const canvasLookedAt = {}, canvasLandsAt = {}, leads = [];
 
 def _node(steps: str):
     assert NODE is not None
-    out = subprocess.run([NODE, "-e", _SIM + "\n" + steps], capture_output=True, text=True,
+    out = subprocess.run([NODE, "-e", _SIM + "\n" + steps], capture_output=True, text=True, encoding="utf-8",
                          timeout=20, check=True)
     return json.loads(out.stdout)
 
@@ -537,14 +541,14 @@ def test_a_cue_arriving_while_the_first_word_is_held_starts_when_the_word_does(p
                             "content": '<div id="mk" style="width:600px;height:400px;background:#cde">x</div>'})
     with sync_playwright() as p:
         try:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         page = browser.new_page(viewport={"width": 1200, "height": 800})
         page.goto(page_url)
         page.wait_for_selector('[data-frame="a"]', timeout=20000)
         page.wait_for_timeout(1500)
-        lit = "() => document.querySelectorAll('.pointed').length"
+        lit = "() => document.querySelectorAll('[data-cb-pointed]').length"
         page.evaluate("() => window.postMessage({type: 'cb-clip-lead', ms: 1500}, location.origin)")
         page.wait_for_timeout(100)
         canvas.apply("/cue", {"text": "[point:#mk]here", "words": [{"w": "here", "t": 0.0}], "lane": LIVE})
@@ -565,9 +569,9 @@ def test_a_cue_arriving_during_the_hold_replaces_the_one_already_running(page_ur
                                        '<div id="p2" style="width:300px;height:200px">y</div>'})
     with sync_playwright() as p:
         try:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         page = browser.new_page(viewport={"width": 1200, "height": 800})
         page.goto(page_url)
         page.wait_for_selector('[data-frame="two"]', timeout=20000)
@@ -579,7 +583,7 @@ def test_a_cue_arriving_during_the_hold_replaces_the_one_already_running(page_ur
         page.wait_for_timeout(100)
         canvas.apply("/cue", {"text": "[point:#p2]new", "words": [{"w": "new", "t": 0.0}], "lane": LIVE})
         page.wait_for_timeout(1000)     # past when the old mark was due, inside the hold
-        assert page.evaluate("() => document.querySelectorAll('#p1.pointed').length") == 0
+        assert page.evaluate("() => document.querySelectorAll('#p1[data-cb-pointed]').length") == 0
         browser.close()
 
 
@@ -595,9 +599,9 @@ def test_the_canvas_page_frames_the_clips_frame_on_cb_look(page_url):
     draw(BG, "far")
     with sync_playwright() as p:
         try:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         page = browser.new_page(viewport={"width": 1200, "height": 800})
         page.goto(page_url)
         page.wait_for_function(

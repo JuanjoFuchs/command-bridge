@@ -1,6 +1,6 @@
 """A shell reload is stamped in the timing log, with why.
 
-2026-11-13 15:12:01, JJ on the laptop: *"you didn't focus that frame, so I couldn't see whatever you were
+JJ on the laptop: *"you didn't focus that frame, so I couldn't see whatever you were
 talking about."* A held `say --show` clip had played at 15:11:27 when his orb came on, and at 15:11:32 a
 new socket connected: most likely the shell's quiet reload of an update pushed at 14:45, which took away
 the canvas the clip had just opened. Nothing stamped a shell reload, so it could only be inferred.
@@ -109,7 +109,7 @@ def _page_kit() -> str:
 
 
 def _run(js: str):
-    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout
     return json.loads(out.strip().splitlines()[-1])
 
 

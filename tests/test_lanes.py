@@ -79,7 +79,7 @@ def test_a_refusal_names_what_it_was_torn_between():
     ("Okay, next frame.", "magnus", ("dexter",)),
 ])
 def test_a_sentence_after_a_near_miss_name_is_kept_not_refused(text, current, near):
-    """JJ, 2026-10-22 10:21: "I replied and for some reason it didn't recognize it. Check the turns."
+    """JJ: "I replied and for some reason it didn't recognize it. Check the turns."
     A near-miss name followed by words is a sentence for the agent he is talking to; refusing it
     delivered it to nobody. It stays, and names the lanes it nearly meant."""
     lanes_ = ["magnus", "rigel", "orion", "dexter", "vega"]

@@ -1,4 +1,4 @@
-"""Verbose is the only mode, server half (slice 2). JJ, 2026-09-02: *"This mode should be the only mode."*
+"""Verbose is the only mode, server half (slice 2). JJ: *"This mode should be the only mode."*
 
 Slice 1 stopped the CLI reading the flag. The server still stored it, published it on status, the ready
 frame and every `/consumed`, accepted it from a page and from `/verbose`, and defaulted it OFF on a fresh

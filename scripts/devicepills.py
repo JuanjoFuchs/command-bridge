@@ -44,6 +44,8 @@ import sys
 import tempfile
 import threading
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "command_bridge", "web")
 PAGE = os.path.join(WEB, "index.html")
@@ -271,10 +273,10 @@ STUB = r"""
     };
     // ROUTE TEXT, FOUND BY WHAT IT LOOKS LIKE RATHER THAN BY AN ID. Everything visible inside
     // <main> that is not the fleet layer (the page is always the fleet since the single orb was
-    // retired, 2026-11-17: its repo-layout tabs, tooltip, cards and band name), the error
+    // retired: its repo-layout tabs, tooltip, colony, cards and band name), the error
     // line, a toggle or a <select>. An id-based read would pass if the route were painted into some
     // other element, and "the page says nothing" has to mean the page says nothing.
-    const skip = new Set(["fleettip", "repolayout", "orbs", "wvname",
+    const skip = new Set(["fleettip", "repolayout", "colony", "gathererstatus", "orbs", "wvname",
                           "err", "mute", "dev", "mic", "spk"]);
     const walk = (n) => {
       if (n.nodeType === 3) return n.textContent;
@@ -483,7 +485,7 @@ try:
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+        browser = browser_low.launch(pw, args=["--autoplay-policy=no-user-gesture-required"])
 
         # ============================================================ the pure rule, in the page
         print("--- the page's own rule, swept (AC6) ------------------------------------------")

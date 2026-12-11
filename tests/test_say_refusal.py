@@ -1,6 +1,6 @@
 """`say` refuses to speak over a turn nobody read. Spec 007, FR1/FR2/FR5, AC1-AC10.
 
-JJ, 2026-08-18: *"The `say` command should exit with an error and not stream what you're saying if
+JJ: *"The `say` command should exit with an error and not stream what you're saying if
 there was a turn from me that you didn't see. It should say the operator did not hear you because
 there was this turn — process it, and if you want to restate your message, do so."*
 
@@ -272,8 +272,15 @@ def test_no_flag_anywhere_on_say_disables_the_check():
     # on every one. An `unread_turns` refusal is never retried at all (`say_wait.next_step` returns it at
     # once, `test_say_wait.py` pins it, three ways); only `user_speaking` is waited out, and a retry still
     # refused for his talking at the limit comes back refused.
+    # `--answers` (spec 069) was given the same look — NOT a bypass. It only RECORDS what a clip answers, and the
+    # record is written after every refusal has been passed (`test_owed_server.py` pins that a refused say records
+    # nothing); its one check of its own (with --intent, or a bad id) adds a refusal and never removes one.
+    # `--seen` was given the same look — NOT a bypass of THIS check. It answers a different gate (a turn a background
+    # watch took and printed to a file), and only for turns at or before the cursor it names; the unread check above
+    # still runs first on every say, and a turn he said after that cursor is refused exactly as before.
     assert flags == {"-h", "--help", "--session", "--voice", "--now", "--lane", "--timings", "--show",
-                     "--intent", "--verify", "--notify", "--replaces", "--wait", "--wait-max"}, (
+                     "--intent", "--verify", "--notify", "--replaces", "--wait", "--wait-max", "--answers",
+                     "--seen"}, (
         "a new flag on `say` needs a deliberate look: is it a way around the refusal?"
     )
     for banned in ("--force", "--anyway", "--no-check", "--skip-unread", "--ignore-unread",

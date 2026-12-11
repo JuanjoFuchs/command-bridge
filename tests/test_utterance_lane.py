@@ -1,6 +1,6 @@
 """Utterance routing — a turn lands on the lane he is on WHEN TRANSCRIPTION FINISHES.
 
-**This is the REVERT of specs 023 and 027**, at JJ's explicit direction 2026-09-02. Asked whether a
+**This is the REVERT of specs 023 and 027**, at JJ's explicit direction. Asked whether a
 finished transcription should land on the lane he STARTED speaking to or the one he is ON when it
 finishes, he chose the latter — *"where I am at when transcription finishes. That was the behaviour
 before we broke it."* So there is no per-utterance latch any more: `_emit` resolves against

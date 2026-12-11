@@ -161,7 +161,7 @@ def test_the_shell_checks_itself_and_tells_the_app():                           
 
 
 def test_the_app_keeps_the_loading_screen_until_the_ready_frame():
-    """The root cause of the 0.9.0 phone report (JJ, 2026-10-14: "the old orb from voice tunnel ... the
+    """The root cause of the 0.9.0 phone report (JJ: "the old orb from voice tunnel ... the
     always open canvas"): the app's page has no `?token=` by design, and `if (!token) endBoot()` dropped
     the loading screen at once, so the solo layout painted until `ready` brought the fleet."""
     assert "if (!token && !NATIVE) endBoot();" in PAGE
@@ -171,7 +171,7 @@ def test_the_app_keeps_the_loading_screen_until_the_ready_frame():
 
 
 def test_a_finger_tap_never_claims_the_agent_bubble():
-    """JJ, 2026-10-14, on the phone: "Your bubble does not disappear after you have finished speaking."
+    """JJ, on the phone: "Your bubble does not disappear after you have finished speaking."
     A tap on a card fires a compatibility `mouseover` and no `mouseout`, so the hover review kept
     `hoverLane` set and `fadeSaid` (which yields to a hover) never hid the live bubble. The review is
     a mouse feature: driven by pointer events, mouse only."""
@@ -225,10 +225,10 @@ def test_tailscale_is_the_serve_handler_proxying_to_this_port():                
 
 
 def test_paths_are_ordered_home_ngrok_tunnel_tailscale_and_https_only():               # AC1
-    got = paths.ordered("http://192.168.1.169:8765/", [
+    got = paths.ordered("http://192.168.1.42:8765/", [
         ("tailscale", "https://pc.tail1.ts.net"), ("tunnel", "https://bridge.example.com/x"),
         ("ngrok", "https://abc.ngrok-free.app"), ("ngrok", "http://plain.ngrok-free.app")])
-    assert got == [{"kind": "lan", "url": "http://192.168.1.169:8765"},
+    assert got == [{"kind": "lan", "url": "http://192.168.1.42:8765"},
                    {"kind": "ngrok", "url": "https://abc.ngrok-free.app"},
                    {"kind": "tunnel", "url": "https://bridge.example.com"},
                    {"kind": "tailscale", "url": "https://pc.tail1.ts.net"}]
@@ -246,7 +246,7 @@ def test_detect_adds_an_asserted_url_by_its_kind(monkeypatch):                  
 
 
 def test_a_090_app_gets_its_paths_on_connect_and_on_change(state):                      # AC2
-    state.paths = [{"kind": "lan", "url": "http://192.168.1.169:8765"}]
+    state.paths = [{"kind": "lan", "url": "http://192.168.1.42:8765"}]
     ws = _app(state)
     [d] = ws.directives("paths")
     assert d["paths"] == state.paths
@@ -283,7 +283,7 @@ def test_get_paths_needs_the_key_and_notify_wait_carries_them(state):           
 
 
 def test_build_app_seeds_the_home_path_and_detects_nothing_in_tests():
-    app = server.build_app("t", token="tok", lan={"ip": "192.168.1.169", "subnet": "192.168.1.0/24",
-                                                   "url": "http://192.168.1.169:8765"})
-    assert app["state"].paths == [{"kind": "lan", "url": "http://192.168.1.169:8765"}]
+    app = server.build_app("t", token="tok", lan={"ip": "192.168.1.42", "subnet": "192.168.1.0/24",
+                                                   "url": "http://192.168.1.42:8765"})
+    assert app["state"].paths == [{"kind": "lan", "url": "http://192.168.1.42:8765"}]
     assert app.get("port") is None          # no port: `_start_paths` never probes ngrok or tailscale

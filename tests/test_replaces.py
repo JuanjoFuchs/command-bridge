@@ -1,7 +1,7 @@
-"""`say --replaces` and `retract` — an agent takes back a clip he has not heard (2026-10-22).
+"""`say --replaces` and `retract` — an agent takes back a clip he has not heard.
 
-JJ, 2026-10-22 09:28: *"If I haven't heard it and the agent knows that that turn no longer makes
-sense, they should be able to discard it and send a new one."* Caught 2026-10-21: deneb's unmarked
+JJ: *"If I haven't heard it and the agent knows that that turn no longer makes
+sense, they should be able to discard it and send a new one."* Caught live: deneb's unmarked
 "Deneb here, ready" was held and would have played before its demo explanation, with no way to drop
 it — only an `--intent` clip could be superseded (spec 012).
 

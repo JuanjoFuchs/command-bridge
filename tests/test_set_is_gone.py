@@ -50,7 +50,7 @@ def test_the_agent_canvas_surface_is_point_and_shot():
     assert "lane folder" in notes and ".mmd" in notes and "_<name>" in notes
 
 
-# ---- the wall-of-text advisory (JJ, 2026-09-15), now carried by `status` ----------------------
+# ---- the wall-of-text advisory (JJ), now carried by `status` ----------------------
 
 def test_prose_over_the_threshold_trips_the_nudge():
     prose = "This is a long paragraph of running prose that keeps going and going. " * 6  # ~78 words

@@ -1,6 +1,6 @@
 """A histogram of HIS attention: which lanes he gave it to, and how that shifted through the day.
 
-JJ, 2026-09-22 (dev.jsonl turns 6151-6159), sharpened by vela 2026-11-13: "the histogram, which is not about
+JJ (dev.jsonl turns 6151-6159), sharpened by vela: "the histogram, which is not about
 the agents but about ME. About how I provide my attention throughout and who I give more attention and who I
 give less, and how it shifts ... a histogram of stat columns, each representing time or turns or attention given
 to each lane through time."

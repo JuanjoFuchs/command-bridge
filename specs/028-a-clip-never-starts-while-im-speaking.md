@@ -13,7 +13,7 @@ blocks: []
 
 ## Overview
 
-Two complaints from JJ on 2026-10-08, minutes apart, about the same seam — the moment an agent's
+Two complaints from JJ, minutes apart, about the same seam — the moment an agent's
 words go from "composed" to "playing":
 
 1. **The pre-say watch costs a turn.** Every reply is two calls: `watch --since N --reply`, then

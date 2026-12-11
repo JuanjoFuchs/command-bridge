@@ -1,6 +1,6 @@
 """The acknowledgement cue means acknowledgement. Spec 007, FR3, AC11-AC14.
 
-JJ, 2026-08-19: *"Whenever you hear something that you are not going to acknowledge, it doesn't
+JJ: *"Whenever you hear something that you are not going to acknowledge, it doesn't
 make sense to reproduce the sound as if you heard me, as if you are acknowledging me."*
 
 **THE CUE WAS NOT WHERE ANYONE THOUGHT IT WAS.** `heard` did not fire when a turn was read. It
@@ -84,7 +84,7 @@ def transcribed(st, monkeypatch, text):
     # from whether a 600 MB checkpoint is on this machine — so on a developer box with the model
     # installed this path would run the real embedder, and on CI it would not. Neither answer is
     # about cues.
-    monkeypatch.setattr(st, "embedder", types.SimpleNamespace(available=False))
+    monkeypatch.setattr(st.hub, "embedder", types.SimpleNamespace(available=False))  # the hub owns it (pytest 9.2 undo)
 
     async def _drive():
         await server._emit(st, (np.zeros(1600, dtype=np.float32), 0.0, 1.0),
@@ -115,7 +115,7 @@ def test_no_acknowledgement_when_a_turn_is_merely_logged(state, monkeypatch):
 
     assert store.last_turn_id(state.session) == 0, "the turn must still be logged — only the sound moved"
     assert cues_played(state) == ["transcribing"], (
-        "the only sound is the `transcribing` cue (JJ's 2026-09-14 addition — 'working on your "
+        "the only sound is the `transcribing` cue (JJ's addition — 'working on your "
         "words', fired the instant he stops). The ACKNOWLEDGEMENT cue `heard` still does NOT fire: "
         "nobody has read this yet, and nobody may ever answer it"
     )
@@ -229,7 +229,7 @@ def test_the_speaking_cue_still_fires_from_the_say_path(state, monkeypatch):
 
 def test_the_tool_cue_is_untouched_and_the_vocabulary_grew_on_his_call(state):
     """TC4 froze the vocabulary at four sounds and said a fifth was HIS call, not the implementer's.
-    He made it (JJ, 2026-09-14: "add some sounds to transcribing and synthesizing"). The `tool` cue
+    He made it (JJ: "add some sounds to transcribing and synthesizing"). The `tool` cue
     is untouched; the set now carries the two stage cues he asked for."""
     asyncio.run(server.handle_cue(_Req(state, {"name": "tool"})))
 

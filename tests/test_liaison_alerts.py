@@ -1,6 +1,6 @@
 """Spec 058: the lead's watch is told when a worker stops, stalls or is done, and when he goes quiet.
 
-JJ, 2026-10-16 11:37: "I think we need a deterministic, tool based way for doing this, so that you
+JJ: "I think we need a deterministic, tool based way for doing this, so that you
 don't have to remember to check ... especially when I am idle, after ruling on something." And 11:42,
 of dexter: "It should show idle and it says API error connection loss mid response."
 
@@ -41,16 +41,17 @@ CLEAN = {"D:/r/a.md": {"edit": 1, "in_repo": True, "dirty": False},
          "D:/r/b.md": {"read": 3, "in_repo": True, "dirty": True}}     # only READ: not its work
 
 
-# ------------------------------------------------------------------ AC1: the state is the file's
+# ------------------------------------------------------------------ AC1: the state is the file's (TNI 002 FR11)
 
 def _inputs_from(monkeypatch, tmp_path, t):
     from command_bridge import agent_state
     from tests.test_agent_state import write_fixture
     p = write_fixture(tmp_path, t=t)
     monkeypatch.setattr(agent_state, "path", lambda: p)
+    monkeypatch.setitem(agent_state.AUTOSTART, "on", False)
     monkeypatch.setattr(fleet, "herdr_panes", lambda: {"kepler": "wA:p5"})
     monkeypatch.setattr(fleet, "herdr_pane_tail", lambda pane: "all good\n")
-    monkeypatch.setattr(server, "_fleet_activity", lambda session=None: {"lanes": {}})
+    monkeypatch.setattr(server, "_fleet_activity", lambda session=None, period_s=0.0: {"lanes": {}})
     return server._liaison_alert_inputs(["kepler", "deneb", "phoenix", "mira", "ghost"])
 
 
@@ -168,6 +169,22 @@ def test_idle_and_clean_is_teardown_ready_and_committing_later_fires_it_once():
     assert _run(tr, {"dexter": _inp("idle", CLEAN)}, T0 + 800) == []
 
 
+def test_uncommitted_counts_only_files_holding_the_workers_own_lines():
+    """A shared note it edited and committed, dirtied since by others, is not its uncommitted work."""
+    files = {"D:/r/shared.md": {"edit": 2, "in_repo": True, "dirty": True, "own_dirty": False},
+             "D:/r/mine.md": {"edit": 1, "in_repo": True, "dirty": True, "own_dirty": True},
+             "D:/r/old.md": {"write": 1, "in_repo": True, "dirty": True}}      # no hashes: counts as before
+    assert alerts.uncommitted({"files": files}) == 2
+
+
+def test_idle_with_only_others_lines_dirty_is_teardown_ready():
+    others = {"D:/r/shared.md": {"edit": 3, "in_repo": True, "dirty": True, "own_dirty": False}}
+    tr = alerts.Tracker()
+    _run(tr, {"dexter": _inp("idle", others)}, T0)
+    out = _run(tr, {"dexter": _inp("idle", others)}, T0 + 600)
+    assert [(a["kind"], a["uncommitted"]) for a in out] == [("teardown_ready", 0)]
+
+
 def test_blocked_fires_once_after_its_threshold():
     tr = alerts.Tracker()
     _run(tr, {"dexter": _inp("blocked")}, T0)
@@ -209,7 +226,7 @@ def test_only_workers_are_watched_each_by_its_own_lead():
     assert alerts.evaluate(alerts.Tracker(), {}, LANES, idle, T0 + 9999, **TH) == []
 
 
-# A lead under a lead (JJ, 2026-10-22 09:21): "you talk to Phoenix and Phoenix talks to its team."
+# A lead under a lead (JJ): "you talk to Phoenix and Phoenix talks to its team."
 # magnus -> phoenix -> {atlas, vega}, and vega -> orion one level deeper.
 T_LIAISONS = {"magnus": []}
 T_TEAMS = {"phoenix": ["atlas", "vega"], "vega": ["orion"]}
@@ -368,12 +385,14 @@ def test_pending_alerts_wake_the_leads_watch(monkeypatch):
     out = cli.cmd_watch(_args(timeout=2.0))
     assert fake.polls == 1, "an old server's pending alert did not wake the watch"
     assert out["reason"] == "alert" and out["alerts"] == [ALERT]
-    assert ("/alerts/take", {"lane": "magnus"}) in fake.posts
+    take = [p for path, p in fake.posts if path == "/alerts/take"]
+    # (it names the watch too, so the server keeps the alerts until this watch has printed them: test_handed_delivery)
+    assert len(take) == 1 and take[0]["lane"] == "magnus" and take[0]["watch_id"]
     assert "--context" in out["next"] and "--idle" not in out["next"]
 
 
 # ------------------------------------------------------------------ quiet wakes (2026-11-11)
-# JJ, 2026-11-11 11:33:08, "yes, let's go with both": one lead had 662 wakes in 7 days that only
+# JJ, "yes, let's go with both": one lead had 662 wakes in 7 days that only
 # re-armed the watch. An event the lead will not act on rides the next real wake instead of ending
 # the wait. A hung worker still wakes at once: "whenever something's hung for a long time, I should know".
 

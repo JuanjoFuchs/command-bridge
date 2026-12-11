@@ -1,6 +1,6 @@
 """A reply said while the orb is off finishes synthesizing, and the agent's card stops saying so.
 
-JJ, 2026-11-05 15:45: *"When I turn off the orb, I notice that you get stuck in synthesizing. However,
+JJ: *"When I turn off the orb, I notice that you get stuck in synthesizing. However,
 turns should be able to finish synthesizing. Just queue up for me to play when I turn the orb back on."*
 
 The synthesis did finish: the timing log has every `undelivered_queued` clip with its `synthesized` stamp

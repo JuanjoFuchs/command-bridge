@@ -11,7 +11,7 @@ blocks: []
 ## Overview
 
 Spec `012` shipped lanes and they routed correctly on the first live run. **Every defect below came
-from that run** — the first time JJ drove three agents from one microphone, 2026-08-24 — and they
+from that run** — the first time JJ drove three agents from one microphone — and they
 fall into two groups that are the same mistake from two sides: **the tool knows which lane
 everything belongs to and does not enforce it, and the page knows and does not show it.**
 
@@ -202,7 +202,7 @@ listed with its justification.
 
 ### 🔴 FR7 ruled down to TWO states, on first sight, and the third was never a delivery state
 
-**Shipped with three, corrected within the hour of him looking at it.** JJ, 2026-08-24: *"I think
+**Shipped with three, corrected within the hour of him looking at it.** JJ: *"I think
 we do only have two states, right? Not three like WhatsApp… as soon as one of my terms enters your
 context window, that's read by you."* Then the ruling: *"we just keep one check mark, right? And
 that check mark is gray and then blue. And I think we should remove the red to here line as well.
@@ -332,7 +332,7 @@ Status payload gains, per lane:
       that measured a hidden strip.
 - [x] **AC-15** `manual` — **FR3–FR7 together.** Three agents, one session: he can tell from the
       page who he is addressing, who spoke, which agent is waiting, and whether his last turn was
-      read. **Irreducibly manual** — it is a judgement about legibility, which no harness can make. ✅ **Confirmed by JJ 2026-08-26**, from a morning of real use with four lanes rather than a staged run — asked directly and answered *"Yes to all."*
+      read. **Irreducibly manual** — it is a judgement about legibility, which no harness can make. ✅ **Confirmed by JJ**, from a morning of real use with four lanes rather than a staged run — asked directly and answered *"Yes to all."*
 
 ## Testing Approach
 

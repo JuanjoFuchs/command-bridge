@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>__NAME__</title>
+<style>
+  /* __NAME__. Dark, readable at the canvas's default zoom: no text under 14 px unless it is read zoomed in. */
+  body { margin:0; background:#0d1117; color:#e6edf3; font:16px/1.4 ui-sans-serif, system-ui, sans-serif; }
+  .lf-top { display:flex; align-items:center; gap:14px; padding:10px 14px; border-bottom:1px solid #30363d; }
+  .lf-title { font-size:22px; font-weight:700; }
+  .lf-error { margin:8px 14px; padding:8px 12px; border-radius:6px; background:#4a2228; color:#f8c4c9; }
+  .lf-body { padding:14px; }
+  .lf-row { padding:6px 0; border-bottom:1px solid #21262d; }
+  .lf-none { color:#8b949e; }
+</style>
+</head>
+<body>
+<div id="wrap"><div class="lf-none">reading…</div></div>
+<script>
+// __NAME__ AS A LIVE FRAME (CB describe `live`). CB pushes {data, version, viewport}; this page draws data.state and
+// posts {action, args, version} back. All the reading is action.py's; this only draws.
+// THE CHANNEL (keep as is): in, cb-live-data on load and on every new version; out, cb-live-act, cb-live-size and
+// cb-live-error (this page's own script errors, posted up because a parent on another origin can't listen for them).
+// TEXT GOES IN WITH textContent ONLY (data.json is the one file the trust doesn't pin): never innerHTML from data.
+const tellError = (message) => parent.postMessage({ type: "cb-live-error", message: String(message).slice(0, 300) }, "*");
+addEventListener("error", (e) => tellError(e.message));
+addEventListener("unhandledrejection", (e) => tellError(e.reason && e.reason.message || e.reason));
+let version = 0, state = null, lastAsk = 0, viewport = null;
+const AUTO = { everyMs: 60000, tickMs: 10000 };
+const inView = () => document.visibilityState === "visible" && innerWidth > 0 && innerHeight > 0;
+const act = (action, args) => {
+  if (action === "refresh") lastAsk = Date.now();
+  parent.postMessage({ type: "cb-live-act", action, args: args || {}, version }, "*");
+};
+setInterval(() => { if (state && inView() && Date.now() - lastAsk >= AUTO.everyMs) act("refresh"); }, AUTO.tickMs);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+// THE DRAWING: replace this body. Everything the page shows comes from `state`.
+function drawBody(body) {
+  const rows = state.rows || [];
+  if (!rows.length) body.appendChild(el("div", "lf-none", "nothing yet"));
+  for (const r of rows) body.appendChild(el("div", "lf-row", r.name));
+}
+
+function draw(error) {
+  const wrap = document.getElementById("wrap");
+  wrap.replaceChildren();
+  const top = el("div", "lf-top");
+  top.appendChild(el("div", "lf-title", state.title || "__NAME__"));
+  wrap.appendChild(top);
+  if (error) wrap.appendChild(el("div", "lf-error", error + " (kept the last view)"));
+  const body = el("div", "lf-body");
+  drawBody(body);
+  wrap.appendChild(body);
+  // min_font: the smallest text read without zooming (the canvas picks whole or fit-width by it)
+  parent.postMessage({ type: "cb-live-size", width: wrap.scrollWidth, height: wrap.scrollHeight, min_font: 16 }, "*");
+}
+
+addEventListener("message", (e) => {
+  const d = e.data || {};
+  if (d.type === "cb-live-data") {
+    version = d.version || 0;
+    if (d.viewport && d.viewport.width) viewport = d.viewport;
+    state = d.data && d.data.state ? d.data.state : null;
+    if (state) draw(); else act("refresh");   // a new frame has no data yet: read once
+  }
+  if (d.type === "cb-live-result" && !d.ok && d.error && d.error.code !== "conflict" && state) draw(d.error.message || d.error.code);
+});
+</script>
+</body>
+</html>

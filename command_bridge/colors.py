@@ -2,7 +2,7 @@
 
 A roster agent's colour is the roster's (`agents.<name>.hue`). Any other lane gets a hue ASSIGNED
 once, by name, from Command Bridge's own wide palette — the candidate farthest from every roster and
-previously assigned hue — and keeps it across restarts and re-adds. JJ, 2026-10-08: *"unique to each
+previously assigned hue — and keeps it across restarts and re-adds. JJ: *"unique to each
 agent … even though I know we might be constrained on colours in Claude Code, but that should not
 constrain Command Bridge."*
 

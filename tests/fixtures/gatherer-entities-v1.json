@@ -1,0 +1,6306 @@
+{
+ "schema": 1,
+ "t": 1000011407.0,
+ "seq": 28780,
+ "oldest": 1,
+ "window_s": 86400,
+ "agents": [
+  {
+   "id": "00000000-0000-4000-8000-000000000001",
+   "harness": "claude-code",
+   "name": "capella",
+   "parent": null,
+   "type": null,
+   "desc": null,
+   "started": 1000000011.5,
+   "ended": null,
+   "state": "idle",
+   "since": 1000010841.5,
+   "open": false,
+   "last": {
+    "tool": "Write",
+    "op": "write",
+    "path": "D:\\d1\\d2\\d5\\d6\\d7\\d8\\f9.md",
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000010821.5
+   },
+   "files": {
+    "D:\\d1\\d2\\d3\\f4.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004149.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d8\\f9.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 2,
+     "t": 1000010821.5,
+     "chars": 120000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f18.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000004380.5,
+     "chars": 120000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d3\\f19.md": {
+     "read": 0,
+     "edit": 1,
+     "write": 0,
+     "t": 1000004382.0,
+     "chars": 40000,
+     "last_op": "edit"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f21": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004576.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f22.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000004629.5,
+     "chars": 300000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f23.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000004631.0,
+     "chars": 40000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d3\\d24\\f25.md": {
+     "read": 0,
+     "edit": 5,
+     "write": 0,
+     "t": 1000010643.0,
+     "chars": 640000,
+     "last_op": "edit"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f26": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004731.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f27": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004939.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f28.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000004996.5,
+     "chars": 120000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f29.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000004998.0,
+     "chars": 300000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f30": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005362.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f31": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005640.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f32.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000009368.5,
+     "chars": 1500000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f33": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009388.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f34.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000009396.5,
+     "chars": 12000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f35": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009427.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d8\\f36.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000009491.0,
+     "chars": 300000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f37.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000009492.5,
+     "chars": 75000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f38": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009635.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f39.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000009685.5,
+     "chars": 1500000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f40": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010056.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f41": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010127.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f42.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000010419.5,
+     "chars": 40000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f43": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010427.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\d44\\f45.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010441.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f46": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010610.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f47.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 2,
+     "t": 1000010618.5,
+     "chars": 75000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f48.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000010632.0,
+     "chars": 640000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d17\\f49.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000010696.0,
+     "chars": 12000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d16\\d20\\f50": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010760.5,
+     "chars": 75000,
+     "last_op": "read"
+    }
+   },
+   "commands": {
+    "cmd1.py sub1": {
+     "cmd": "cmd1.py",
+     "sub": "sub1",
+     "n": 2,
+     "t": 1000009318.5,
+     "in_chars": 240000,
+     "out_chars": 240000,
+     "last_in_chars": 120000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000009293.0,
+     "last_out_t": 1000009318.5
+    },
+    "command-bridge status": {
+     "cmd": "command-bridge",
+     "sub": "status",
+     "n": 2,
+     "t": 1000009318.5,
+     "in_chars": 600000,
+     "out_chars": 240000,
+     "last_in_chars": 300000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000009293.0,
+     "last_out_t": 1000009318.5
+    },
+    "cmd2": {
+     "cmd": "cmd2",
+     "sub": null,
+     "n": 3,
+     "t": 1000009318.5,
+     "in_chars": 1920000,
+     "out_chars": 900000,
+     "last_in_chars": 640000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000009293.0,
+     "last_out_t": 1000009318.5
+    },
+    "git log": {
+     "cmd": "git",
+     "sub": "log",
+     "n": 2,
+     "t": 1000009318.5,
+     "in_chars": 600000,
+     "out_chars": 24000,
+     "last_in_chars": 300000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000009293.0,
+     "last_out_t": 1000009318.5
+    },
+    "git status": {
+     "cmd": "git",
+     "sub": "status",
+     "n": 2,
+     "t": 1000004976.5,
+     "in_chars": 24000,
+     "out_chars": 150000,
+     "last_in_chars": 12000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000004945.0,
+     "last_out_t": 1000004976.5
+    },
+    "command-bridge sub2": {
+     "cmd": "command-bridge",
+     "sub": "sub2",
+     "n": 2,
+     "t": 1000009318.5,
+     "in_chars": 80000,
+     "out_chars": 150000,
+     "last_in_chars": 40000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000009293.0,
+     "last_out_t": 1000009318.5
+    },
+    "git show": {
+     "cmd": "git",
+     "sub": "show",
+     "n": 2,
+     "t": 1000004291.0,
+     "in_chars": 600000,
+     "out_chars": 3000000,
+     "last_in_chars": 300000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000004241.0,
+     "last_out_t": 1000004291.0
+    },
+    "command-bridge say": {
+     "cmd": "command-bridge",
+     "sub": "say",
+     "n": 1,
+     "t": 1000004349.0,
+     "in_chars": 300000,
+     "out_chars": 300000,
+     "last_in_chars": 300000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000004299.0,
+     "last_out_t": 1000004349.0
+    },
+    "command-bridge brief": {
+     "cmd": "command-bridge",
+     "sub": "brief",
+     "n": 9,
+     "t": 1000010693.0,
+     "in_chars": 360000,
+     "out_chars": 360000,
+     "last_in_chars": 40000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000010640.0,
+     "last_out_t": 1000010693.0
+    },
+    "command-bridge watch": {
+     "cmd": "command-bridge",
+     "sub": "watch",
+     "n": 15,
+     "t": 1000010813.5,
+     "in_chars": 180000,
+     "out_chars": 600000,
+     "last_in_chars": 12000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000010763.5,
+     "last_out_t": 1000010813.5
+    },
+    "git diff": {
+     "cmd": "git",
+     "sub": "diff",
+     "n": 1,
+     "t": 1000004976.5,
+     "in_chars": 120000,
+     "out_chars": 4000000,
+     "last_in_chars": 120000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000004945.0,
+     "last_out_t": 1000004976.5
+    },
+    "cmd3": {
+     "cmd": "cmd3",
+     "sub": null,
+     "n": 4,
+     "t": 1000010759.0,
+     "in_chars": 300000,
+     "out_chars": 2560000,
+     "last_in_chars": 75000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000010727.5,
+     "last_out_t": 1000010759.0
+    },
+    "cmd47 sub3": {
+     "cmd": "cmd47",
+     "sub": "sub3",
+     "n": 4,
+     "t": 1000010759.0,
+     "in_chars": 480000,
+     "out_chars": 480000,
+     "last_in_chars": 120000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000010727.5,
+     "last_out_t": 1000010759.0
+    },
+    "curl": {
+     "cmd": "curl",
+     "sub": null,
+     "n": 4,
+     "t": 1000010248.5,
+     "in_chars": 300000,
+     "out_chars": 480000,
+     "last_in_chars": 75000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000010228.5,
+     "last_out_t": 1000010248.5
+    },
+    "cmd4.py sub4": {
+     "cmd": "cmd4.py",
+     "sub": "sub4",
+     "n": 1,
+     "t": 1000009407.5,
+     "in_chars": 640000,
+     "out_chars": 75000,
+     "last_in_chars": 640000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000009402.0,
+     "last_out_t": 1000009407.5
+    },
+    "cmd4.py sub5": {
+     "cmd": "cmd4.py",
+     "sub": "sub5",
+     "n": 32,
+     "t": 1000010356.0,
+     "in_chars": 9600000,
+     "out_chars": 3840000,
+     "last_in_chars": 300000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000010342.5,
+     "last_out_t": 1000010356.0
+    },
+    "cmd5": {
+     "cmd": "cmd5",
+     "sub": null,
+     "n": 5,
+     "t": 1000010248.5,
+     "in_chars": 60000,
+     "out_chars": 3200000,
+     "last_in_chars": 12000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000010228.5,
+     "last_out_t": 1000010248.5
+    },
+    "cmd6": {
+     "cmd": "cmd6",
+     "sub": null,
+     "n": 1,
+     "t": 1000010197.0,
+     "in_chars": 4000000,
+     "out_chars": 75000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000010147.0,
+     "last_out_t": 1000010197.0
+    },
+    "cmd4.py": {
+     "cmd": "cmd4.py",
+     "sub": null,
+     "n": 1,
+     "t": 1000010330.0,
+     "in_chars": 40000,
+     "out_chars": 300000,
+     "last_in_chars": 40000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000010280.0,
+     "last_out_t": 1000010330.0
+    },
+    "cmd4.py sub6": {
+     "cmd": "cmd4.py",
+     "sub": "sub6",
+     "n": 2,
+     "t": 1000010334.5,
+     "in_chars": 240000,
+     "out_chars": 24000,
+     "last_in_chars": 120000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000010331.5,
+     "last_out_t": 1000010334.5
+    },
+    "cmd4.py sub7": {
+     "cmd": "cmd4.py",
+     "sub": "sub7",
+     "n": 2,
+     "t": 1000010334.5,
+     "in_chars": 24000,
+     "out_chars": 24000,
+     "last_in_chars": 12000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000010331.5,
+     "last_out_t": 1000010334.5
+    },
+    "cmd4.py sub8": {
+     "cmd": "cmd4.py",
+     "sub": "sub8",
+     "n": 1,
+     "t": 1000010334.5,
+     "in_chars": 75000,
+     "out_chars": 12000,
+     "last_in_chars": 75000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000010331.5,
+     "last_out_t": 1000010334.5
+    },
+    "cmd4.py sub9": {
+     "cmd": "cmd4.py",
+     "sub": "sub9",
+     "n": 2,
+     "t": 1000010334.5,
+     "in_chars": 8000000,
+     "out_chars": 600000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000010331.5,
+     "last_out_t": 1000010334.5
+    },
+    "cmd4.py sub10": {
+     "cmd": "cmd4.py",
+     "sub": "sub10",
+     "n": 1,
+     "t": 1000010356.0,
+     "in_chars": 40000,
+     "out_chars": 75000,
+     "last_in_chars": 40000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000010342.5,
+     "last_out_t": 1000010356.0
+    },
+    "cmd7.py sub11": {
+     "cmd": "cmd7.py",
+     "sub": "sub11",
+     "n": 1,
+     "t": 1000010468.0,
+     "in_chars": 640000,
+     "out_chars": 640000,
+     "last_in_chars": 640000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000010454.5,
+     "last_out_t": 1000010468.0
+    },
+    "cmd8.py sub12": {
+     "cmd": "cmd8.py",
+     "sub": "sub12",
+     "n": 1,
+     "t": 1000010523.5,
+     "in_chars": 640000,
+     "out_chars": 640000,
+     "last_in_chars": 640000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000010473.5,
+     "last_out_t": 1000010523.5
+    },
+    "cmd7.py sub13": {
+     "cmd": "cmd7.py",
+     "sub": "sub13",
+     "n": 2,
+     "t": 1000010605.0,
+     "in_chars": 600000,
+     "out_chars": 240000,
+     "last_in_chars": 300000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000010555.0,
+     "last_out_t": 1000010605.0
+    }
+   }
+  },
+  {
+   "id": "a0000000000000002",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "00000000-0000-4000-8000-000000000001",
+   "type": null,
+   "desc": null,
+   "started": 1000000019.5,
+   "ended": 1000000019.5,
+   "state": "ended",
+   "since": 1000000019.5,
+   "open": false,
+   "last": null,
+   "files": {},
+   "commands": {}
+  },
+  {
+   "id": "a0000000000000003",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "00000000-0000-4000-8000-000000000001",
+   "type": null,
+   "desc": null,
+   "started": 1000000022.5,
+   "ended": 1000000022.5,
+   "state": "ended",
+   "since": 1000000022.5,
+   "open": false,
+   "last": null,
+   "files": {},
+   "commands": {}
+  },
+  {
+   "id": "a0000000000000004",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "00000000-0000-4000-8000-000000000001",
+   "type": null,
+   "desc": null,
+   "started": 1000000054.0,
+   "ended": 1000000054.0,
+   "state": "ended",
+   "since": 1000000054.0,
+   "open": false,
+   "last": null,
+   "files": {},
+   "commands": {}
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000005",
+   "harness": "",
+   "name": "phoenix",
+   "parent": null,
+   "type": null,
+   "desc": null,
+   "started": 1000000059.5,
+   "ended": 1000003831.5,
+   "state": "ended",
+   "since": 1000011189.5,
+   "open": false,
+   "last": {
+    "tool": "PowerShell",
+    "op": "run",
+    "path": null,
+    "cmd": "command-bridge",
+    "sub": "brief",
+    "call": "toolu_x",
+    "t": 1000003823.0
+   },
+   "files": {
+    "D:\\d1\\d2\\d3\\f52.md": {
+     "read": 0,
+     "edit": 9,
+     "write": 0,
+     "t": 1000003663.5,
+     "chars": 4000000,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d3\\d53\\f54.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000111.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d55\\f56.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000000142.5,
+     "chars": 40000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f58.py": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000000150.5,
+     "chars": 640000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d59\\d60\\f61.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000152.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f62.py": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000000153.5,
+     "chars": 12000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d59\\d60\\f63.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000217.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f64.py": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000000253.0,
+     "chars": 1500000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d59\\d60\\f65.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000258.5,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f66.py": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000000261.5,
+     "chars": 75000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d59\\d60\\f67.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000275.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f68.py": {
+     "read": 0,
+     "edit": 1,
+     "write": 1,
+     "t": 1000000344.0,
+     "chars": 300000,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d59\\d60\\f69.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000306.5,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d59\\d60\\f70.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000357.5,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f71.py": {
+     "read": 0,
+     "edit": 3,
+     "write": 1,
+     "t": 1000000611.5,
+     "chars": 120000,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d59\\d60\\f72.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000414.5,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f73.py": {
+     "read": 0,
+     "edit": 3,
+     "write": 1,
+     "t": 1000000549.0,
+     "chars": 40000,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d59\\d60\\f74.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000424.5,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d59\\d60\\f75.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000580.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f76.py": {
+     "read": 0,
+     "edit": 1,
+     "write": 1,
+     "t": 1000000652.5,
+     "chars": 40000,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d59\\d60\\f77.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000648.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f78.md": {
+     "read": 0,
+     "edit": 1,
+     "write": 0,
+     "t": 1000000660.5,
+     "chars": 12000,
+     "last_op": "edit"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f79.txt": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000001065.5,
+     "chars": 120000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f80.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 2,
+     "t": 1000001149.0,
+     "chars": 75000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d3\\f81.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001272.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f82": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001302.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f83": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001343.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f84.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001506.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f85": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001593.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\d53\\f86.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001601.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f87": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001609.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\d53\\f88.md": {
+     "read": 0,
+     "edit": 2,
+     "write": 1,
+     "t": 1000002123.0,
+     "chars": 640000,
+     "last_op": "edit"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f89": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001659.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f90.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000001664.5,
+     "chars": 1500000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f91": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001670.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f92": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001673.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f93": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001693.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f94": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001706.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d55\\f95.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000001720.0,
+     "chars": 40000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f96": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001770.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\d44\\f97.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001773.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f98.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001884.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f99.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000001941.5,
+     "chars": 120000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d100\\d101\\d102\\f103.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002028.5,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d100\\d101\\d102\\f104.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002042.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f105": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002173.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f106": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002178.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f107": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002184.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d108\\f109.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002211.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f110.md": {
+     "read": 1,
+     "edit": 1,
+     "write": 0,
+     "t": 1000002612.0,
+     "chars": 12000,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d108\\d111\\f112.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002257.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d108\\d113\\f114.md": {
+     "read": 1,
+     "edit": 2,
+     "write": 1,
+     "t": 1000002610.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d55\\f115.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000002259.0,
+     "chars": 4000000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d3\\f116.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002262.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d55\\f117.mmd": {
+     "read": 0,
+     "edit": 3,
+     "write": 1,
+     "t": 1000002557.5,
+     "chars": 300000,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d55\\f118.mmd": {
+     "read": 0,
+     "edit": 1,
+     "write": 1,
+     "t": 1000002537.5,
+     "chars": 300000,
+     "last_op": "edit"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f119": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002339.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f120": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002359.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f121": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002362.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f122": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002363.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f123.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000002432.5,
+     "chars": 1500000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f124": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002464.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f125": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002477.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f126": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002483.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f127": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002491.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f128": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002492.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f129": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002506.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f130": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002607.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f131": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002643.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f132": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002651.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f133": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002683.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f134.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000002691.0,
+     "chars": 4000000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f135": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002711.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f136": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002761.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f137": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002764.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f138": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002772.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f139": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002856.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f140": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002858.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f141": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002908.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f142": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002911.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f143": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002961.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f144": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002964.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f145": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002969.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f146": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002971.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d55\\f147.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000002974.0,
+     "chars": 300000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f148": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002994.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f149": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002995.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f150": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003001.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f151": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003021.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f152": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003029.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f153": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003032.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f154": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003050.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f155.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000003139.5,
+     "chars": 12000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d3\\f156.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003324.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f157.txt": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000003464.0,
+     "chars": 40000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f158.txt": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000003472.0,
+     "chars": 4000000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f159.txt": {
+     "read": 0,
+     "edit": 1,
+     "write": 1,
+     "t": 1000003509.0,
+     "chars": 12000,
+     "last_op": "edit"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f160": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003662.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d17\\f161.txt": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000003687.5,
+     "chars": 75000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d57\\d20\\f162": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003754.0,
+     "chars": 12000,
+     "last_op": "read"
+    }
+   },
+   "commands": {
+    "command-bridge brief": {
+     "cmd": "command-bridge",
+     "sub": "brief",
+     "n": 25,
+     "t": 1000003828.5,
+     "in_chars": 37500000,
+     "out_chars": 37500000,
+     "last_in_chars": 1500000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000003823.0,
+     "last_out_t": 1000003828.5
+    },
+    "command-bridge say": {
+     "cmd": "command-bridge",
+     "sub": "say",
+     "n": 106,
+     "t": 1000003462.5,
+     "in_chars": 67840000,
+     "out_chars": 1272000,
+     "last_in_chars": 640000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000003412.5,
+     "last_out_t": 1000003462.5
+    },
+    "command-bridge watch": {
+     "cmd": "command-bridge",
+     "sub": "watch",
+     "n": 135,
+     "t": 1000003679.5,
+     "in_chars": 40500000,
+     "out_chars": 40500000,
+     "last_in_chars": 300000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000003671.5,
+     "last_out_t": 1000003679.5
+    },
+    "python -c (inline)": {
+     "cmd": "python",
+     "sub": "-c (inline)",
+     "n": 48,
+     "t": 1000003740.5,
+     "in_chars": 1920000,
+     "out_chars": 576000,
+     "last_in_chars": 40000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000003737.5,
+     "last_out_t": 1000003740.5
+    },
+    "python": {
+     "cmd": "python",
+     "sub": null,
+     "n": 21,
+     "t": 1000001244.0,
+     "in_chars": 252000,
+     "out_chars": 840000,
+     "last_in_chars": 12000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000001199.0,
+     "last_out_t": 1000001244.0
+    },
+    "cmd9": {
+     "cmd": "cmd9",
+     "sub": null,
+     "n": 1,
+     "t": 1000000211.5,
+     "in_chars": 40000,
+     "out_chars": 300000,
+     "last_in_chars": 40000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000000203.5,
+     "last_out_t": 1000000211.5
+    },
+    "cmd10.py": {
+     "cmd": "cmd10.py",
+     "sub": null,
+     "n": 1,
+     "t": 1000000341.0,
+     "in_chars": 75000,
+     "out_chars": 40000,
+     "last_in_chars": 75000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000000309.5,
+     "last_out_t": 1000000341.0
+    },
+    "cmd11.py": {
+     "cmd": "cmd11.py",
+     "sub": null,
+     "n": 1,
+     "t": 1000000560.0,
+     "in_chars": 300000,
+     "out_chars": 4000000,
+     "last_in_chars": 300000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000000558.5,
+     "last_out_t": 1000000560.0
+    },
+    "uv run": {
+     "cmd": "uv",
+     "sub": "run",
+     "n": 1,
+     "t": 1000000732.0,
+     "in_chars": 75000,
+     "out_chars": 1500000,
+     "last_in_chars": 75000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000000730.5,
+     "last_out_t": 1000000732.0
+    },
+    "cmd12.txt": {
+     "cmd": "cmd12.txt",
+     "sub": null,
+     "n": 1,
+     "t": 1000001129.0,
+     "in_chars": 300000,
+     "out_chars": 640000,
+     "last_in_chars": 300000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000001115.5,
+     "last_out_t": 1000001129.0
+    },
+    "cmd13": {
+     "cmd": "cmd13",
+     "sub": null,
+     "n": 1,
+     "t": 1000001129.0,
+     "in_chars": 12000,
+     "out_chars": 12000,
+     "last_in_chars": 12000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000001115.5,
+     "last_out_t": 1000001129.0
+    },
+    "cmd14": {
+     "cmd": "cmd14",
+     "sub": null,
+     "n": 58,
+     "t": 1000001543.0,
+     "in_chars": 4350000,
+     "out_chars": 87000000,
+     "last_in_chars": 75000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000001540.0,
+     "last_out_t": 1000001543.0
+    },
+    "cmd15.py": {
+     "cmd": "cmd15.py",
+     "sub": null,
+     "n": 1,
+     "t": 1000001264.0,
+     "in_chars": 75000,
+     "out_chars": 300000,
+     "last_in_chars": 75000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000001230.5,
+     "last_out_t": 1000001264.0
+    },
+    "cmd15.py sub14": {
+     "cmd": "cmd15.py",
+     "sub": "sub14",
+     "n": 2,
+     "t": 1000001294.0,
+     "in_chars": 1280000,
+     "out_chars": 24000,
+     "last_in_chars": 640000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000001275.0,
+     "last_out_t": 1000001294.0
+    },
+    "cmd15.py sub15": {
+     "cmd": "cmd15.py",
+     "sub": "sub15",
+     "n": 3,
+     "t": 1000001535.5,
+     "in_chars": 1920000,
+     "out_chars": 12000000,
+     "last_in_chars": 640000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000001507.5,
+     "last_out_t": 1000001535.5
+    },
+    "herdr": {
+     "cmd": "herdr",
+     "sub": null,
+     "n": 2,
+     "t": 1000001299.5,
+     "in_chars": 80000,
+     "out_chars": 24000,
+     "last_in_chars": 40000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000001288.5,
+     "last_out_t": 1000001299.5
+    },
+    "cmd5": {
+     "cmd": "cmd5",
+     "sub": null,
+     "n": 30,
+     "t": 1000002853.5,
+     "in_chars": 9000000,
+     "out_chars": 2250000,
+     "last_in_chars": 300000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000002803.5,
+     "last_out_t": 1000002853.5
+    },
+    "herdr pane": {
+     "cmd": "herdr",
+     "sub": "pane",
+     "n": 8,
+     "t": 1000002197.5,
+     "in_chars": 5120000,
+     "out_chars": 32000000,
+     "last_in_chars": 640000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000002192.0,
+     "last_out_t": 1000002197.5
+    },
+    "cmd2": {
+     "cmd": "cmd2",
+     "sub": null,
+     "n": 1,
+     "t": 1000001299.5,
+     "in_chars": 40000,
+     "out_chars": 75000,
+     "last_in_chars": 40000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000001288.5,
+     "last_out_t": 1000001299.5
+    },
+    "cmd16": {
+     "cmd": "cmd16",
+     "sub": null,
+     "n": 1,
+     "t": 1000001324.0,
+     "in_chars": 1500000,
+     "out_chars": 75000,
+     "last_in_chars": 1500000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000001310.5,
+     "last_out_t": 1000001324.0
+    },
+    "cmd47 sub16": {
+     "cmd": "cmd47",
+     "sub": "sub16",
+     "n": 1,
+     "t": 1000001340.5,
+     "in_chars": 12000,
+     "out_chars": 4000000,
+     "last_in_chars": 12000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000001337.5,
+     "last_out_t": 1000001340.5
+    },
+    "cmd15.py sub17": {
+     "cmd": "cmd15.py",
+     "sub": "sub17",
+     "n": 1,
+     "t": 1000001537.0,
+     "in_chars": 120000,
+     "out_chars": 1500000,
+     "last_in_chars": 120000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000001515.5,
+     "last_out_t": 1000001537.0
+    },
+    "cmd17.py describe": {
+     "cmd": "cmd17.py",
+     "sub": "describe",
+     "n": 1,
+     "t": 1000001826.0,
+     "in_chars": 300000,
+     "out_chars": 1500000,
+     "last_in_chars": 300000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000001823.0,
+     "last_out_t": 1000001826.0
+    },
+    "cmd17.py sub16": {
+     "cmd": "cmd17.py",
+     "sub": "sub16",
+     "n": 1,
+     "t": 1000001853.0,
+     "in_chars": 40000,
+     "out_chars": 75000,
+     "last_in_chars": 40000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000001839.5,
+     "last_out_t": 1000001853.0
+    },
+    "cmd17.py sub18": {
+     "cmd": "cmd17.py",
+     "sub": "sub18",
+     "n": 1,
+     "t": 1000001936.0,
+     "in_chars": 75000,
+     "out_chars": 300000,
+     "last_in_chars": 75000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000001934.5,
+     "last_out_t": 1000001936.0
+    },
+    "command-bridge status": {
+     "cmd": "command-bridge",
+     "sub": "status",
+     "n": 2,
+     "t": 1000002325.5,
+     "in_chars": 150000,
+     "out_chars": 240000,
+     "last_in_chars": 75000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000002312.0,
+     "last_out_t": 1000002325.5
+    },
+    "cmd17.py sub19": {
+     "cmd": "cmd17.py",
+     "sub": "sub19",
+     "n": 3,
+     "t": 1000001978.5,
+     "in_chars": 225000,
+     "out_chars": 1920000,
+     "last_in_chars": 75000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000001973.0,
+     "last_out_t": 1000001978.5
+    },
+    "git sub20": {
+     "cmd": "git",
+     "sub": "sub20",
+     "n": 4,
+     "t": 1000003630.5,
+     "in_chars": 16000000,
+     "out_chars": 1200000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000003610.5,
+     "last_out_t": 1000003630.5
+    },
+    "git sub21": {
+     "cmd": "git",
+     "sub": "sub21",
+     "n": 1,
+     "t": 1000002073.0,
+     "in_chars": 4000000,
+     "out_chars": 40000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000002053.0,
+     "last_out_t": 1000002073.0
+    },
+    "cmd18": {
+     "cmd": "cmd18",
+     "sub": null,
+     "n": 1,
+     "t": 1000002226.0,
+     "in_chars": 12000,
+     "out_chars": 640000,
+     "last_in_chars": 12000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000002212.5,
+     "last_out_t": 1000002226.0
+    },
+    "git status": {
+     "cmd": "git",
+     "sub": "status",
+     "n": 3,
+     "t": 1000003809.5,
+     "in_chars": 12000000,
+     "out_chars": 360000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000003804.0,
+     "last_out_t": 1000003809.5
+    },
+    "cmd19": {
+     "cmd": "cmd19",
+     "sub": null,
+     "n": 1,
+     "t": 1000002427.0,
+     "in_chars": 75000,
+     "out_chars": 4000000,
+     "last_in_chars": 75000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000002377.0,
+     "last_out_t": 1000002427.0
+    },
+    "command-bridge sub22": {
+     "cmd": "command-bridge",
+     "sub": "sub22",
+     "n": 1,
+     "t": 1000002853.5,
+     "in_chars": 4000000,
+     "out_chars": 640000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000002803.5,
+     "last_out_t": 1000002853.5
+    },
+    "cmd20.md": {
+     "cmd": "cmd20.md",
+     "sub": null,
+     "n": 1,
+     "t": 1000003239.5,
+     "in_chars": 4000000,
+     "out_chars": 1500000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000003173.0,
+     "last_out_t": 1000003239.5
+    },
+    "cmd47 commit": {
+     "cmd": "cmd47",
+     "sub": "commit",
+     "n": 1,
+     "t": 1000003316.0,
+     "in_chars": 40000,
+     "out_chars": 300000,
+     "last_in_chars": 40000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000003226.0,
+     "last_out_t": 1000003316.0
+    },
+    "git diff": {
+     "cmd": "git",
+     "sub": "diff",
+     "n": 4,
+     "t": 1000003809.5,
+     "in_chars": 160000,
+     "out_chars": 480000,
+     "last_in_chars": 40000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000003804.0,
+     "last_out_t": 1000003809.5
+    },
+    "cmd47 sub3": {
+     "cmd": "cmd47",
+     "sub": "sub3",
+     "n": 6,
+     "t": 1000003740.5,
+     "in_chars": 240000,
+     "out_chars": 450000,
+     "last_in_chars": 40000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000003737.5,
+     "last_out_t": 1000003740.5
+    },
+    "cmd3": {
+     "cmd": "cmd3",
+     "sub": null,
+     "n": 1,
+     "t": 1000003478.0,
+     "in_chars": 12000,
+     "out_chars": 120000,
+     "last_in_chars": 12000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000003475.0,
+     "last_out_t": 1000003478.0
+    },
+    "git log": {
+     "cmd": "git",
+     "sub": "log",
+     "n": 2,
+     "t": 1000003560.5,
+     "in_chars": 240000,
+     "out_chars": 1280000,
+     "last_in_chars": 120000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000003559.0,
+     "last_out_t": 1000003560.5
+    },
+    "git show": {
+     "cmd": "git",
+     "sub": "show",
+     "n": 1,
+     "t": 1000003501.0,
+     "in_chars": 300000,
+     "out_chars": 640000,
+     "last_in_chars": 300000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000003498.0,
+     "last_out_t": 1000003501.0
+    },
+    "cmd21": {
+     "cmd": "cmd21",
+     "sub": null,
+     "n": 1,
+     "t": 1000003630.5,
+     "in_chars": 1500000,
+     "out_chars": 300000,
+     "last_in_chars": 1500000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000003610.5,
+     "last_out_t": 1000003630.5
+    }
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000006",
+   "harness": "",
+   "name": "sirius",
+   "parent": null,
+   "type": null,
+   "desc": null,
+   "started": 1000000218.5,
+   "ended": 1000003331.0,
+   "state": "ended",
+   "since": 1000011298.0,
+   "open": false,
+   "last": {
+    "tool": "PowerShell",
+    "op": "run",
+    "path": null,
+    "cmd": "command-bridge",
+    "sub": "brief",
+    "call": "toolu_x",
+    "t": 1000003302.5
+   },
+   "files": {
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d163\\d20\\f164": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000221.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d163\\d20\\f165": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000557.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d163\\d20\\f166": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000782.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d163\\d20\\f167": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000794.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f168.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000797.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d169\\f170.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000000887.0,
+     "chars": 40000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d163\\d17\\f171.txt": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000000940.0,
+     "chars": 300000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d163\\d20\\f172": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000971.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d163\\d20\\f173": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001346.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d163\\d17\\f174.txt": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000001453.0,
+     "chars": 120000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d163\\d20\\f175": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003064.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f176.md": {
+     "read": 0,
+     "edit": 1,
+     "write": 0,
+     "t": 1000003114.0,
+     "chars": 300000,
+     "last_op": "edit"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d163\\d17\\f177.txt": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000003134.0,
+     "chars": 40000,
+     "last_op": "write"
+    }
+   },
+   "commands": {
+    "command-bridge watch": {
+     "cmd": "command-bridge",
+     "sub": "watch",
+     "n": 4,
+     "t": 1000001014.0,
+     "in_chars": 16000000,
+     "out_chars": 160000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000000974.0,
+     "last_out_t": 1000001014.0
+    },
+    "cmd22.py watch": {
+     "cmd": "cmd22.py",
+     "sub": "watch",
+     "n": 2,
+     "t": 1000001352.5,
+     "in_chars": 80000,
+     "out_chars": 1280000,
+     "last_in_chars": 40000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000001349.5,
+     "last_out_t": 1000001352.5
+    },
+    "cmd23.py sub23": {
+     "cmd": "cmd23.py",
+     "sub": "sub23",
+     "n": 1,
+     "t": 1000000789.0,
+     "in_chars": 75000,
+     "out_chars": 12000,
+     "last_in_chars": 75000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000000783.5,
+     "last_out_t": 1000000789.0
+    },
+    "command-bridge brief": {
+     "cmd": "command-bridge",
+     "sub": "brief",
+     "n": 5,
+     "t": 1000003325.5,
+     "in_chars": 200000,
+     "out_chars": 7500000,
+     "last_in_chars": 40000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000003302.5,
+     "last_out_t": 1000003325.5
+    },
+    "cmd23.py sub24": {
+     "cmd": "cmd23.py",
+     "sub": "sub24",
+     "n": 1,
+     "t": 1000001064.0,
+     "in_chars": 75000,
+     "out_chars": 75000,
+     "last_in_chars": 75000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000000994.0,
+     "last_out_t": 1000001064.0
+    },
+    "cmd17.py sub16": {
+     "cmd": "cmd17.py",
+     "sub": "sub16",
+     "n": 1,
+     "t": 1000001363.5,
+     "in_chars": 1500000,
+     "out_chars": 12000,
+     "last_in_chars": 1500000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000001360.5,
+     "last_out_t": 1000001363.5
+    },
+    "cmd17.py sub19": {
+     "cmd": "cmd17.py",
+     "sub": "sub19",
+     "n": 1,
+     "t": 1000001421.5,
+     "in_chars": 75000,
+     "out_chars": 1500000,
+     "last_in_chars": 75000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000001371.5,
+     "last_out_t": 1000001421.5
+    },
+    "cmd47 sub3": {
+     "cmd": "cmd47",
+     "sub": "sub3",
+     "n": 1,
+     "t": 1000003271.0,
+     "in_chars": 40000,
+     "out_chars": 4000000,
+     "last_in_chars": 40000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000003176.0,
+     "last_out_t": 1000003271.0
+    }
+   }
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000007",
+   "harness": "claude-code",
+   "name": "magnus",
+   "parent": null,
+   "type": null,
+   "desc": null,
+   "started": 1000000499.0,
+   "ended": null,
+   "state": "idle",
+   "since": 1000011393.5,
+   "open": false,
+   "last": {
+    "tool": "PowerShell",
+    "op": "run",
+    "path": null,
+    "cmd": "command-bridge",
+    "sub": "watch",
+    "call": "toolu_x",
+    "t": 1000011377.0
+   },
+   "files": {
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f179": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000617.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f180": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000620.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f181": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000640.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f182": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000649.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f183": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000680.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f184": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000001456.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f185": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000002050.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d17\\f186.txt": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000003045.5,
+     "chars": 75000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d3\\f187.md": {
+     "read": 0,
+     "edit": 7,
+     "write": 0,
+     "t": 1000007632.0,
+     "chars": 640000,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f189.md": {
+     "read": 0,
+     "edit": 2,
+     "write": 2,
+     "t": 1000007381.0,
+     "chars": 1500000,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d3\\f190.md": {
+     "read": 8,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003915.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f191.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003882.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f192": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003902.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f193": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003936.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f194": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003949.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f195": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000003999.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f196": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004035.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f197": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004038.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f198": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004046.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f199": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004096.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f200": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004146.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f201": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004152.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f202": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004158.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f203": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004159.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f204": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004209.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f205.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000004413.5,
+     "chars": 120000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f206.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004445.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f207.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000004495.0,
+     "chars": 4000000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f208.md": {
+     "read": 0,
+     "edit": 1,
+     "write": 1,
+     "t": 1000004526.5,
+     "chars": 75000,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d209\\f210.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004681.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f211": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004751.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f212": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004764.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f213": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004766.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f214": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004771.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f215": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004809.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f216": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004811.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f217": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004861.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f218": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004866.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f219": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004916.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f220": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000004936.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f221": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005001.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f222": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005004.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f223": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005009.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f224": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005012.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f225": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005026.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f226": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005041.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f227": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005061.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f228": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005074.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f229": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005106.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f230": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005111.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f231": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005114.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f232": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005128.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f233": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005148.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f234": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005149.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f235": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005199.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f236": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005201.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f237": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005206.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f238": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005256.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f239": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005306.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f240": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005312.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f241": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005412.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f242": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005462.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d17\\f243.txt": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000005467.5,
+     "chars": 640000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f244": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005475.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f245": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005478.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f246": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005486.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f247": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005500.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f248": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005513.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f249": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005545.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f250": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005548.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f251": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005551.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f252": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005559.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f253": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005564.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f254": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005584.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f255": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005637.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f256": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005812.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f257.html": {
+     "read": 4,
+     "edit": 16,
+     "write": 2,
+     "t": 1000007277.5,
+     "chars": 1500000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f258": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005817.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f259": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005867.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f260": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005917.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f261": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005967.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d262\\f263.md": {
+     "read": 2,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005999.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f264": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006663.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f265": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006890.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f266": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006896.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f267.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000006984.5,
+     "chars": 1500000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f268.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 2,
+     "t": 1000007327.5,
+     "chars": 120000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f269.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000007341.0,
+     "chars": 12000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d3\\f270.md": {
+     "read": 1,
+     "edit": 1,
+     "write": 1,
+     "t": 1000007361.0,
+     "chars": 1500000,
+     "last_op": "edit"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f271": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007382.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f272": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007414.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f273": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007422.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f274": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007427.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f275": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007447.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f276": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007455.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f277": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007505.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f278": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007511.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f279": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007561.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f280": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007592.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f281": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007624.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f282": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007682.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f283": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007713.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f284": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007719.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f285": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007720.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f286": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007817.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f287": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007831.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f288.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007832.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f289.md": {
+     "read": 0,
+     "edit": 1,
+     "write": 1,
+     "t": 1000008099.0,
+     "chars": 640000,
+     "last_op": "edit"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f290": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007864.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f291": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007867.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f292": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007917.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f4.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008000.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f293": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008020.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f294": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008028.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f295.md": {
+     "read": 2,
+     "edit": 1,
+     "write": 0,
+     "t": 1000009146.5,
+     "chars": 640000,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d3\\f296.md": {
+     "read": 2,
+     "edit": 3,
+     "write": 0,
+     "t": 1000008080.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f297.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000009156.0,
+     "chars": 40000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f298": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009157.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f299": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009163.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f300.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000009164.5,
+     "chars": 12000,
+     "last_op": "write"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f301.mmd": {
+     "read": 0,
+     "edit": 0,
+     "write": 2,
+     "t": 1000009167.5,
+     "chars": 40000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f302": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009170.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f303": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009173.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f304": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009223.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f305": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009237.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f306": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009258.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f307": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009261.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d17\\f308.txt": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000009298.5,
+     "chars": 12000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f309": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009477.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f310": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009498.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f311": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009503.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f312": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009523.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f313": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009543.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f314": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009546.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f315": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009549.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f316": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009581.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f317": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009582.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f318": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009632.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f319": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009634.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f320": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009687.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f321": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009690.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f322": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009740.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f323": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009741.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f324": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009744.5,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f325": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009752.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f326": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009766.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f327": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009896.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f328": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000009946.0,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d17\\f329.txt": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000010030.5,
+     "chars": 120000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f330": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010033.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\d24\\f25.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010036.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f331.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000010107.0,
+     "chars": 12000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f332": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010369.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f333": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010888.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f334": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010901.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f335": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010921.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f336": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010978.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f337": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010993.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f338": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000010998.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f339": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000011048.5,
+     "chars": 4000000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f340": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000011050.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f341": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000011070.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f342": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000011083.5,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f343": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000011133.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f344": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000011141.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f345": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000011147.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f346": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000011150.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f347.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000000091.0,
+     "chars": 300000,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f348": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000432.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f349": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000434.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f350": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000000493.5,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f351": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000011158.0,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f352": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000011313.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f353": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000011374.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f354.md": {
+     "read": 2,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008088.0,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f355.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008104.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f356": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008112.5,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d357\\d113\\f358.md": {
+     "read": 2,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008123.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d357\\d113\\f359.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008120.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f360.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008126.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f361.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008128.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f362.md": {
+     "read": 2,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008178.0,
+     "chars": 75000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d17\\f363.md": {
+     "read": 2,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008724.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d364\\d365\\d366\\d178\\d367\\f368.txt": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008455.0,
+     "chars": 300000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d369\\f370.html": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005693.5,
+     "chars": 640000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d17\\f371.txt": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005753.5,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f372.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006066.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f373": {
+     "read": 2,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006287.0,
+     "chars": 40000,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f374": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006439.5,
+     "chars": 12000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f375.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006915.0,
+     "chars": 120000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f376.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007031.0,
+     "chars": 1500000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d377\\d378\\d379\\d380\\f381.jpg": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007114.5,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d377\\d378\\d379\\f382.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007116.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d377\\d378\\d383\\d380\\f384.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007136.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d377\\d378\\d383\\f385.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007186.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d386\\d387\\d388\\f389.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007227.5,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d17\\f390.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007233.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d377\\d378\\d391\\d392\\f393.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007236.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f394.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007256.0,
+     "chars": 4000000,
+     "last_op": "read"
+    }
+   },
+   "commands": {
+    "command-bridge watch": {
+     "cmd": "command-bridge",
+     "sub": "watch",
+     "n": 469,
+     "t": 1000011380.0,
+     "in_chars": 35175000,
+     "out_chars": 56280000,
+     "last_in_chars": 75000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000011377.0,
+     "last_out_t": 1000011380.0
+    },
+    "command-bridge": {
+     "cmd": "command-bridge",
+     "sub": null,
+     "n": 167,
+     "t": 1000011366.0,
+     "in_chars": 20040000,
+     "out_chars": 668000000,
+     "last_in_chars": 120000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000011316.0,
+     "last_out_t": 1000011366.0
+    },
+    "command-bridge say": {
+     "cmd": "command-bridge",
+     "sub": "say",
+     "n": 141,
+     "t": 1000010979.5,
+     "in_chars": 1692000,
+     "out_chars": 10575000,
+     "last_in_chars": 12000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000000416.0,
+     "last_out_t": 1000000421.5
+    },
+    "cmd24": {
+     "cmd": "cmd24",
+     "sub": null,
+     "n": 2,
+     "t": 1000000890.0,
+     "in_chars": 1280000,
+     "out_chars": 24000,
+     "last_in_chars": 640000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000000879.0,
+     "last_out_t": 1000000890.0
+    },
+    "cmd16": {
+     "cmd": "cmd16",
+     "sub": null,
+     "n": 1,
+     "t": 1000000874.5,
+     "in_chars": 300000,
+     "out_chars": 12000,
+     "last_in_chars": 300000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000000847.5,
+     "last_out_t": 1000000874.5
+    },
+    "cmd18": {
+     "cmd": "cmd18",
+     "sub": null,
+     "n": 5,
+     "t": 1000007767.5,
+     "in_chars": 20000000,
+     "out_chars": 375000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000007746.0,
+     "last_out_t": 1000007767.5
+    },
+    "cmd25": {
+     "cmd": "cmd25",
+     "sub": null,
+     "n": 3,
+     "t": 1000000968.0,
+     "in_chars": 120000,
+     "out_chars": 360000,
+     "last_in_chars": 40000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000000948.0,
+     "last_out_t": 1000000968.0
+    },
+    "command-bridge brief": {
+     "cmd": "command-bridge",
+     "sub": "brief",
+     "n": 7,
+     "t": 1000006030.5,
+     "in_chars": 2100000,
+     "out_chars": 525000,
+     "last_in_chars": 300000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000000377.5,
+     "last_out_t": 1000000383.0
+    },
+    "cmd6": {
+     "cmd": "cmd6",
+     "sub": null,
+     "n": 1,
+     "t": 1000000890.0,
+     "in_chars": 120000,
+     "out_chars": 40000,
+     "last_in_chars": 120000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000000879.0,
+     "last_out_t": 1000000890.0
+    },
+    "cmd5": {
+     "cmd": "cmd5",
+     "sub": null,
+     "n": 61,
+     "t": 1000010985.0,
+     "in_chars": 39040000,
+     "out_chars": 39040000,
+     "last_in_chars": 640000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000000465.5,
+     "last_out_t": 1000000485.5
+    },
+    "cmd26.txt": {
+     "cmd": "cmd26.txt",
+     "sub": null,
+     "n": 1,
+     "t": 1000003055.5,
+     "in_chars": 640000,
+     "out_chars": 640000,
+     "last_in_chars": 640000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000003048.5,
+     "last_out_t": 1000003055.5
+    },
+    "git status": {
+     "cmd": "git",
+     "sub": "status",
+     "n": 1,
+     "t": 1000003159.5,
+     "in_chars": 40000,
+     "out_chars": 640000,
+     "last_in_chars": 40000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000003061.0,
+     "last_out_t": 1000003159.5
+    },
+    "git diff": {
+     "cmd": "git",
+     "sub": "diff",
+     "n": 3,
+     "t": 1000008904.0,
+     "in_chars": 12000000,
+     "out_chars": 360000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000008864.0,
+     "last_out_t": 1000008904.0
+    },
+    "git add": {
+     "cmd": "git",
+     "sub": "add",
+     "n": 1,
+     "t": 1000003386.5,
+     "in_chars": 4000000,
+     "out_chars": 4000000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000003381.0,
+     "last_out_t": 1000003386.5
+    },
+    "git commit": {
+     "cmd": "git",
+     "sub": "commit",
+     "n": 1,
+     "t": 1000003392.5,
+     "in_chars": 640000,
+     "out_chars": 640000,
+     "last_in_chars": 640000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000003389.5,
+     "last_out_t": 1000003392.5
+    },
+    "cmd27": {
+     "cmd": "cmd27",
+     "sub": null,
+     "n": 1,
+     "t": 1000003392.5,
+     "in_chars": 12000,
+     "out_chars": 1500000,
+     "last_in_chars": 12000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000003389.5,
+     "last_out_t": 1000003392.5
+    },
+    "cmd28": {
+     "cmd": "cmd28",
+     "sub": null,
+     "n": 1,
+     "t": 1000003392.5,
+     "in_chars": 300000,
+     "out_chars": 40000,
+     "last_in_chars": 300000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000003389.5,
+     "last_out_t": 1000003392.5
+    },
+    "herdr": {
+     "cmd": "herdr",
+     "sub": null,
+     "n": 21,
+     "t": 1000007754.0,
+     "in_chars": 31500000,
+     "out_chars": 84000000,
+     "last_in_chars": 1500000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000007726.0,
+     "last_out_t": 1000007754.0
+    },
+    "cmd1.py sub1": {
+     "cmd": "cmd1.py",
+     "sub": "sub1",
+     "n": 1,
+     "t": 1000003876.5,
+     "in_chars": 640000,
+     "out_chars": 40000,
+     "last_in_chars": 640000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000003863.0,
+     "last_out_t": 1000003876.5
+    },
+    "command-bridge sub25": {
+     "cmd": "command-bridge",
+     "sub": "sub25",
+     "n": 2,
+     "t": 1000004796.0,
+     "in_chars": 1280000,
+     "out_chars": 8000000,
+     "last_in_chars": 640000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000004788.0,
+     "last_out_t": 1000004796.0
+    },
+    "command-bridge status": {
+     "cmd": "command-bridge",
+     "sub": "status",
+     "n": 5,
+     "t": 1000010972.5,
+     "in_chars": 60000,
+     "out_chars": 600000,
+     "last_in_chars": 12000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000010941.0,
+     "last_out_t": 1000010972.5
+    },
+    "cmd29": {
+     "cmd": "cmd29",
+     "sub": null,
+     "n": 2,
+     "t": 1000004782.5,
+     "in_chars": 80000,
+     "out_chars": 150000,
+     "last_in_chars": 40000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000004779.5,
+     "last_out_t": 1000004782.5
+    },
+    "cmd30.py sub26": {
+     "cmd": "cmd30.py",
+     "sub": "sub26",
+     "n": 1,
+     "t": 1000003930.5,
+     "in_chars": 12000,
+     "out_chars": 75000,
+     "last_in_chars": 12000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000003929.0,
+     "last_out_t": 1000003930.5
+    },
+    "cmd31.ps1": {
+     "cmd": "cmd31.ps1",
+     "sub": null,
+     "n": 4,
+     "t": 1000010874.5,
+     "in_chars": 2560000,
+     "out_chars": 300000,
+     "last_in_chars": 640000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000010873.0,
+     "last_out_t": 1000010874.5
+    },
+    "cmd32.ps1": {
+     "cmd": "cmd32.ps1",
+     "sub": null,
+     "n": 1,
+     "t": 1000004004.0,
+     "in_chars": 40000,
+     "out_chars": 640000,
+     "last_in_chars": 40000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000004001.0,
+     "last_out_t": 1000004004.0
+    },
+    "cmd33": {
+     "cmd": "cmd33",
+     "sub": null,
+     "n": 1,
+     "t": 1000005039.5,
+     "in_chars": 1500000,
+     "out_chars": 75000,
+     "last_in_chars": 1500000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000005031.5,
+     "last_out_t": 1000005039.5
+    },
+    "cmd34": {
+     "cmd": "cmd34",
+     "sub": null,
+     "n": 1,
+     "t": 1000005039.5,
+     "in_chars": 12000,
+     "out_chars": 75000,
+     "last_in_chars": 12000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000005031.5,
+     "last_out_t": 1000005039.5
+    },
+    "cmd35": {
+     "cmd": "cmd35",
+     "sub": null,
+     "n": 1,
+     "t": 1000005039.5,
+     "in_chars": 300000,
+     "out_chars": 1500000,
+     "last_in_chars": 300000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000005031.5,
+     "last_out_t": 1000005039.5
+    },
+    "cmd36": {
+     "cmd": "cmd36",
+     "sub": null,
+     "n": 1,
+     "t": 1000005039.5,
+     "in_chars": 4000000,
+     "out_chars": 640000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000005031.5,
+     "last_out_t": 1000005039.5
+    },
+    "command-bridge sub2": {
+     "cmd": "command-bridge",
+     "sub": "sub2",
+     "n": 1,
+     "t": 1000005606.0,
+     "in_chars": 640000,
+     "out_chars": 4000000,
+     "last_in_chars": 640000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000005598.0,
+     "last_out_t": 1000005606.0
+    },
+    "herdr pane": {
+     "cmd": "herdr",
+     "sub": "pane",
+     "n": 4,
+     "t": 1000009253.0,
+     "in_chars": 480000,
+     "out_chars": 300000,
+     "last_in_chars": 120000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000009245.0,
+     "last_out_t": 1000009253.0
+    },
+    "cmd37": {
+     "cmd": "cmd37",
+     "sub": null,
+     "n": 1,
+     "t": 1000007950.5,
+     "in_chars": 40000,
+     "out_chars": 300000,
+     "last_in_chars": 40000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000007930.5,
+     "last_out_t": 1000007950.5
+    },
+    "cmd47 sub16": {
+     "cmd": "cmd47",
+     "sub": "sub16",
+     "n": 3,
+     "t": 1000008097.5,
+     "in_chars": 120000,
+     "out_chars": 360000,
+     "last_in_chars": 40000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000008096.0,
+     "last_out_t": 1000008097.5
+    },
+    "cmd4.py": {
+     "cmd": "cmd4.py",
+     "sub": null,
+     "n": 1,
+     "t": 1000009846.0,
+     "in_chars": 300000,
+     "out_chars": 1500000,
+     "last_in_chars": 300000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000009826.0,
+     "last_out_t": 1000009846.0
+    },
+    "cmd31.ps1 sub27": {
+     "cmd": "cmd31.ps1",
+     "sub": "sub27",
+     "n": 1,
+     "t": 1000010027.5,
+     "in_chars": 75000,
+     "out_chars": 75000,
+     "last_in_chars": 75000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000009977.5,
+     "last_out_t": 1000010027.5
+    },
+    "cmd38.py sub16": {
+     "cmd": "cmd38.py",
+     "sub": "sub16",
+     "n": 1,
+     "t": 1000010075.5,
+     "in_chars": 120000,
+     "out_chars": 12000,
+     "last_in_chars": 120000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000010070.0,
+     "last_out_t": 1000010075.5
+    },
+    "cmd39": {
+     "cmd": "cmd39",
+     "sub": null,
+     "n": 2,
+     "t": 1000006434.0,
+     "in_chars": 150000,
+     "out_chars": 240000,
+     "last_in_chars": 75000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000006427.0,
+     "last_out_t": 1000006434.0
+    },
+    "curl": {
+     "cmd": "curl",
+     "sub": null,
+     "n": 20,
+     "t": 1000007067.0,
+     "in_chars": 240000,
+     "out_chars": 30000000,
+     "last_in_chars": 12000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000007059.0,
+     "last_out_t": 1000007067.0
+    },
+    "cmd40.py": {
+     "cmd": "cmd40.py",
+     "sub": null,
+     "n": 2,
+     "t": 1000006611.0,
+     "in_chars": 80000,
+     "out_chars": 240000,
+     "last_in_chars": 40000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000006553.0,
+     "last_out_t": 1000006611.0
+    },
+    "cmd40.py sub28": {
+     "cmd": "cmd40.py",
+     "sub": "sub28",
+     "n": 1,
+     "t": 1000006539.5,
+     "in_chars": 1500000,
+     "out_chars": 640000,
+     "last_in_chars": 1500000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000006489.5,
+     "last_out_t": 1000006539.5
+    },
+    "cmd40.py sub29": {
+     "cmd": "cmd40.py",
+     "sub": "sub29",
+     "n": 1,
+     "t": 1000006539.5,
+     "in_chars": 300000,
+     "out_chars": 120000,
+     "last_in_chars": 300000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000006489.5,
+     "last_out_t": 1000006539.5
+    },
+    "cmd40.py sub30": {
+     "cmd": "cmd40.py",
+     "sub": "sub30",
+     "n": 2,
+     "t": 1000006611.0,
+     "in_chars": 600000,
+     "out_chars": 3000000,
+     "last_in_chars": 300000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000006553.0,
+     "last_out_t": 1000006611.0
+    },
+    "cmd40.py sub31": {
+     "cmd": "cmd40.py",
+     "sub": "sub31",
+     "n": 2,
+     "t": 1000006638.5,
+     "in_chars": 8000000,
+     "out_chars": 24000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000006635.5,
+     "last_out_t": 1000006638.5
+    },
+    "cmd40.py sub32": {
+     "cmd": "cmd40.py",
+     "sub": "sub32",
+     "n": 1,
+     "t": 1000006638.5,
+     "in_chars": 12000,
+     "out_chars": 40000,
+     "last_in_chars": 12000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000006635.5,
+     "last_out_t": 1000006638.5
+    },
+    "cmd40.py sub33": {
+     "cmd": "cmd40.py",
+     "sub": "sub33",
+     "n": 1,
+     "t": 1000006638.5,
+     "in_chars": 40000,
+     "out_chars": 40000,
+     "last_in_chars": 40000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000006635.5,
+     "last_out_t": 1000006638.5
+    },
+    "python -c (inline)": {
+     "cmd": "python",
+     "sub": "-c (inline)",
+     "n": 14,
+     "t": 1000009068.5,
+     "in_chars": 168000,
+     "out_chars": 1050000,
+     "last_in_chars": 12000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000009018.5,
+     "last_out_t": 1000009068.5
+    },
+    "python": {
+     "cmd": "python",
+     "sub": null,
+     "n": 13,
+     "t": 1000007226.0,
+     "in_chars": 19500000,
+     "out_chars": 520000,
+     "last_in_chars": 1500000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000007206.0,
+     "last_out_t": 1000007226.0
+    },
+    "gh sub34": {
+     "cmd": "gh",
+     "sub": "sub34",
+     "n": 60,
+     "t": 1000009096.5,
+     "in_chars": 38400000,
+     "out_chars": 240000000,
+     "last_in_chars": 640000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000009076.5,
+     "last_out_t": 1000009096.5
+    },
+    "gh sub35": {
+     "cmd": "gh",
+     "sub": "sub35",
+     "n": 1,
+     "t": 1000008354.0,
+     "in_chars": 75000,
+     "out_chars": 40000,
+     "last_in_chars": 75000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000008296.0,
+     "last_out_t": 1000008354.0
+    },
+    "cmd41": {
+     "cmd": "cmd41",
+     "sub": null,
+     "n": 29,
+     "t": 1000009096.5,
+     "in_chars": 116000000,
+     "out_chars": 18560000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000009076.5,
+     "last_out_t": 1000009096.5
+    },
+    "gh sub16": {
+     "cmd": "gh",
+     "sub": "sub16",
+     "n": 10,
+     "t": 1000008421.5,
+     "in_chars": 6400000,
+     "out_chars": 1200000,
+     "last_in_chars": 640000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000008417.0,
+     "last_out_t": 1000008421.5
+    },
+    "git sub36": {
+     "cmd": "git",
+     "sub": "sub36",
+     "n": 1,
+     "t": 1000008259.5,
+     "in_chars": 640000,
+     "out_chars": 640000,
+     "last_in_chars": 640000,
+     "last_out_chars": 640000,
+     "last_in_t": 1000008209.5,
+     "last_out_t": 1000008259.5
+    },
+    "cmd47 sub37": {
+     "cmd": "cmd47",
+     "sub": "sub37",
+     "n": 3,
+     "t": 1000008372.0,
+     "in_chars": 120000,
+     "out_chars": 12000000,
+     "last_in_chars": 40000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000008370.5,
+     "last_out_t": 1000008372.0
+    },
+    "cmd42": {
+     "cmd": "cmd42",
+     "sub": null,
+     "n": 1,
+     "t": 1000008598.0,
+     "in_chars": 40000,
+     "out_chars": 1500000,
+     "last_in_chars": 40000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000008385.5,
+     "last_out_t": 1000008598.0
+    },
+    "cmd43": {
+     "cmd": "cmd43",
+     "sub": null,
+     "n": 1,
+     "t": 1000008598.0,
+     "in_chars": 75000,
+     "out_chars": 120000,
+     "last_in_chars": 75000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000008385.5,
+     "last_out_t": 1000008598.0
+    },
+    "cmd44.py sub38": {
+     "cmd": "cmd44.py",
+     "sub": "sub38",
+     "n": 1,
+     "t": 1000008598.0,
+     "in_chars": 300000,
+     "out_chars": 300000,
+     "last_in_chars": 300000,
+     "last_out_chars": 300000,
+     "last_in_t": 1000008385.5,
+     "last_out_t": 1000008598.0
+    },
+    "git log": {
+     "cmd": "git",
+     "sub": "log",
+     "n": 15,
+     "t": 1000008916.5,
+     "in_chars": 4500000,
+     "out_chars": 22500000,
+     "last_in_chars": 300000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000008915.0,
+     "last_out_t": 1000008916.5
+    },
+    "git show": {
+     "cmd": "git",
+     "sub": "show",
+     "n": 2,
+     "t": 1000008605.0,
+     "in_chars": 3000000,
+     "out_chars": 80000,
+     "last_in_chars": 1500000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000008603.5,
+     "last_out_t": 1000008605.0
+    },
+    "cmd45.py sub39": {
+     "cmd": "cmd45.py",
+     "sub": "sub39",
+     "n": 1,
+     "t": 1000006752.5,
+     "in_chars": 300000,
+     "out_chars": 120000,
+     "last_in_chars": 300000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000006683.0,
+     "last_out_t": 1000006752.5
+    },
+    "cmd45.py sub40": {
+     "cmd": "cmd45.py",
+     "sub": "sub40",
+     "n": 1,
+     "t": 1000006752.5,
+     "in_chars": 300000,
+     "out_chars": 120000,
+     "last_in_chars": 300000,
+     "last_out_chars": 120000,
+     "last_in_t": 1000006683.0,
+     "last_out_t": 1000006752.5
+    },
+    "git sub20": {
+     "cmd": "git",
+     "sub": "sub20",
+     "n": 1,
+     "t": 1000006117.0,
+     "in_chars": 40000,
+     "out_chars": 75000,
+     "last_in_chars": 40000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000006103.5,
+     "last_out_t": 1000006117.0
+    },
+    "git sub21": {
+     "cmd": "git",
+     "sub": "sub21",
+     "n": 1,
+     "t": 1000006134.0,
+     "in_chars": 300000,
+     "out_chars": 1500000,
+     "last_in_chars": 300000,
+     "last_out_chars": 1500000,
+     "last_in_t": 1000006128.5,
+     "last_out_t": 1000006134.0
+    },
+    "git sub41": {
+     "cmd": "git",
+     "sub": "sub41",
+     "n": 2,
+     "t": 1000006204.0,
+     "in_chars": 1280000,
+     "out_chars": 80000,
+     "last_in_chars": 640000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000006184.0,
+     "last_out_t": 1000006204.0
+    },
+    "git branch": {
+     "cmd": "git",
+     "sub": "branch",
+     "n": 4,
+     "t": 1000006284.0,
+     "in_chars": 300000,
+     "out_chars": 160000,
+     "last_in_chars": 75000,
+     "last_out_chars": 40000,
+     "last_in_t": 1000006281.0,
+     "last_out_t": 1000006284.0
+    },
+    "git sub42": {
+     "cmd": "git",
+     "sub": "sub42",
+     "n": 1,
+     "t": 1000006267.5,
+     "in_chars": 12000,
+     "out_chars": 12000,
+     "last_in_chars": 12000,
+     "last_out_chars": 12000,
+     "last_in_t": 1000006254.0,
+     "last_out_t": 1000006267.5
+    },
+    "git sub43": {
+     "cmd": "git",
+     "sub": "sub43",
+     "n": 1,
+     "t": 1000006284.0,
+     "in_chars": 12000,
+     "out_chars": 4000000,
+     "last_in_chars": 12000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000006281.0,
+     "last_out_t": 1000006284.0
+    },
+    "git sub44": {
+     "cmd": "git",
+     "sub": "sub44",
+     "n": 1,
+     "t": 1000006284.0,
+     "in_chars": 4000000,
+     "out_chars": 4000000,
+     "last_in_chars": 4000000,
+     "last_out_chars": 4000000,
+     "last_in_t": 1000006281.0,
+     "last_out_t": 1000006284.0
+    },
+    "cmd46": {
+     "cmd": "cmd46",
+     "sub": null,
+     "n": 8,
+     "t": 1000006644.0,
+     "in_chars": 2400000,
+     "out_chars": 600000,
+     "last_in_chars": 300000,
+     "last_out_chars": 75000,
+     "last_in_t": 1000006615.5,
+     "last_out_t": 1000006644.0
+    }
+   }
+  },
+  {
+   "id": "a0000000000000008",
+   "harness": "",
+   "name": null,
+   "parent": "00000000-0000-4000-8000-000000000006",
+   "type": "web-fetch",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000000861.0,
+   "ended": null,
+   "state": "idle",
+   "since": 1000011299.5,
+   "open": false,
+   "last": {
+    "tool": "WebFetch",
+    "op": "fetch",
+    "path": null,
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000000877.5
+   },
+   "files": {},
+   "commands": {}
+  },
+  {
+   "id": "a0000000000000009",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "00000000-0000-4000-8000-000000000001",
+   "type": "web-fetch",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000004590.0,
+   "ended": null,
+   "state": "idle",
+   "since": 1000011197.5,
+   "open": false,
+   "last": {
+    "tool": "WebFetch",
+    "op": "fetch",
+    "path": null,
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000004598.0
+   },
+   "files": {},
+   "commands": {}
+  },
+  {
+   "id": "a000000000000000a",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "00000000-0000-4000-8000-000000000007",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000005643.5,
+   "ended": null,
+   "state": "idle",
+   "since": 1000011205.5,
+   "open": false,
+   "last": {
+    "tool": "Write",
+    "op": "write",
+    "path": "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f257.html",
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000005810.5
+   },
+   "files": {
+    "D:\\d1\\d2\\d5\\d6\\d7\\d369\\f370.html": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005693.5,
+     "chars": 1500,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d262\\f263.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005699.0,
+     "chars": 40,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d6\\d7\\d188\\f257.html": {
+     "read": 1,
+     "edit": 0,
+     "write": 1,
+     "t": 1000005810.5,
+     "chars": 120,
+     "last_op": "write"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d17\\f371.txt": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000005753.5,
+     "chars": 640,
+     "last_op": "read"
+    }
+   },
+   "commands": {
+    "git log": {
+     "cmd": "git",
+     "sub": "log",
+     "n": 3,
+     "t": 1000005805.0,
+     "in_chars": 4500,
+     "out_chars": 12000,
+     "last_in_chars": 1500,
+     "last_out_chars": 4000,
+     "last_in_t": 1000005755.0,
+     "last_out_t": 1000005805.0
+    },
+    "python": {
+     "cmd": "python",
+     "sub": null,
+     "n": 2,
+     "t": 1000005733.5,
+     "in_chars": 24,
+     "out_chars": 1280,
+     "last_in_chars": 12,
+     "last_out_chars": 640,
+     "last_in_t": 1000005702.0,
+     "last_out_t": 1000005733.5
+    }
+   }
+  },
+  {
+   "id": "a000000000000000b",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "00000000-0000-4000-8000-000000000007",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000006062.0,
+   "ended": null,
+   "state": "idle",
+   "since": 1000011255.5,
+   "open": false,
+   "last": {
+    "tool": "Write",
+    "op": "write",
+    "path": "D:\\d1\\d2\\d3\\f270.md",
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000007276.0
+   },
+   "files": {
+    "D:\\d1\\d2\\d3\\f354.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006065.0,
+     "chars": 4000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f372.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006066.5,
+     "chars": 40,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f362.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006072.0,
+     "chars": 12,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f373": {
+     "read": 2,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006287.0,
+     "chars": 120,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f374": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006439.5,
+     "chars": 300,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f375.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000006915.0,
+     "chars": 640,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f376.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007031.0,
+     "chars": 300,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d377\\d378\\d379\\d380\\f381.jpg": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007114.5,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d377\\d378\\d379\\f382.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007116.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d377\\d378\\d383\\d380\\f384.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007136.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d377\\d378\\d383\\f385.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007186.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d386\\d387\\d388\\f389.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007227.5,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d17\\f390.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007233.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d5\\d377\\d378\\d391\\d392\\f393.png": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007236.0,
+     "chars": 0,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f394.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000007256.0,
+     "chars": 75,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f270.md": {
+     "read": 0,
+     "edit": 0,
+     "write": 1,
+     "t": 1000007276.0,
+     "chars": 75,
+     "last_op": "write"
+    }
+   },
+   "commands": {
+    "git sub20": {
+     "cmd": "git",
+     "sub": "sub20",
+     "n": 1,
+     "t": 1000006117.0,
+     "in_chars": 4000,
+     "out_chars": 300,
+     "last_in_chars": 4000,
+     "last_out_chars": 300,
+     "last_in_t": 1000006103.5,
+     "last_out_t": 1000006117.0
+    },
+    "git log": {
+     "cmd": "git",
+     "sub": "log",
+     "n": 8,
+     "t": 1000006907.0,
+     "in_chars": 600,
+     "out_chars": 96,
+     "last_in_chars": 75,
+     "last_out_chars": 12,
+     "last_in_t": 1000006904.0,
+     "last_out_t": 1000006907.0
+    },
+    "cmd47 sub37": {
+     "cmd": "cmd47",
+     "sub": "sub37",
+     "n": 1,
+     "t": 1000006123.0,
+     "in_chars": 120,
+     "out_chars": 640,
+     "last_in_chars": 120,
+     "last_out_chars": 640,
+     "last_in_t": 1000006120.0,
+     "last_out_t": 1000006123.0
+    },
+    "git sub21": {
+     "cmd": "git",
+     "sub": "sub21",
+     "n": 1,
+     "t": 1000006134.0,
+     "in_chars": 4000,
+     "out_chars": 1500,
+     "last_in_chars": 4000,
+     "last_out_chars": 1500,
+     "last_in_t": 1000006128.5,
+     "last_out_t": 1000006134.0
+    },
+    "git sub41": {
+     "cmd": "git",
+     "sub": "sub41",
+     "n": 2,
+     "t": 1000006204.0,
+     "in_chars": 8000,
+     "out_chars": 1280,
+     "last_in_chars": 4000,
+     "last_out_chars": 640,
+     "last_in_t": 1000006184.0,
+     "last_out_t": 1000006204.0
+    },
+    "git branch": {
+     "cmd": "git",
+     "sub": "branch",
+     "n": 4,
+     "t": 1000006284.0,
+     "in_chars": 480,
+     "out_chars": 160,
+     "last_in_chars": 120,
+     "last_out_chars": 40,
+     "last_in_t": 1000006281.0,
+     "last_out_t": 1000006284.0
+    },
+    "python -c (inline)": {
+     "cmd": "python",
+     "sub": "-c (inline)",
+     "n": 7,
+     "t": 1000006999.5,
+     "in_chars": 4480,
+     "out_chars": 840,
+     "last_in_chars": 640,
+     "last_out_chars": 120,
+     "last_in_t": 1000006998.0,
+     "last_out_t": 1000006999.5
+    },
+    "git show": {
+     "cmd": "git",
+     "sub": "show",
+     "n": 1,
+     "t": 1000006267.5,
+     "in_chars": 640,
+     "out_chars": 1500,
+     "last_in_chars": 640,
+     "last_out_chars": 1500,
+     "last_in_t": 1000006254.0,
+     "last_out_t": 1000006267.5
+    },
+    "git sub42": {
+     "cmd": "git",
+     "sub": "sub42",
+     "n": 1,
+     "t": 1000006267.5,
+     "in_chars": 40,
+     "out_chars": 40,
+     "last_in_chars": 40,
+     "last_out_chars": 40,
+     "last_in_t": 1000006254.0,
+     "last_out_t": 1000006267.5
+    },
+    "git sub43": {
+     "cmd": "git",
+     "sub": "sub43",
+     "n": 1,
+     "t": 1000006284.0,
+     "in_chars": 12,
+     "out_chars": 12,
+     "last_in_chars": 12,
+     "last_out_chars": 12,
+     "last_in_t": 1000006281.0,
+     "last_out_t": 1000006284.0
+    },
+    "git sub44": {
+     "cmd": "git",
+     "sub": "sub44",
+     "n": 1,
+     "t": 1000006284.0,
+     "in_chars": 75,
+     "out_chars": 120,
+     "last_in_chars": 75,
+     "last_out_chars": 120,
+     "last_in_t": 1000006281.0,
+     "last_out_t": 1000006284.0
+    },
+    "python": {
+     "cmd": "python",
+     "sub": null,
+     "n": 11,
+     "t": 1000007226.0,
+     "in_chars": 16500,
+     "out_chars": 825,
+     "last_in_chars": 1500,
+     "last_out_chars": 75,
+     "last_in_t": 1000007206.0,
+     "last_out_t": 1000007226.0
+    },
+    "curl": {
+     "cmd": "curl",
+     "sub": null,
+     "n": 20,
+     "t": 1000007067.0,
+     "in_chars": 12800,
+     "out_chars": 30000,
+     "last_in_chars": 640,
+     "last_out_chars": 1500,
+     "last_in_t": 1000007059.0,
+     "last_out_t": 1000007067.0
+    },
+    "cmd39": {
+     "cmd": "cmd39",
+     "sub": null,
+     "n": 2,
+     "t": 1000006434.0,
+     "in_chars": 24,
+     "out_chars": 150,
+     "last_in_chars": 12,
+     "last_out_chars": 75,
+     "last_in_t": 1000006427.0,
+     "last_out_t": 1000006434.0
+    },
+    "cmd40.py": {
+     "cmd": "cmd40.py",
+     "sub": null,
+     "n": 2,
+     "t": 1000006611.0,
+     "in_chars": 24,
+     "out_chars": 150,
+     "last_in_chars": 12,
+     "last_out_chars": 75,
+     "last_in_t": 1000006553.0,
+     "last_out_t": 1000006611.0
+    },
+    "cmd40.py sub28": {
+     "cmd": "cmd40.py",
+     "sub": "sub28",
+     "n": 1,
+     "t": 1000006539.5,
+     "in_chars": 75,
+     "out_chars": 40,
+     "last_in_chars": 75,
+     "last_out_chars": 40,
+     "last_in_t": 1000006489.5,
+     "last_out_t": 1000006539.5
+    },
+    "cmd40.py sub29": {
+     "cmd": "cmd40.py",
+     "sub": "sub29",
+     "n": 1,
+     "t": 1000006539.5,
+     "in_chars": 75,
+     "out_chars": 75,
+     "last_in_chars": 75,
+     "last_out_chars": 75,
+     "last_in_t": 1000006489.5,
+     "last_out_t": 1000006539.5
+    },
+    "cmd40.py sub30": {
+     "cmd": "cmd40.py",
+     "sub": "sub30",
+     "n": 2,
+     "t": 1000006611.0,
+     "in_chars": 600,
+     "out_chars": 24,
+     "last_in_chars": 300,
+     "last_out_chars": 12,
+     "last_in_t": 1000006553.0,
+     "last_out_t": 1000006611.0
+    },
+    "cmd40.py sub31": {
+     "cmd": "cmd40.py",
+     "sub": "sub31",
+     "n": 2,
+     "t": 1000006638.5,
+     "in_chars": 3000,
+     "out_chars": 150,
+     "last_in_chars": 1500,
+     "last_out_chars": 75,
+     "last_in_t": 1000006635.5,
+     "last_out_t": 1000006638.5
+    },
+    "cmd40.py sub32": {
+     "cmd": "cmd40.py",
+     "sub": "sub32",
+     "n": 1,
+     "t": 1000006638.5,
+     "in_chars": 4000,
+     "out_chars": 300,
+     "last_in_chars": 4000,
+     "last_out_chars": 300,
+     "last_in_t": 1000006635.5,
+     "last_out_t": 1000006638.5
+    },
+    "cmd40.py sub33": {
+     "cmd": "cmd40.py",
+     "sub": "sub33",
+     "n": 1,
+     "t": 1000006638.5,
+     "in_chars": 1500,
+     "out_chars": 4000,
+     "last_in_chars": 1500,
+     "last_out_chars": 4000,
+     "last_in_t": 1000006635.5,
+     "last_out_t": 1000006638.5
+    },
+    "cmd45.py sub39": {
+     "cmd": "cmd45.py",
+     "sub": "sub39",
+     "n": 1,
+     "t": 1000006752.5,
+     "in_chars": 300,
+     "out_chars": 12,
+     "last_in_chars": 300,
+     "last_out_chars": 12,
+     "last_in_t": 1000006683.0,
+     "last_out_t": 1000006752.5
+    },
+    "cmd45.py sub40": {
+     "cmd": "cmd45.py",
+     "sub": "sub40",
+     "n": 1,
+     "t": 1000006752.5,
+     "in_chars": 12,
+     "out_chars": 40,
+     "last_in_chars": 12,
+     "last_out_chars": 40,
+     "last_in_t": 1000006683.0,
+     "last_out_t": 1000006752.5
+    },
+    "cmd46": {
+     "cmd": "cmd46",
+     "sub": null,
+     "n": 8,
+     "t": 1000006644.0,
+     "in_chars": 2400,
+     "out_chars": 12000,
+     "last_in_chars": 300,
+     "last_out_chars": 1500,
+     "last_in_t": 1000006615.5,
+     "last_out_t": 1000006644.0
+    }
+   }
+  },
+  {
+   "id": "a000000000000000c",
+   "harness": "",
+   "name": null,
+   "parent": "a000000000000000b",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000006292.5,
+   "ended": 1000006877.0,
+   "state": "ended",
+   "since": 1000011255.5,
+   "open": false,
+   "last": {
+    "tool": "WebFetch",
+    "op": "fetch",
+    "path": null,
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000006792.5
+   },
+   "files": {},
+   "commands": {
+    "curl": {
+     "cmd": "curl",
+     "sub": null,
+     "n": 5,
+     "t": 1000006612.5,
+     "in_chars": 3200,
+     "out_chars": 600,
+     "last_in_chars": 640,
+     "last_out_chars": 120,
+     "last_in_t": 1000006561.0,
+     "last_out_t": 1000006612.5
+    },
+    "python -c (inline)": {
+     "cmd": "python",
+     "sub": "-c (inline)",
+     "n": 3,
+     "t": 1000006421.5,
+     "in_chars": 1920,
+     "out_chars": 225,
+     "last_in_chars": 640,
+     "last_out_chars": 75,
+     "last_in_t": 1000006368.5,
+     "last_out_t": 1000006421.5
+    },
+    "python": {
+     "cmd": "python",
+     "sub": null,
+     "n": 5,
+     "t": 1000006784.0,
+     "in_chars": 375,
+     "out_chars": 200,
+     "last_in_chars": 75,
+     "last_out_chars": 40,
+     "last_in_t": 1000006739.0,
+     "last_out_t": 1000006784.0
+    }
+   }
+  },
+  {
+   "id": "a000000000000000d",
+   "harness": "",
+   "name": null,
+   "parent": "a000000000000000b",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000006300.5,
+   "ended": null,
+   "state": "idle",
+   "since": 1000011261.0,
+   "open": false,
+   "last": {
+    "tool": "Bash",
+    "op": "run",
+    "path": null,
+    "cmd": "cmd46",
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000006615.5
+   },
+   "files": {},
+   "commands": {
+    "curl": {
+     "cmd": "curl",
+     "sub": null,
+     "n": 2,
+     "t": 1000006418.5,
+     "in_chars": 600,
+     "out_chars": 600,
+     "last_in_chars": 300,
+     "last_out_chars": 300,
+     "last_in_t": 1000006348.5,
+     "last_out_t": 1000006418.5
+    },
+    "cmd39": {
+     "cmd": "cmd39",
+     "sub": null,
+     "n": 1,
+     "t": 1000006418.5,
+     "in_chars": 120,
+     "out_chars": 40,
+     "last_in_chars": 120,
+     "last_out_chars": 40,
+     "last_in_t": 1000006348.5,
+     "last_out_t": 1000006418.5
+    },
+    "cmd46": {
+     "cmd": "cmd46",
+     "sub": null,
+     "n": 8,
+     "t": 1000006644.0,
+     "in_chars": 2400,
+     "out_chars": 2400,
+     "last_in_chars": 300,
+     "last_out_chars": 300,
+     "last_in_t": 1000006615.5,
+     "last_out_t": 1000006644.0
+    }
+   }
+  },
+  {
+   "id": "a000000000000000e",
+   "harness": "",
+   "name": null,
+   "parent": "a000000000000000b",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000006320.5,
+   "ended": 1000006736.0,
+   "state": "ended",
+   "since": 1000011255.5,
+   "open": false,
+   "last": {
+    "tool": "WebSearch",
+    "op": "fetch",
+    "path": null,
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000006657.5
+   },
+   "files": {},
+   "commands": {
+    "cmd39": {
+     "cmd": "cmd39",
+     "sub": null,
+     "n": 1,
+     "t": 1000006434.0,
+     "in_chars": 120,
+     "out_chars": 640,
+     "last_in_chars": 120,
+     "last_out_chars": 640,
+     "last_in_t": 1000006427.0,
+     "last_out_t": 1000006434.0
+    },
+    "curl": {
+     "cmd": "curl",
+     "sub": null,
+     "n": 3,
+     "t": 1000006539.5,
+     "in_chars": 225,
+     "out_chars": 1920,
+     "last_in_chars": 75,
+     "last_out_chars": 640,
+     "last_in_t": 1000006489.5,
+     "last_out_t": 1000006539.5
+    },
+    "cmd40.py": {
+     "cmd": "cmd40.py",
+     "sub": null,
+     "n": 2,
+     "t": 1000006611.0,
+     "in_chars": 150,
+     "out_chars": 1280,
+     "last_in_chars": 75,
+     "last_out_chars": 640,
+     "last_in_t": 1000006553.0,
+     "last_out_t": 1000006611.0
+    },
+    "cmd40.py sub28": {
+     "cmd": "cmd40.py",
+     "sub": "sub28",
+     "n": 1,
+     "t": 1000006539.5,
+     "in_chars": 640,
+     "out_chars": 1500,
+     "last_in_chars": 640,
+     "last_out_chars": 1500,
+     "last_in_t": 1000006489.5,
+     "last_out_t": 1000006539.5
+    },
+    "cmd40.py sub29": {
+     "cmd": "cmd40.py",
+     "sub": "sub29",
+     "n": 1,
+     "t": 1000006539.5,
+     "in_chars": 120,
+     "out_chars": 1500,
+     "last_in_chars": 120,
+     "last_out_chars": 1500,
+     "last_in_t": 1000006489.5,
+     "last_out_t": 1000006539.5
+    },
+    "cmd40.py sub30": {
+     "cmd": "cmd40.py",
+     "sub": "sub30",
+     "n": 2,
+     "t": 1000006611.0,
+     "in_chars": 600,
+     "out_chars": 80,
+     "last_in_chars": 300,
+     "last_out_chars": 40,
+     "last_in_t": 1000006553.0,
+     "last_out_t": 1000006611.0
+    },
+    "cmd40.py sub31": {
+     "cmd": "cmd40.py",
+     "sub": "sub31",
+     "n": 2,
+     "t": 1000006638.5,
+     "in_chars": 240,
+     "out_chars": 240,
+     "last_in_chars": 120,
+     "last_out_chars": 120,
+     "last_in_t": 1000006635.5,
+     "last_out_t": 1000006638.5
+    },
+    "cmd40.py sub32": {
+     "cmd": "cmd40.py",
+     "sub": "sub32",
+     "n": 1,
+     "t": 1000006638.5,
+     "in_chars": 12,
+     "out_chars": 4000,
+     "last_in_chars": 12,
+     "last_out_chars": 4000,
+     "last_in_t": 1000006635.5,
+     "last_out_t": 1000006638.5
+    },
+    "cmd40.py sub33": {
+     "cmd": "cmd40.py",
+     "sub": "sub33",
+     "n": 1,
+     "t": 1000006638.5,
+     "in_chars": 300,
+     "out_chars": 300,
+     "last_in_chars": 300,
+     "last_out_chars": 300,
+     "last_in_t": 1000006635.5,
+     "last_out_t": 1000006638.5
+    }
+   }
+  },
+  {
+   "id": "a000000000000000f",
+   "harness": "",
+   "name": null,
+   "parent": "a000000000000000b",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000006328.5,
+   "ended": 1000006855.5,
+   "state": "ended",
+   "since": 1000011255.5,
+   "open": false,
+   "last": {
+    "tool": "WebFetch",
+    "op": "fetch",
+    "path": null,
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000006686.0
+   },
+   "files": {},
+   "commands": {}
+  },
+  {
+   "id": "a0000000000000010",
+   "harness": "",
+   "name": null,
+   "parent": "a000000000000000b",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000006428.5,
+   "ended": 1000006869.0,
+   "state": "ended",
+   "since": 1000011255.5,
+   "open": false,
+   "last": {
+    "tool": "Bash",
+    "op": "run",
+    "path": null,
+    "cmd": "curl",
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000006789.5
+   },
+   "files": {},
+   "commands": {
+    "curl": {
+     "cmd": "curl",
+     "sub": null,
+     "n": 4,
+     "t": 1000006824.0,
+     "in_chars": 160,
+     "out_chars": 480,
+     "last_in_chars": 40,
+     "last_out_chars": 120,
+     "last_in_t": 1000006789.5,
+     "last_out_t": 1000006824.0
+    },
+    "cmd45.py sub39": {
+     "cmd": "cmd45.py",
+     "sub": "sub39",
+     "n": 1,
+     "t": 1000006752.5,
+     "in_chars": 75,
+     "out_chars": 40,
+     "last_in_chars": 75,
+     "last_out_chars": 40,
+     "last_in_t": 1000006683.0,
+     "last_out_t": 1000006752.5
+    },
+    "cmd45.py sub40": {
+     "cmd": "cmd45.py",
+     "sub": "sub40",
+     "n": 1,
+     "t": 1000006752.5,
+     "in_chars": 4000,
+     "out_chars": 640,
+     "last_in_chars": 4000,
+     "last_out_chars": 640,
+     "last_in_t": 1000006683.0,
+     "last_out_t": 1000006752.5
+    },
+    "python": {
+     "cmd": "python",
+     "sub": null,
+     "n": 1,
+     "t": 1000006824.0,
+     "in_chars": 300,
+     "out_chars": 4000,
+     "last_in_chars": 300,
+     "last_out_chars": 4000,
+     "last_in_t": 1000006789.5,
+     "last_out_t": 1000006824.0
+    }
+   }
+  },
+  {
+   "id": "a0000000000000011",
+   "harness": "",
+   "name": null,
+   "parent": "a000000000000000b",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000006923.0,
+   "ended": 1000007106.5,
+   "state": "ended",
+   "since": 1000011292.5,
+   "open": false,
+   "last": {
+    "tool": "WebFetch",
+    "op": "fetch",
+    "path": null,
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000007039.0
+   },
+   "files": {},
+   "commands": {
+    "curl": {
+     "cmd": "curl",
+     "sub": null,
+     "n": 1,
+     "t": 1000006981.5,
+     "in_chars": 75,
+     "out_chars": 300,
+     "last_in_chars": 75,
+     "last_out_chars": 300,
+     "last_in_t": 1000006950.0,
+     "last_out_t": 1000006981.5
+    }
+   }
+  },
+  {
+   "id": "a0000000000000012",
+   "harness": "",
+   "name": null,
+   "parent": "a000000000000000b",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000006936.5,
+   "ended": 1000007098.5,
+   "state": "ended",
+   "since": 1000011292.5,
+   "open": false,
+   "last": {
+    "tool": "Bash",
+    "op": "run",
+    "path": null,
+    "cmd": "curl",
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000006998.0
+   },
+   "files": {},
+   "commands": {
+    "curl": {
+     "cmd": "curl",
+     "sub": null,
+     "n": 4,
+     "t": 1000006999.5,
+     "in_chars": 160,
+     "out_chars": 48,
+     "last_in_chars": 40,
+     "last_out_chars": 12,
+     "last_in_t": 1000006998.0,
+     "last_out_t": 1000006999.5
+    },
+    "python -c (inline)": {
+     "cmd": "python",
+     "sub": "-c (inline)",
+     "n": 2,
+     "t": 1000006999.5,
+     "in_chars": 1280,
+     "out_chars": 240,
+     "last_in_chars": 640,
+     "last_out_chars": 120,
+     "last_in_t": 1000006998.0,
+     "last_out_t": 1000006999.5
+    }
+   }
+  },
+  {
+   "id": "a0000000000000013",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "00000000-0000-4000-8000-000000000007",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000008060.0,
+   "ended": 1000009154.5,
+   "state": "ended",
+   "since": 1000009154.5,
+   "open": false,
+   "last": {
+    "tool": "Edit",
+    "op": "edit",
+    "path": "D:\\d1\\d2\\d3\\f295.md",
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000009146.5
+   },
+   "files": {
+    "D:\\d1\\d2\\d3\\f296.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008080.0,
+     "chars": 4000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f295.md": {
+     "read": 1,
+     "edit": 1,
+     "write": 0,
+     "t": 1000009146.5,
+     "chars": 1500,
+     "last_op": "edit"
+    },
+    "D:\\d1\\d2\\d3\\f354.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008088.0,
+     "chars": 75,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f355.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008104.5,
+     "chars": 75,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d20\\f356": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008112.5,
+     "chars": 4000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d357\\d113\\f358.md": {
+     "read": 2,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008123.5,
+     "chars": 120,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d357\\d113\\f359.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008120.5,
+     "chars": 4000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f360.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008126.5,
+     "chars": 300,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f361.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008128.0,
+     "chars": 4000,
+     "last_op": "read"
+    },
+    "D:\\d1\\d2\\d3\\f362.md": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008178.0,
+     "chars": 1500,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d11\\d12\\d13\\d14\\d15\\d178\\d17\\f363.md": {
+     "read": 2,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008724.0,
+     "chars": 75,
+     "last_op": "read"
+    },
+    "C:\\d10\\d1\\d364\\d365\\d366\\d178\\d367\\f368.txt": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008455.0,
+     "chars": 12,
+     "last_op": "read"
+    }
+   },
+   "commands": {
+    "cmd47 sub16": {
+     "cmd": "cmd47",
+     "sub": "sub16",
+     "n": 1,
+     "t": 1000008097.5,
+     "in_chars": 300,
+     "out_chars": 640,
+     "last_in_chars": 300,
+     "last_out_chars": 640,
+     "last_in_t": 1000008096.0,
+     "last_out_t": 1000008097.5
+    },
+    "git sub36": {
+     "cmd": "git",
+     "sub": "sub36",
+     "n": 1,
+     "t": 1000008259.5,
+     "in_chars": 40,
+     "out_chars": 300,
+     "last_in_chars": 40,
+     "last_out_chars": 300,
+     "last_in_t": 1000008209.5,
+     "last_out_t": 1000008259.5
+    },
+    "python -c (inline)": {
+     "cmd": "python",
+     "sub": "-c (inline)",
+     "n": 7,
+     "t": 1000009068.5,
+     "in_chars": 2100,
+     "out_chars": 525,
+     "last_in_chars": 300,
+     "last_out_chars": 75,
+     "last_in_t": 1000009018.5,
+     "last_out_t": 1000009068.5
+    },
+    "cmd47 sub37": {
+     "cmd": "cmd47",
+     "sub": "sub37",
+     "n": 2,
+     "t": 1000008372.0,
+     "in_chars": 24,
+     "out_chars": 600,
+     "last_in_chars": 12,
+     "last_out_chars": 300,
+     "last_in_t": 1000008370.5,
+     "last_out_t": 1000008372.0
+    },
+    "cmd42": {
+     "cmd": "cmd42",
+     "sub": null,
+     "n": 1,
+     "t": 1000008598.0,
+     "in_chars": 12,
+     "out_chars": 12,
+     "last_in_chars": 12,
+     "last_out_chars": 12,
+     "last_in_t": 1000008385.5,
+     "last_out_t": 1000008598.0
+    },
+    "cmd43": {
+     "cmd": "cmd43",
+     "sub": null,
+     "n": 1,
+     "t": 1000008598.0,
+     "in_chars": 640,
+     "out_chars": 640,
+     "last_in_chars": 640,
+     "last_out_chars": 640,
+     "last_in_t": 1000008385.5,
+     "last_out_t": 1000008598.0
+    },
+    "cmd44.py sub38": {
+     "cmd": "cmd44.py",
+     "sub": "sub38",
+     "n": 1,
+     "t": 1000008598.0,
+     "in_chars": 300,
+     "out_chars": 300,
+     "last_in_chars": 300,
+     "last_out_chars": 300,
+     "last_in_t": 1000008385.5,
+     "last_out_t": 1000008598.0
+    },
+    "git log": {
+     "cmd": "git",
+     "sub": "log",
+     "n": 4,
+     "t": 1000008916.5,
+     "in_chars": 480,
+     "out_chars": 16000,
+     "last_in_chars": 120,
+     "last_out_chars": 4000,
+     "last_in_t": 1000008915.0,
+     "last_out_t": 1000008916.5
+    },
+    "git show": {
+     "cmd": "git",
+     "sub": "show",
+     "n": 1,
+     "t": 1000008605.0,
+     "in_chars": 4000,
+     "out_chars": 300,
+     "last_in_chars": 4000,
+     "last_out_chars": 300,
+     "last_in_t": 1000008603.5,
+     "last_out_t": 1000008605.0
+    },
+    "gh sub34": {
+     "cmd": "gh",
+     "sub": "sub34",
+     "n": 60,
+     "t": 1000009096.5,
+     "in_chars": 240000,
+     "out_chars": 240000,
+     "last_in_chars": 4000,
+     "last_out_chars": 4000,
+     "last_in_t": 1000009076.5,
+     "last_out_t": 1000009096.5
+    },
+    "cmd41": {
+     "cmd": "cmd41",
+     "sub": null,
+     "n": 29,
+     "t": 1000009096.5,
+     "in_chars": 18560,
+     "out_chars": 43500,
+     "last_in_chars": 640,
+     "last_out_chars": 1500,
+     "last_in_t": 1000009076.5,
+     "last_out_t": 1000009096.5
+    },
+    "git diff": {
+     "cmd": "git",
+     "sub": "diff",
+     "n": 1,
+     "t": 1000008904.0,
+     "in_chars": 120,
+     "out_chars": 640,
+     "last_in_chars": 120,
+     "last_out_chars": 640,
+     "last_in_t": 1000008864.0,
+     "last_out_t": 1000008904.0
+    },
+    "gh sub35": {
+     "cmd": "gh",
+     "sub": "sub35",
+     "n": 1,
+     "t": 1000008354.0,
+     "in_chars": 12,
+     "out_chars": 12,
+     "last_in_chars": 12,
+     "last_out_chars": 12,
+     "last_in_t": 1000008296.0,
+     "last_out_t": 1000008354.0
+    },
+    "gh sub16": {
+     "cmd": "gh",
+     "sub": "sub16",
+     "n": 10,
+     "t": 1000008421.5,
+     "in_chars": 120,
+     "out_chars": 400,
+     "last_in_chars": 12,
+     "last_out_chars": 40,
+     "last_in_t": 1000008417.0,
+     "last_out_t": 1000008421.5
+    }
+   }
+  },
+  {
+   "id": "a0000000000000014",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "a0000000000000013",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000008273.0,
+   "ended": 1000008713.0,
+   "state": "ended",
+   "since": 1000008713.0,
+   "open": false,
+   "last": {
+    "tool": "Bash",
+    "op": "run",
+    "path": null,
+    "cmd": "gh",
+    "sub": "sub34",
+    "call": "toolu_x",
+    "t": 1000008528.0
+   },
+   "files": {},
+   "commands": {
+    "gh sub34": {
+     "cmd": "gh",
+     "sub": "sub34",
+     "n": 12,
+     "t": 1000008548.0,
+     "in_chars": 3600,
+     "out_chars": 3600,
+     "last_in_chars": 300,
+     "last_out_chars": 300,
+     "last_in_t": 1000008528.0,
+     "last_out_t": 1000008548.0
+    },
+    "cmd41": {
+     "cmd": "cmd41",
+     "sub": null,
+     "n": 7,
+     "t": 1000008548.0,
+     "in_chars": 525,
+     "out_chars": 4480,
+     "last_in_chars": 75,
+     "last_out_chars": 640,
+     "last_in_t": 1000008528.0,
+     "last_out_t": 1000008548.0
+    },
+    "gh sub16": {
+     "cmd": "gh",
+     "sub": "sub16",
+     "n": 1,
+     "t": 1000008421.5,
+     "in_chars": 40,
+     "out_chars": 40,
+     "last_in_chars": 40,
+     "last_out_chars": 40,
+     "last_in_t": 1000008417.0,
+     "last_out_t": 1000008421.5
+    }
+   }
+  },
+  {
+   "id": "a0000000000000015",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "a0000000000000013",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000008276.0,
+   "ended": 1000008636.5,
+   "state": "ended",
+   "since": 1000008636.5,
+   "open": false,
+   "last": {
+    "tool": "Bash",
+    "op": "run",
+    "path": null,
+    "cmd": "gh",
+    "sub": "sub34",
+    "call": "toolu_x",
+    "t": 1000008427.0
+   },
+   "files": {},
+   "commands": {
+    "gh sub34": {
+     "cmd": "gh",
+     "sub": "sub34",
+     "n": 10,
+     "t": 1000008520.0,
+     "in_chars": 400,
+     "out_chars": 15000,
+     "last_in_chars": 40,
+     "last_out_chars": 1500,
+     "last_in_t": 1000008427.0,
+     "last_out_t": 1000008520.0
+    },
+    "gh sub35": {
+     "cmd": "gh",
+     "sub": "sub35",
+     "n": 1,
+     "t": 1000008354.0,
+     "in_chars": 640,
+     "out_chars": 40,
+     "last_in_chars": 640,
+     "last_out_chars": 40,
+     "last_in_t": 1000008296.0,
+     "last_out_t": 1000008354.0
+    },
+    "cmd41": {
+     "cmd": "cmd41",
+     "sub": null,
+     "n": 4,
+     "t": 1000008520.0,
+     "in_chars": 480,
+     "out_chars": 6000,
+     "last_in_chars": 120,
+     "last_out_chars": 1500,
+     "last_in_t": 1000008427.0,
+     "last_out_t": 1000008520.0
+    },
+    "gh sub16": {
+     "cmd": "gh",
+     "sub": "sub16",
+     "n": 3,
+     "t": 1000008420.0,
+     "in_chars": 900,
+     "out_chars": 360,
+     "last_in_chars": 300,
+     "last_out_chars": 120,
+     "last_in_t": 1000008403.5,
+     "last_out_t": 1000008420.0
+    }
+   }
+  },
+  {
+   "id": "a0000000000000016",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "a0000000000000013",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000008346.0,
+   "ended": 1000008681.5,
+   "state": "ended",
+   "since": 1000008681.5,
+   "open": false,
+   "last": {
+    "tool": "WebFetch",
+    "op": "fetch",
+    "path": null,
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000008470.0
+   },
+   "files": {
+    "C:\\d10\\d1\\d364\\d365\\d366\\d178\\d367\\f368.txt": {
+     "read": 1,
+     "edit": 0,
+     "write": 0,
+     "t": 1000008455.0,
+     "chars": 1500,
+     "last_op": "read"
+    }
+   },
+   "commands": {}
+  },
+  {
+   "id": "a0000000000000017",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "a0000000000000013",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000008367.5,
+   "ended": 1000008650.0,
+   "state": "ended",
+   "since": 1000008650.0,
+   "open": false,
+   "last": {
+    "tool": "Bash",
+    "op": "run",
+    "path": null,
+    "cmd": "gh",
+    "sub": "sub34",
+    "call": "toolu_x",
+    "t": 1000008435.0
+   },
+   "files": {},
+   "commands": {
+    "gh sub34": {
+     "cmd": "gh",
+     "sub": "sub34",
+     "n": 18,
+     "t": 1000008468.5,
+     "in_chars": 11520,
+     "out_chars": 27000,
+     "last_in_chars": 640,
+     "last_out_chars": 1500,
+     "last_in_t": 1000008435.0,
+     "last_out_t": 1000008468.5
+    },
+    "cmd41": {
+     "cmd": "cmd41",
+     "sub": null,
+     "n": 8,
+     "t": 1000008468.5,
+     "in_chars": 2400,
+     "out_chars": 32000,
+     "last_in_chars": 300,
+     "last_out_chars": 4000,
+     "last_in_t": 1000008435.0,
+     "last_out_t": 1000008468.5
+    },
+    "gh sub16": {
+     "cmd": "gh",
+     "sub": "sub16",
+     "n": 6,
+     "t": 1000008400.5,
+     "in_chars": 450,
+     "out_chars": 24000,
+     "last_in_chars": 75,
+     "last_out_chars": 4000,
+     "last_in_t": 1000008399.0,
+     "last_out_t": 1000008400.5
+    }
+   }
+  },
+  {
+   "id": "a0000000000000018",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "a0000000000000013",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000008721.0,
+   "ended": 1000008794.0,
+   "state": "ended",
+   "since": 1000008794.0,
+   "open": false,
+   "last": {
+    "tool": "WebSearch",
+    "op": "fetch",
+    "path": null,
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000008774.0
+   },
+   "files": {},
+   "commands": {}
+  },
+  {
+   "id": "a0000000000000019",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "a0000000000000013",
+   "type": "general-purpose",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000008844.0,
+   "ended": 1000008987.0,
+   "state": "ended",
+   "since": 1000008987.0,
+   "open": false,
+   "last": {
+    "tool": "Bash",
+    "op": "run",
+    "path": null,
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000008973.5
+   },
+   "files": {},
+   "commands": {
+    "gh sub34": {
+     "cmd": "gh",
+     "sub": "sub34",
+     "n": 10,
+     "t": 1000008942.0,
+     "in_chars": 40000,
+     "out_chars": 1200,
+     "last_in_chars": 4000,
+     "last_out_chars": 120,
+     "last_in_t": 1000008936.5,
+     "last_out_t": 1000008942.0
+    },
+    "cmd41": {
+     "cmd": "cmd41",
+     "sub": null,
+     "n": 5,
+     "t": 1000008942.0,
+     "in_chars": 200,
+     "out_chars": 60,
+     "last_in_chars": 40,
+     "last_out_chars": 12,
+     "last_in_t": 1000008936.5,
+     "last_out_t": 1000008942.0
+    },
+    "python -c (inline)": {
+     "cmd": "python",
+     "sub": "-c (inline)",
+     "n": 1,
+     "t": 1000008907.0,
+     "in_chars": 300,
+     "out_chars": 300,
+     "last_in_chars": 300,
+     "last_out_chars": 300,
+     "last_in_t": 1000008884.0,
+     "last_out_t": 1000008907.0
+    },
+    "git log": {
+     "cmd": "git",
+     "sub": "log",
+     "n": 1,
+     "t": 1000008916.5,
+     "in_chars": 640,
+     "out_chars": 40,
+     "last_in_chars": 640,
+     "last_out_chars": 40,
+     "last_in_t": 1000008915.0,
+     "last_out_t": 1000008916.5
+    }
+   }
+  },
+  {
+   "id": "a000000000000001a",
+   "harness": "claude-code",
+   "name": null,
+   "parent": "00000000-0000-4000-8000-000000000007",
+   "type": "web-fetch",
+   "desc": "xxxxxxxxxxxxxxxxxxxxxxxxx",
+   "started": 1000009769.0,
+   "ended": 1000009820.5,
+   "state": "ended",
+   "since": 1000009820.5,
+   "open": false,
+   "last": {
+    "tool": "WebFetch",
+    "op": "fetch",
+    "path": null,
+    "cmd": null,
+    "sub": null,
+    "call": "toolu_x",
+    "t": 1000009819.0
+   },
+   "files": {},
+   "commands": {}
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000027",
+   "harness": "claude-code",
+   "name": null,
+   "parent": null,
+   "type": null,
+   "desc": null,
+   "started": 1000010924.5,
+   "ended": 1000010938.0,
+   "state": "ended",
+   "since": 1000010938.0,
+   "open": false,
+   "last": null,
+   "files": {},
+   "commands": {}
+  }
+ ]
+}

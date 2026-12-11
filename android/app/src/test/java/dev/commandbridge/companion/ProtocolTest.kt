@@ -66,10 +66,10 @@ class ProtocolTest {
 
     @Test fun aPairLinkCarriesTheLanAddressBesideTheTunnel() {           // spec 034 AC4
         val both = Protocol.parsePairLink("commandbridge://pair?base=https%3A%2F%2Fa.app" +
-            "&lan=http%3A%2F%2F192.168.1.169%3A8765&code=c")!!
+            "&lan=http%3A%2F%2F192.168.1.42%3A8765&code=c")!!
         assertEquals("https://a.app", both.base)
-        assertEquals("http://192.168.1.169:8765", both.lan)
-        assertEquals("http://192.168.1.169:8765", both.exchangeBase)
+        assertEquals("http://192.168.1.42:8765", both.lan)
+        assertEquals("http://192.168.1.42:8765", both.exchangeBase)
         val lanOnly = Protocol.parsePairLink("commandbridge://pair?lan=http%3A%2F%2F10.0.0.4%3A8765&code=c")!!
         assertNull(lanOnly.base)
         assertEquals("http://10.0.0.4:8765", lanOnly.exchangeBase)
@@ -79,8 +79,8 @@ class ProtocolTest {
     }
 
     @Test fun aLanAddressMustBePrivateHttpWithAPort() {                    // spec 034 AC4
-        for (bad in listOf("http%3A%2F%2F8.8.8.8%3A8765", "https%3A%2F%2F192.168.1.169%3A8765",
-                           "http%3A%2F%2F192.168.1.169", "http%3A%2F%2Fevil.example%3A80",
+        for (bad in listOf("http%3A%2F%2F8.8.8.8%3A8765", "https%3A%2F%2F192.168.1.42%3A8765",
+                           "http%3A%2F%2F192.168.1.42", "http%3A%2F%2Fevil.example%3A80",
                            "http%3A%2F%2F100.101.1.2%3A8765", "http%3A%2F%2F172.32.0.1%3A8765",
                            "http%3A%2F%2F192.168.01.1%3A8765")) {
             assertNull(bad, Protocol.parsePairLink("commandbridge://pair?base=https%3A%2F%2Fa.app&lan=$bad&code=c"))
@@ -90,7 +90,7 @@ class ProtocolTest {
     }
 
     @Test fun homeWhenItAnswersElseTheTunnel() {                          // spec 034 AC5
-        val lan = "http://192.168.1.169:8765"; val tunnel = "https://a.app"
+        val lan = "http://192.168.1.42:8765"; val tunnel = "https://a.app"
         assertEquals(lan to "home", Protocol.choosePath(lan, tunnel, lanAnswered = true))
         assertEquals(tunnel to "tunnel", Protocol.choosePath(lan, tunnel, lanAnswered = false))
         assertEquals(tunnel to "tunnel", Protocol.choosePath(null, tunnel, lanAnswered = false))
@@ -99,8 +99,8 @@ class ProtocolTest {
     }
 
     @Test fun aLanEndpointIsPlainWebSocket() {
-        val e = Protocol.pairedEndpoint("http://192.168.1.169:8765", "KEY")
-        assertEquals("ws://192.168.1.169:8765/ws", e.socketUrl)
+        val e = Protocol.pairedEndpoint("http://192.168.1.42:8765", "KEY")
+        assertEquals("ws://192.168.1.42:8765/ws", e.socketUrl)
     }
 
     @Test fun aPairedEndpointCarriesTheKeyNotAToken() {
@@ -266,7 +266,7 @@ class ProtocolTest {
         assertEquals(false, s.onAck(serverChannel = false).toMap()["capturing"])
     }
 
-    // --- the orb-off-but-listening bug (JJ 2026-10-21; fix A, magnus 2026-10-28) -------------------
+    // --- the orb-off-but-listening bug (JJ; fix A, magnus) -------------------
 
     @Test fun aReconnectAdoptsTheServersChannelInsteadOfReassertingAStaleOne() {
         // A page closed the channel while this socket was down: the broadcast never arrived, so the

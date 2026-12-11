@@ -1,4 +1,4 @@
-"""The page's `played` receipt reaches the AGENT, not just the server (JJ, 2026-09-29).
+"""The page's `played` receipt reaches the AGENT, not just the server (JJ).
 
     "It played." · "And I think the client should have a way of telling you that, right?"
 
@@ -69,7 +69,7 @@ def test_a_played_receipt_is_recorded_for_the_lane_that_spoke_it(state):
 
 
 def test_a_clip_he_cut_off_is_reported_as_cut_with_how_much_he_heard(state):
-    """JJ, 2026-10-05: *"an agent should be aware of whether or not their turn played or not or was
+    """JJ: *"an agent should be aware of whether or not their turn played or not or was
     interrupted by me speaking"*. Stopping a clip fires the same end event as finishing it, so the
     page says HOW it ended, and the agent is told it was cut and how far in."""
     state.lanes.switch("atlas")

@@ -10,13 +10,13 @@ import pytest
 
 from command_bridge import cli, relay, store
 
-TURN = {"id": 22394, "wall": "2026-11-13T16:52:53-05:00", "lane": "magnus",
+TURN = {"id": 22394, "wall": "2001-01-02T01:02:03-05:00", "lane": "magnus",
         "text": "No, let's not bring back   that many agents.\nUm let's bring back Vela's team only."}
 
 
 def test_the_quote_is_his_words_and_time_from_the_turn():
     quote, at = relay.quote_of(TURN)
-    assert at == "16:52:53"
+    assert at == "01:02:03"
     assert quote == "No, let's not bring back that many agents. Um let's bring back Vela's team only."
 
 
@@ -26,8 +26,8 @@ def test_a_turn_without_a_usable_time_quotes_no_time(wall):
 
 
 def test_the_brief_is_the_shape_leads_already_send():
-    assert relay.brief_text("magnus", "16:52:53", "ship it", "merge e419d03") == \
-        "[from magnus] JJ, 16:52:53: 'ship it' merge e419d03"
+    assert relay.brief_text("magnus", "01:02:03", "ship it", "merge e419d03") == \
+        "[from magnus] JJ, 01:02:03: 'ship it' merge e419d03"  # who-when: format
     assert relay.brief_text("magnus", "", "ship it", None) == "[from magnus] JJ: 'ship it'"
 
 
@@ -83,7 +83,7 @@ def test_an_accepted_say_then_the_quoted_brief(rig):
     out = rig.run()
     assert out["relayed"] is True and out["briefed"] is True
     assert rig.said == ["Passed to regulus."]
-    assert rig.briefs == [{"lane": "regulus", "text": "[from magnus] JJ, 16:52:53: 'No, let's not bring back "
+    assert rig.briefs == [{"lane": "regulus", "text": "[from magnus] JJ, 01:02:03: 'No, let's not bring back "  # who-when: format
                                                       "that many agents. Um let's bring back Vela's team only.' "
                                                       "bring your team up"}]
 
@@ -197,8 +197,8 @@ def test_a_real_clock_time_is_taken(rig, at):
 
 
 def test_a_quote_given_by_hand_is_used_as_is(rig):
-    rig.run(turn=None, quote="go  ahead", at="17:32:49", note=None)
-    assert rig.briefs[0]["text"] == "[from magnus] JJ, 17:32:49: 'go ahead'"
+    rig.run(turn=None, quote="go  ahead", at="04:05:06", note=None)
+    assert rig.briefs[0]["text"] == "[from magnus] JJ, 04:05:06: 'go ahead'"  # who-when: format
 
 
 def test_a_brief_that_fails_after_he_was_told_says_so_with_a_remedy(rig):
@@ -207,6 +207,24 @@ def test_a_brief_that_fails_after_he_was_told_says_so_with_a_remedy(rig):
     assert out["briefed"] is False and out["relayed"] is False
     assert out["say"]["spoke"] is True
     assert out["code"] == "no_server" and "brief --lane regulus" in out["remedy"]
+
+
+def test_a_brief_kept_for_a_lane_with_no_agent_is_briefed_never_resent(rig):
+    from command_bridge import deaf
+    rig.brief_result = {"queued": True, "lane": "regulus", "pending": 1, "reader": "none",
+                        **deaf.no_agent_reply("regulus")}
+    out = rig.run()
+    assert out["briefed"] is True and out["reader"] == "none", "the server kept it: it is not lost"
+    assert out["code"] == "no_agent"
+    assert "no agent is running on regulus" in out["error"] and "Don't resend" in out["error"]
+    assert "start an agent on regulus" in out["remedy"] and "brief --lane" not in out["remedy"]
+    assert len(rig.briefs) == 1
+
+
+def test_a_brief_a_running_agent_will_read_passes_its_reader_through(rig):
+    rig.brief_result = {"queued": True, "lane": "regulus", "pending": 1, "reader": "running"}
+    out = rig.run()
+    assert out["briefed"] is True and out["reader"] == "running" and "error" not in out
 
 
 def test_the_parser_takes_the_relay(monkeypatch):

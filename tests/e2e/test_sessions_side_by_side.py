@@ -154,7 +154,7 @@ def test_sessions_side_by_side_through_the_cli(bridge, page):
     switched = _cli(bridge, "session", "tinkerers")
     assert switched["active"] == "tinkerers", switched
 
-    # FR6 as JJ ruled it live, 2026-10-21 14:33: *"I think the watch should not resolve if I am moving
+    # FR6 as JJ ruled it live: *"I think the watch should not resolve if I am moving
     # away or into a session that an agent is not on. Or at all, even."* A switch wakes NO watch.
     time.sleep(QUIET_S)
     for w, s in ((w_main, MAIN), (w_tink, "tinkerers"), (w_third, "third")):

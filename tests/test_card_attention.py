@@ -1,6 +1,6 @@
 """A card shows when JJ has not given that agent his attention in a while.
 
-JJ, 2026-09-22 (dev.jsonl turns 6353-6356): *"within the agent cards there should be some indicator ...
+JJ (dev.jsonl turns 6353-6356): *"within the agent cards there should be some indicator ...
 that shows when I haven't given attention to an agent in quite a while ... Attention starvation, we need to
 find a way to represent that in the agent card."* It is about HIS attention, not the agent being idle.
 
@@ -157,7 +157,7 @@ def test_the_card_shows_nothing_until_warn_and_says_how_long():
     js += "attentionView({level: 'ok', idle_s: 600}, 'vela'),"
     js += "attentionView({level: 'warn', idle_s: 2700}, 'vela'),"
     js += "attentionView({level: 'starved', idle_s: 4320}, 'vela'), attentionView(null, 'vela')]));"
-    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    out = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     assert out[0] is None and out[3] is None
     assert out[1] == {"level": "warn", "title": "your last word with vela: 45m ago"}
     assert out[2] == {"level": "starved", "title": "your last word with vela: 1h12m ago"}

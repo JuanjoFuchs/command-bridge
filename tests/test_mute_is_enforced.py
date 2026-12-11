@@ -1,6 +1,6 @@
 """Muted means no audio reaches ASR, whichever client sends it, and no page can un-mute by connecting.
 
-JJ, 2026-10-28 14:46:35 (it was transcribed, which is the bug): "Hey, I am muted. Um in the UI, the
+JJ (it was transcribed, which is the bug): "Hey, I am muted. Um in the UI, the
 microphone shows muted. Why are you receiving me when I'm speaking?" Turns 16807-16809 were logged while
 his phone showed muted. Two flaws together:
 - the server never enforced mute: it trusted each client to stop sending frames;
@@ -23,7 +23,8 @@ import urllib.request
 import numpy as np
 import pytest
 
-from command_bridge import config, server, store
+from command_bridge import browser_low, config, server, store
+from tests.no_chromium import no_chromium
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -126,9 +127,9 @@ def test_a_page_that_connects_never_unmutes_the_session(real, query):
     assert _status(real)["muted"] is True
     with pw.sync_playwright() as p:
         try:
-            b = p.chromium.launch()
+            b = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         pg = b.new_page()
         pg.goto(f"http://127.0.0.1:{real}/?token=probe&{query}")
         pg.wait_for_timeout(3000)

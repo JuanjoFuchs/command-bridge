@@ -36,6 +36,26 @@ class TTSError(RuntimeError):
     pass
 
 
+_event_sink = None
+"""Where a voice event goes (the server: a timing stamp on the session its memory rows go to), as memstat's load sink;
+None in a CLI command or a test: nothing is recorded."""
+
+
+def set_event_sink(sink) -> None:
+    """`sink(stage, fields)`; None stops recording."""
+    global _event_sink
+    _event_sink = sink
+
+
+def _event(stage: str, fields: dict) -> None:
+    """Record one voice event. Never raises: a record must not cost him a reply."""
+    try:
+        if _event_sink is not None:
+            _event_sink(stage, fields)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def normalize(pcm: bytes) -> bytes:
     """Scale down to config.PEAK_CEILING if the audio is hotter than that.
 
@@ -70,7 +90,7 @@ def quiet(n_samples: int) -> bytes:
     **This used to emit ±1 LSB dither instead of zeros**, on the theory that a sink powering down
     through a long gap was swallowing the first word of each sentence. That theory was wrong twice
     over: it did not fix the symptom, and at 24 kHz the alternating block produced an audible
-    ~187 Hz hum in every pause — JJ, 2026-08-14: *"I did hear some weird sounds when you stopped on
+    ~187 Hz hum in every pause — JJ: *"I did hear some weird sounds when you stopped on
     a punctuation."* The actual cause was SPEECH SPEED (2.0 compressed each sentence's opening
     consonant past the point the ear re-acquires after a pause). Recorded here so nobody re-derives
     the dither idea: it is a plausible-sounding fix for a problem that was never in the audio.
@@ -432,8 +452,17 @@ class _ResidentKokoro:
         # Whether the loaded export reports per-token durations. Decided at load from the graph's
         # own outputs, never from the filename.
         self._timed = False
+        # The onnxruntime RunOptions every synthesis passes: on a CUDA session, shrink the GPU pool after the run.
+        self._run_options: object | None = None
+        # Why this session's run options were dropped (`_run_once`), or None while they hold.
+        self.shrink_dropped: str | None = None
         # Spec 053: "cpu" while the GPU is lent to another process, else None (the configured one).
         self._provider_override: str | None = None
+        # WHY THE VOICE IS ON THE CPU WHEN IT WAS ASKED FOR CUDA, else None. onnxruntime moves a session whose CUDA
+        # provider will not take it to the CPU WITHOUT RAISING (a bad option, a missing DLL): the only trace was
+        # `device`, so the voice ran several times slower and nothing said so. Stamped on its load (`engine_loaded`),
+        # in `status` (`voice_engine.fell_back`) and as a degraded check in `doctor`.
+        self.fell_back: str | None = None
 
     @property
     def loaded(self) -> bool:
@@ -479,11 +508,22 @@ class _ResidentKokoro:
         except ImportError as exc:
             self.unavailable_reason = f"the kokoro-onnx package is not importable ({exc})"
             return None
+        from . import memstat
+        with memstat.loading("tts") as facts:  # (which engine owns the first-speech step: memstat.loading)
+            kokoro = self._build_kokoro(Kokoro, model, voices)
+            facts.update(model=os.path.basename(model), provider=self.device if kokoro is not None else None)
+            if self.fell_back:
+                facts.update(fell_back=self.fell_back)
+        return kokoro
+
+    def _build_kokoro(self, Kokoro, model: str, voices: str):  # noqa: N803 — the class, as imported by _load
+        """The session itself, from `_load` once the files and the package are known to be there."""
+        self._run_options = None          # set only for a CUDA session below; a CPU one runs with none
         try:
             threads = config.tts_threads()
             lent = self._provider_override == "cpu"
             if config.tts_provider() == "cuda" and not lent:
-                # GPU synthesis (JJ, 2026-10-06: "let's move the voice to the GPU"). preload_dlls
+                # GPU synthesis (JJ: "let's move the voice to the GPU"). preload_dlls
                 # loads cuDNN/cuBLAS/the CUDA runtime from the nvidia-* pip packages, so no system
                 # CUDA install is needed. CPU stays listed as the fallback, and `self.provider`
                 # records what the session really got, because onnxruntime falls back silently.
@@ -500,11 +540,21 @@ class _ResidentKokoro:
                     providers=[("CUDAExecutionProvider", dict(config.KOKORO_CUDA_OPTIONS)),
                                "CPUExecutionProvider"])
                 self._kokoro = Kokoro.from_session(sess, voices)
+                # EVERY RUN GIVES ITS GPU POOL BACK (config.KOKORO_CUDA_SHRINK): the pool otherwise keeps the
+                # longest clip's memory for the server's life, and on this WDDM driver that is commit too.
+                if sess.get_providers()[0] == "CUDAExecutionProvider":
+                    self.fell_back = None
+                    ro = _ort.RunOptions()
+                    ro.add_run_config_entry("memory.enable_memory_arena_shrinkage", config.KOKORO_CUDA_SHRINK)
+                    self._run_options = ro
+                else:
+                    self.fell_back = ("asked for CUDA, onnxruntime put the voice on the CPU "
+                                      f"(session providers: {', '.join(sess.get_providers())})")
             elif threads > 0 or lent:
                 # Lent (spec 053): always an explicit CPU-only session. `Kokoro(model, voices)`
                 # below lets the library choose, and on the onnxruntime-gpu build it tries
                 # TensorRT and CUDA first (measured 2026-10-15), which is the GPU being returned.
-                # CAP THE TTS SYNTHESIS THREADS (JJ, 2026-09-22, dev.jsonl turns 6310-6312: CPU caps
+                # CAP THE TTS SYNTHESIS THREADS (JJ, dev.jsonl turns 6310-6312: CPU caps
                 # "only for ... TTS"). kokoro's onnxruntime session otherwise grabs every core, so a
                 # long clip spikes the CPU even though the TTS queue already runs one synth at a time.
                 # Build a thread-capped CPU session and hand it to `from_session`, so ONLY TTS is
@@ -553,6 +603,23 @@ class _ResidentKokoro:
     MAX_TOKENS = 510
     """The export's context, minus the two pad tokens it brackets every sequence with."""
 
+    def _run_once(self, k, feeds):
+        """One forward pass with this session's run options, and NEVER A SAY LOST TO THEM: onnxruntime
+        checks the arena-shrink entry against the session's allocators on every run, and a session with no GPU arena
+        raises INVALID_ARGUMENT, so every synthesis would fail and he would have no voice. The first run that raises
+        with options drops them for this session, stamps why (`tts_shrink_dropped`), and runs again without; a
+        failure without options is a real one and is raised. The server's warm-up run at `serve` is the first run, so
+        a session that can't take the option loses it before his first reply."""
+        if self._run_options is None:
+            return k.sess.run(None, feeds)
+        try:
+            return k.sess.run(None, feeds, self._run_options)
+        except Exception as exc:  # noqa: BLE001 — any refusal of the option: drop it, keep his voice
+            self._run_options = None
+            self.shrink_dropped = f"{type(exc).__name__}: {str(exc)[:200]}"
+            _event("tts_shrink_dropped", {"error": self.shrink_dropped, "shrink": config.KOKORO_CUDA_SHRINK})
+        return k.sess.run(None, feeds)
+
     def _run(self, k, phonemes: str, voice: str, speed: float):
         """One forward pass, issued HERE rather than through `kokoro_onnx.Kokoro.create`.
 
@@ -591,11 +658,12 @@ class _ResidentKokoro:
             style = style_pack[len(toks)]
             if style.ndim == 1:
                 style = style[None, :]
-            got = k.sess.run(None, {
+            feeds = {
                 key: np.array([ids], dtype=np.int64),
                 "style": style.astype(np.float32),
                 "speed": np.array([speed], dtype=np.float32),   # <- float32. The whole reason.
-            })
+            }
+            got = self._run_once(k, feeds)
             named = dict(zip(outs, got, strict=False))
             parts.append(np.asarray(named[audio_key]).squeeze())
             all_ids.append(ids)
@@ -616,6 +684,15 @@ class _ResidentKokoro:
 
     def synthesize(self, text: str, voice: str, speed: float, pause: float,
                    timings: bool = False) -> tuple[bytes, int, dict | None]:
+        """`_synthesize`, with our own GPU read around it: a step of 100 MiB or more is stamped `gpu_step`
+        (gpu_own.step; lead 3 of the GPU recycle card). `with_load` marks the clip that also loaded
+        the model, whose own record is `engine_loaded`."""
+        from . import gpu_own
+        with gpu_own.step("tts", chars=len(text), with_load=self._kokoro is None):
+            return self._synthesize(text, voice, speed, pause, timings)
+
+    def _synthesize(self, text: str, voice: str, speed: float, pause: float,
+                    timings: bool = False) -> tuple[bytes, int, dict | None]:
         """Mono 16-bit PCM at Kokoro's own rate. Raises TTSError — there is no fallback path.
 
         Returns `(pcm, rate, schedule)`. `schedule` is None unless `timings` was asked for and the
@@ -972,8 +1049,11 @@ def engine_state() -> dict:
     """What THIS process's voice can do, for `status`. `doctor` runs in its caller's interpreter, so only
     the server can say what the server has (2026-11-09: doctor read green over a server with no voice)."""
     backend = config.tts_backend()
+    kokoro = backend == "kokoro"
     return {"backend": backend, "python": sys.executable, "prefix": sys.prefix,
-            "loaded": _KOKORO.loaded if backend == "kokoro" else None, "cannot_speak": cannot_speak()}
+            "loaded": _KOKORO.loaded if kokoro else None, "cannot_speak": cannot_speak(),
+            "device": _KOKORO.device if kokoro and _KOKORO.loaded else None,
+            "fell_back": _KOKORO.fell_back if kokoro else None}
 
 
 def warm() -> dict:
@@ -990,13 +1070,18 @@ def warm() -> dict:
             ok = _KOKORO._load() is not None
         primed = False
         if ok:
-            # RUN IT ONCE, not only load it (JJ, 2026-10-10: "synthesization took a while for
+            # RUN IT ONCE, not only load it (JJ: "synthesization took a while for
             # Rigel"). The first inference pays the runtime's one-time setup, measured as the first
             # say of every server run going 2.5-6x slower than the rest on the GPU voice (RTF 0.72
             # vs 0.12 that morning). At his speed, so the time-stretch path is exercised too.
+            # STAMPED AS THE VOICE'S FIRST USE (mizar): the first run the pool-shrink
+            # option meets, played nowhere, so a restart while he is away proves the voice without a say. Never
+            # written before: the check after the kokoro-arena restart read no tts first_use on any boot.
+            from . import memstat
             try:
-                _KOKORO.synthesize("Ready.", voice, config.speech_speed(),
-                                   config.effective_pause(config.sentence_pause(), config.speech_speed()))
+                with memstat.first_use(_KOKORO, "tts"):
+                    _KOKORO.synthesize("Ready.", voice, config.speech_speed(),
+                                       config.effective_pause(config.sentence_pause(), config.speech_speed()))
                 primed = True
             except Exception:   # a warm-up must never take the server down; the reply will retry
                 pass
@@ -1190,7 +1275,7 @@ def synthesize_stream(
 ):
     """Yield `(pcm, sample_rate)` one speech piece at a time, so playback can start on the first.
 
-    🎯 **WHY (JJ, 2026-10-07: "better improvements over the whole chain. End to end.").** Kokoro
+    🎯 **WHY (JJ: "better improvements over the whole chain. End to end.").** Kokoro
     already synthesizes a reply one `speech.segments` piece at a time and joins them, so the whole
     clip waited on its LAST piece before he heard its first: measured 1.0-1.6 s for a short reply
     and 4.3-6.4 s for a long one, against ~0.1 s for the first piece alone.

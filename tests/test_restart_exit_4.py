@@ -1,7 +1,7 @@
 """A planned restart reads as RESTARTING (exit 4) for as long as one can take, never as "no bridge".
 
-mizar's finding (vela, 2026-11-14 13:57): during a CB restart a reader of `status` took it as "no bridge" and
-dropped its lanes (they blinked every restart). Two gaps: the mark `stop --restart`
+the finding on TNI stage 4 (vela): during a CB restart the gatherer read `status` as "no
+bridge" and dropped CB-only lanes (rigel's floor blinked every restart). Two gaps: the mark `stop --restart`
 leaves lapsed after RESTART_GRACE_S (20 s), shorter than a start that loads the models; and a restarting server
 came back `running: false` with exit 3, the same as no server at all. Design (vela's go, 14:02): the mark lasts
 RESTART_MARK_S (180 s) and records when and which pid; any command that meets it exits 4; past the bound it is

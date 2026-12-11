@@ -1,8 +1,8 @@
 """Every time the canvas opens, the timing log says why.
 
-JJ 2026-11-19 12:06:47: "I saw that you were showing me this frame, but you didn't speak. Why?" magnus 12:06:53: "it
-should not have opened." The server had sent no look between 12:00:27 and 12:06:53, and nothing recorded what opened
-his canvas, so the cause could not be read back (vela 13:38: yes to stamping every open with its cause). Each place
+JJ: "I saw that you were showing me this frame, but you didn't speak. Why?" magnus: "it
+should not have opened." The server had sent no look, and nothing recorded what opened
+his canvas, so the cause could not be read back (vela: yes to stamping every open with its cause). Each place
 the page opens it names a cause; the page's view report carries it; the server stamps `canvas_opened` (and his
 closes, `canvas_closed`). Light: the server's stamp helper and the page's call sites, no server, no browser.
 """

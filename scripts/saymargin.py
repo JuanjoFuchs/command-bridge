@@ -1,6 +1,6 @@
 """How long before the first word is a `say --show` frame on his screen? Measured on the real page.
 
-JJ, 2026-10-27: *"You didn't focus the frame, so I didn't understand what you were saying."* A say that
+JJ: *"You didn't focus the frame, so I didn't understand what you were saying."* A say that
 carries a frame has to land it first, and no unit test can see that: the camera is a CSS flight in an
 iframe, the word is an AudioBufferSource in the shell. This drives the real CLI against a real server and
 a real headless page, samples the camera every 16 ms inside the canvas frame, stamps every audio start in
@@ -43,6 +43,8 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
+
+import browser_low
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = os.path.join(ROOT, "bin", "command-bridge-run.py")
@@ -87,7 +89,7 @@ INIT = r"""(() => {
       }
       const m = new DOMMatrix(getComputedStyle(stage).transform);
       window.__samples.push([Date.now(), v.width > 0 ? 1 : 0, vis, m.a, m.e, m.f,
-                             document.querySelectorAll('#mk.pointed').length]);
+                             document.querySelectorAll('#mk[data-cb-pointed]').length]);
     }, 16);
   }
 })();"""
@@ -124,8 +126,11 @@ class Rig:
                [sys.executable, RUN, "serve", "--port", str(port), "--token", "probe"])
         self.server = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env)
 
-    def cli(self, *a: str) -> dict:
-        out = subprocess.run([sys.executable, RUN, *a], capture_output=True, text=True, env=self.env, timeout=180)
+    def cli(self, *a: str, wait_s: float | None = None) -> dict:
+        # `watch --timeout` is retired (returns `retired_flag` at once); a bounded watch sets the
+        # COMMAND_BRIDGE_WATCH_MAX_S ceiling instead (round 3).
+        env = self.env if wait_s is None else {**self.env, "COMMAND_BRIDGE_WATCH_MAX_S": str(wait_s)}
+        out = subprocess.run([sys.executable, RUN, *a], capture_output=True, text=True, env=env, timeout=180)
         try:
             return json.loads(out.stdout)
         except ValueError:
@@ -243,7 +248,7 @@ def main() -> int:
                 rig.draw(LANE, f"old{name}{i}", "<p>a returning frame's long paragraph</p>" * 1500, age_s=2 * 86400)
         time.sleep(2.5)
         with sync_playwright() as p:
-            browser = p.chromium.launch(args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+            browser = browser_low.launch(p, args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
                                               "--autoplay-policy=no-user-gesture-required"])
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.add_init_script(INIT)
@@ -400,7 +405,7 @@ def main() -> int:
                         d.signal('speaking', false); d.signal('muted', true); }""")
                     page.wait_for_timeout(1500)
                     # Whatever the segmenter made of the pump is a turn nobody is answering.
-                    rig.cli("watch", "--lane", LANE, "--since", "0", "--timeout", "1")
+                    rig.cli("watch", "--lane", LANE, "--since", "0", wait_s=1)
                 return {"start": start, "lane": lane, "code": out.get("code") or "spoken",
                         "before": before, "after": after, "unchanged": before == after}
 

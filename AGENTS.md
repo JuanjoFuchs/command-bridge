@@ -56,6 +56,7 @@ judgment in the agent is what makes the assistant *yours* rather than a generic 
 | Running the end-to-end check | `python -m pytest tests/ -v` then `python scripts/e2e.py` | e2e drives a real Chrome with a WAV as the fake mic |
 | Making a UI change LAND on his OPEN page — after editing `web/index.html`, `web/shell.html` or `canvas/page.py` | Run `command-bridge reload`; @ai-docs/reference/ui-reload.md | Push it; never tell him to refresh. Only server-code changes need stop+serve |
 | Changing the page — SIZE/POSITION, the ORB, the LANE STRIP, the DEVICE PICKERS, orb/mute/channel controls, the REPO CANVAS layout (sunflower/tree), the bottom AGENT-STATE STRIP — or BARGE-IN / the voiceprint gate | @ai-docs/reference/page-harnesses.md | Run that part's harness. Only `lanestrip.py` / `devicepills.py` / `repotree.py` / `crewstrip.py` are safe during a live session |
+| The repo canvas's `colony` tab — Tokens Not Included in a frame, the `/tni/` proxy | @ai-docs/reference/page-harnesses.md; @ai-docs/reference/security.md | Run `python scripts/tnitab.py`. TNI is a separate app and its own repo; the proxy is token-gated on loopback too |
 | Why it was SLOW — latency, where the time went in an exchange | Run `command-bridge timing` | Check before any slowness hypothesis. `consumed -> say_requested` is YOU. No server needed |
 | What an agent/lane actually RAN (flags and all), or a lane's turns after a compaction | Run `command-bridge audit` / `command-bridge turns --lane <l>` | Read from disk, no server needed. `turns` needs `--lane` on a multi-lane session |
 | Verifying a UI or canvas change — what a point selector hits, or how the page looks | Run `command-bridge inspect <selector>`, then `command-bridge shot` | inspect first (~50 tokens vs ~1500). OPEN the PNG — an unviewed shot verifies nothing |
@@ -67,10 +68,10 @@ judgment in the agent is what makes the assistant *yours* rather than a generic 
 
 ## Testing in layers
 
-The full suite is about 1,800 tests and takes over 10 minutes, so it isn't the working loop (JJ, 2026-11-02: "should we layer the tests").
+The full suite is over 6,000 tests (`pytest tests --collect-only -q | tail -1` gives today's count) and takes 30 to 45 minutes at below-normal priority, so it isn't the working loop: the tests run in layers.
 
 1. **While working:** only the tests touching what you changed (`pytest tests/test_x.py`), with a time limit.
-2. **A page change:** add its harness from `ai-docs/reference/page-harnesses.md`, on an isolated server.
+2. **A page change:** add its harness from `ai-docs/reference/page-harnesses.md`, or `scripts/tnitab.py` for the colony tab, on an isolated server.
 3. **Once, before deploying to the live server:** the full suite, in the background at below-normal priority.
 
 ## Conventions

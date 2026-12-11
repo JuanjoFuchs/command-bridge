@@ -1,4 +1,4 @@
-"""A reply waits for an OPEN utterance, and only the lane he is talking to waits (JJ, 2026-10-05).
+"""A reply waits for an OPEN utterance, and only the lane he is talking to waits (JJ).
 
     "whenever I am speaking … and whenever I make a pause you play your turn … the say command should
      refuse whenever … there is a bunch of text already recognized from me"

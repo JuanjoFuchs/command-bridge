@@ -29,6 +29,8 @@ import time
 import urllib.request
 from urllib.parse import urlsplit
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 8799
 TOKEN = "probe"
@@ -112,7 +114,7 @@ def main() -> int:
                 posts.append(json.loads(r.post_data or "{}"))
 
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
             page = browser.new_page(viewport={"width": 1280, "height": 800}, color_scheme="dark")
             page.on("request", on_request)
             sockets = []

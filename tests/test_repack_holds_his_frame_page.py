@@ -1,6 +1,6 @@
 """A frame that grows elsewhere never slides the frame he is looking at off his screen (BROWSER RUN: ask for a slot).
 
-JJ 2026-11-19 12:06:47: "I saw that you were showing me this frame, but you didn't speak. Why?" magnus had copied in a
+JJ: "I saw that you were showing me this frame, but you didn't speak. Why?" magnus had copied in a
 bigger live chart; the packer re-flowed the lane and the frame on his screen moved 1493 px in canvas space, under a
 camera that stayed put because his last look was minutes old (holdLook follows a look only for 30 s). layout() moves
 the camera with the frame he is looking at (followShift); tests/test_repack_keeps_his_frame.py checks that arithmetic.
@@ -20,8 +20,10 @@ import threading
 
 import pytest
 
+from command_bridge import browser_low
 from command_bridge.canvas import aio
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 LANE = "_repack"
 SMALL = '<div style="width:420px;height:260px;background:#234">first, small</div>'
@@ -105,9 +107,9 @@ def board(base_url, request):
     try:
         with pw.sync_playwright() as p:
             try:
-                browser = p.chromium.launch()
+                browser = browser_low.launch(p)
             except Exception as exc:  # noqa: BLE001
-                pytest.skip(f"no chromium: {exc}")
+                no_chromium(exc)
             # has_touch: the pinch tests use two real fingers (CDP touch events), the way his phone does.
             page = browser.new_context(viewport={"width": 1280, "height": 800}, has_touch=True).new_page()
             page.goto(base_url + "/canvas")

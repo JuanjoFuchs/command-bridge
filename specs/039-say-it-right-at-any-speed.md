@@ -24,7 +24,7 @@ witness):**
 - **Numbers.** `$225` → "dollar 225" (at 2.0 the dollar vanished), `10/24` → "ten slash twenty four",
   `72°F` → "72 degrees F".
 
-**Prompt (JJ, 2026-10-09, research interview):** *"...can pronounce stuff right ... and we can control
+**Prompt (JJ, research interview):** *"...can pronounce stuff right ... and we can control
 the speed, which is something we cannot currently do with this voice ... numbers properly and
 [acronyms] whenever there are upper case letters together."* · *"I don't want longer synthesization
 ... I want something better. I don't want regressions."*

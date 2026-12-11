@@ -1,6 +1,6 @@
 """`held` lists a lane's unheard clips with their words, and demoting a lead reports what it was holding.
 
-JJ, 2026-10-29 12:53 (via magnus), on demoting kepler from lead with clips still held: "Have them
+JJ, on demoting kepler from lead with clips still held: "Have them
 dropped, but first understand what Kepler was trying to say." · "that should be a normal part of normal
 operation when demoting an agent." `retract` already drops them; nothing let the lead READ them first.
 
@@ -49,6 +49,33 @@ def test_held_lists_a_lanes_unheard_clips_with_their_words(state):
     assert all(c["id"] and c["at"] for c in r["held"])
     # reading changes nothing: the clips are still held
     assert len(state.lane_held["kepler"]) == 2
+
+
+def test_held_lists_every_place_an_unheard_clip_waits(state):
+    """JJ: magnus read `held` as [] while five clips waited in the undelivered queue (said with
+    the orb off), and then they played over him. Mutation: list `lane_held` alone again and this goes red."""
+    _call(server.handle_say, state, {"text": "Kepler, said off-lane.", "lane": "kepler"})   # he is on magnus
+    state.channel_open = False                                                                 # the orb goes off
+    _call(server.handle_say, state, {"text": "Magnus, said with the orb off.", "lane": "magnus"})
+    assert len(state.undelivered) == 1, "the precondition: an undelivered clip"
+
+    code, r = _call(server.handle_held, state, query={"lane": "magnus"})
+    assert code == 200
+    assert [(c["text"], c["where"]) for c in r["held"]] == [("Magnus, said with the orb off.", "undelivered")]
+    assert r["held"][0]["age_s"] is not None and r["held"][0]["age_s"] >= 0
+    assert "retract --lane magnus all" in r["remedy"]
+
+    code, r = _call(server.handle_held, state, query={"lane": "kepler"})
+    assert [(c["text"], c["where"]) for c in r["held"]] == [("Kepler, said off-lane.", "held")]
+
+
+def test_held_lists_a_sent_clip_without_a_receipt_as_sent(state):
+    """A clip on its way to his speaker, no receipt yet: he has not heard it either, so it is listed, marked `sent`
+    and, as the oldest out, `playing`."""
+    _call(server.handle_say, state, {"text": "Magnus, live.", "lane": "magnus"})
+    assert state.lane_inflight.get("magnus"), "the precondition: sent, no receipt"
+    code, r = _call(server.handle_held, state, query={"lane": "magnus"})
+    assert [(c["text"], c["where"], c.get("playing")) for c in r["held"]] == [("Magnus, live.", "sent", True)]
 
 
 def test_held_needs_a_known_lane(state):

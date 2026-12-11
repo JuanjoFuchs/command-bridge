@@ -64,13 +64,21 @@ def test_a_working_worker_whose_log_is_still_past_the_stall_threshold_is_read_ev
 
 # --- through the inputs: a 10-minute fleet, counted ----------------------------------------------------------------
 
+def _progress(monkeypatch, progress_of):
+    """Each lane's progress as the server reads it: through `lane_progress_judged` since hang-evidence (983b15a), which
+    left these tests patching `lane_progress`, a function the server no longer calls (4 failed; found)."""
+    monkeypatch.setattr(fleet, "lane_progress_judged", lambda lanes, registry=None: {
+        ln: {"at": t, "log": None, "pane": None, "session": None, "registered_at": None, "registrations": 1}
+        for ln, t in progress_of(lanes).items()})
+
+
 def _fleet(monkeypatch, progress_of, screen_of, panes=None):
     from command_bridge import agent_state
     reads = []
     monkeypatch.setattr(server, "_STALL_READS", {})
     monkeypatch.setattr(agent_state, "snapshot", lambda lanes: {"lanes": {ln: {"state": "idle"} for ln in lanes}})
     monkeypatch.setattr(agent_state, "read", lambda: {"doc": {"agents": []}})
-    monkeypatch.setattr(server, "_fleet_activity", lambda session=None: {"lanes": {}})
+    monkeypatch.setattr(server, "_fleet_activity", lambda session=None, period_s=0.0: {"lanes": {}})
     names = list(panes or {})
     monkeypatch.setattr(fleet, "cached_agent_panes", lambda: (dict(panes or {}), None))
     monkeypatch.setattr(fleet, "herdr_panes", lambda: dict(panes or {}))
@@ -99,7 +107,7 @@ def test_a_ten_minute_fleet_reads_a_fraction_of_what_it_did(monkeypatch):
                 out[ln] = t if phase < 120 else t - (phase - 120)   # writes for 2 min, then a minute quiet
         return out
     names, reads, _ = _fleet(monkeypatch, progress_of, lambda pane: "all good\n", panes)
-    monkeypatch.setattr(fleet, "lane_progress", progress_of)
+    _progress(monkeypatch, progress_of)
     ticks = int(600 / config.LIAISON_ALERT_TICK_S)
     for k in range(ticks):
         now["t"] = T0 + k * config.LIAISON_ALERT_TICK_S
@@ -111,7 +119,7 @@ def test_a_ten_minute_fleet_reads_a_fraction_of_what_it_did(monkeypatch):
 def _one_worker(monkeypatch, log_at, screen):
     panes = {"dexter": "wA:pD"}
     names, reads, _ = _fleet(monkeypatch, None, lambda pane: screen["text"], panes)
-    monkeypatch.setattr(fleet, "lane_progress", lambda lanes: {"dexter": log_at["t"]})
+    _progress(monkeypatch, lambda lanes: {"dexter": log_at["t"]})
     return names, reads
 
 
@@ -176,8 +184,8 @@ def test_the_tick_reuses_a_fresh_pane_list(monkeypatch):
     monkeypatch.setattr(server, "_STALL_READS", {})
     monkeypatch.setattr(agent_state, "snapshot", lambda lanes: {"lanes": {}})
     monkeypatch.setattr(agent_state, "read", lambda: {"doc": {"agents": []}})
-    monkeypatch.setattr(server, "_fleet_activity", lambda session=None: {"lanes": {}})
-    monkeypatch.setattr(fleet, "lane_progress", lambda lanes: {})
+    monkeypatch.setattr(server, "_fleet_activity", lambda session=None, period_s=0.0: {"lanes": {}})
+    _progress(monkeypatch, lambda lanes: {})
     monkeypatch.setattr(fleet, "herdr_pane_tail", lambda pane, lines=40: "")
     monkeypatch.setattr(fleet, "herdr_panes", lambda: calls.append(1) or {"dexter": "wA:pD"})
     monkeypatch.setattr(fleet, "cached_agent_panes", lambda: ({"dexter": "wA:pD"}, 5.0))
@@ -185,7 +193,10 @@ def test_the_tick_reuses_a_fresh_pane_list(monkeypatch):
     assert calls == [], "a list 5 s old is reused"
     monkeypatch.setattr(fleet, "cached_agent_panes", lambda: ({"dexter": "wA:pD"}, 40.0))
     server._liaison_alert_inputs(["dexter"], ["dexter"], now=T0)
-    assert calls == [1], "an old one is refreshed"
+    assert calls == [], "older than a tick but under PANES_STALE_S: the server's own list still stands"
+    monkeypatch.setattr(fleet, "cached_agent_panes", lambda: ({"dexter": "wA:pD"}, config.PANES_STALE_S + 1))
+    server._liaison_alert_inputs(["dexter"], ["dexter"], now=T0)
+    assert calls == [1], "a stale one is refreshed"
 
 
 # --- the count, live ------------------------------------------------------------------------------------------------
@@ -193,7 +204,8 @@ def test_the_tick_reuses_a_fresh_pane_list(monkeypatch):
 def test_every_herdr_spawn_is_counted_by_subcommand_and_status_shows_it(monkeypatch):
     import subprocess
     import types
-    monkeypatch.setattr(fleet.shutil, "which", lambda name: "herdr")
+    # (a test is an isolated run, which runs no herdr unless the run names one: config.herdr_exe)
+    monkeypatch.setenv("COMMAND_BRIDGE_HERDR", "C:/rig/herdr.exe")
     monkeypatch.setattr(fleet.subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=0, stdout="{}"))
     monkeypatch.setattr(fleet, "HERDR_CALLS", {"since": T0, "counts": {}})
     fleet._herdr_run(["pane", "read", "wA:p1", "--lines", "40"])

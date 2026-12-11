@@ -11,7 +11,7 @@ blocks: []
 ## Overview
 
 Deneb measured the live `command-bridge serve` at about 27,000 file operations a second, which kept
-Microsoft Defender (MsMpEng) busy on the laptop. JJ, 2026-10-15 14:32: *"And we definitely should cut
+Microsoft Defender (MsMpEng) busy on the laptop. JJ: *"And we definitely should cut
 our own churn ourselves."*
 
 **Measured before changing anything** (2026-10-15):

@@ -24,7 +24,7 @@ A version number is the clearest case: `0.2.6` does not arrive as a version numb
 > method named on it. Build-only verification is insufficient. The agent must iterate until verification
 > passes.
 
-## JJ's ruling (2026-08-19)
+## JJ's ruling
 
 > I'd like to make sure that you are able to pronounce technical terms properly. When we mention
 > something with dots — for example `0.2.6` — you don't say "point", you use a dot, and that is

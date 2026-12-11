@@ -120,10 +120,10 @@ the next topic in my queue"* — *"Alright, let's let's build it."* — and, app
   lane's watch and wake idle agents that have nothing to say.
 - **KD4 — the CLI decides, the server remembers.** Keeping the timing decision in the watch loop
   matches every other return reason; the server only stores the anchor and the fired flag (TC1/TC2).
-- **KD5 — the seconds are explicit; 15 is the recommendation (resolved with JJ, 2026-10-08).**
+- **KD5 — the seconds are explicit; 15 is the recommendation (resolved with JJ).**
   `--idle` always takes a value — no implicit default — so a watch's behaviour is readable from its own
   command line. `describe` names **15 s** as the recommended value for a liaison lane.
-- **KD6 — a cut clip anchors too (resolved with JJ, 2026-10-08).** A clip he cut off part-way (barge-in,
+- **KD6 — a cut clip anchors too (resolved with JJ).** A clip he cut off part-way (barge-in,
   orb off) still ends the agent's floor, so its receipt is an anchor like any other. The receipt's
   `played_at` is the moment the page reported the clip ended — its natural end or the cut — so the
   silence is measured from when the sound actually stopped. (A barge-in usually means he is speaking,

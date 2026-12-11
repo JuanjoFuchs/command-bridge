@@ -1,7 +1,7 @@
 """Under noise, his turn closes 3.6 s after his voice stops, and the noise doesn't go with it.
 
 The turn used to close on sound, and noise is sound: under a tool tap every second his words took over 69 s to
-reach the agent. JJ, 2026-11-08 19:17:15: "yes, that's okay, let's try it", to: under desk noise, close his turn
+reach the agent. JJ: "yes, that's okay, let's try it", to: under desk noise, close his turn
 3.6 seconds after his voice stops; a longer pause splits the turn, no words lost.
 
 Real `_on_audio` and `_still_talking`, with the ONNX model stubbed (`test_voicecheck`: a tone is a voice). What
@@ -44,7 +44,7 @@ def _closed(state, monkeypatch):  # noqa: F811
     """What `_emit` was handed: (samples, t_start, t_end), one per closed utterance."""
     seen = []
 
-    async def emit(_state, completed, _loop, _pieces=None):
+    async def emit(_state, completed, _loop, _pieces=None, opened=None):
         seen.append(completed)
 
     monkeypatch.setattr(server, "_emit", emit)

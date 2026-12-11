@@ -1,4 +1,4 @@
-"""Lane colours come from the agent roster by NAME (JJ, 2026-10-01: *"I can clearly see blue and think
+"""Lane colours come from the agent roster by NAME (JJ: *"I can clearly see blue and think
 magnus and think command bridge"*), not from a lane's position in the list."""
 import json
 
@@ -15,7 +15,7 @@ def test_colours_are_read_by_name_from_the_roster(monkeypatch, tmp_path):
 
 
 def test_roles_are_read_by_name_from_the_roster(monkeypatch, tmp_path):
-    """The card shows each agent's role (JJ, 2026-10-05), from the same roster file."""
+    """The card shows each agent's role (JJ), from the same roster file."""
     roster = tmp_path / "roster.json"
     roster.write_text(json.dumps({"agents": {
         "rigel": {"hue": "#7fae2e", "role": "life-admin"}, "nobody": {"hue": "#000"}}}), encoding="utf-8")

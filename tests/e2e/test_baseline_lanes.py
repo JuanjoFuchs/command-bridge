@@ -1,6 +1,6 @@
 """Spec 059 Stage 0 (AC0a/AC0b) — the end-to-end baseline of TODAY's multi-lane behaviour.
 
-JJ, 2026-10-21 12:15: *"I want to make sure we have a full end-to-end coverage of the current state
+JJ: *"I want to make sure we have a full end-to-end coverage of the current state
 so that we can monitor regressions."* Every scenario here starts a REAL server on its own port and
 scratch directory (`harness.Bridge`), drives it ONLY through the `command-bridge` CLI as an agent
 does, and injects his speech through the server's real audio path — PCM frames over `/ws` into the

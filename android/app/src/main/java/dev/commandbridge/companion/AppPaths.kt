@@ -7,7 +7,7 @@ import java.net.URI
 /**
  * Spec 049: every address the app can reach the bridge on, from ONE pairing. The server hands the app
  * its current paths on every connect (and whenever they change), so a new tunnel URL needs no re-pair.
- * JJ, 2026-10-14: *"Wi-Fi, and ngrok is the fallback, and then Tailscale ... I just open the app and it
+ * JJ: *"Wi-Fi, and ngrok is the fallback, and then Tailscale ... I just open the app and it
  * works."* Pure, so it is unit-tested on the JVM; storage and probing live in [Paths].
  */
 data class AppPath(val kind: String, val url: String)

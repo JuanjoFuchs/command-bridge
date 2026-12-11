@@ -1,7 +1,7 @@
 """Nothing he has switched off is heard: a closed channel, a mute mid-sentence, a restart while muted.
 
 2026-10-28 22:17, right after a restart, someone else's words became turns 17063-17066 while his orb was off
-and his mic muted. JJ, 22:18: "all of those turns was [someone else] talking, and the orb was off and the
+and his mic muted. JJ: "all of those turns was [someone else] talking, and the orb was off and the
 microphone was toggled muted." Three server holes, read off the timing log:
 - audio was never gated on a closed channel (17063-17065 logged with `channel_open` false);
 - mute lived only in memory, so the restart came back unmuted;
@@ -79,7 +79,7 @@ def test_an_open_channel_still_makes_a_turn(state):
 
 
 def test_his_mute_tap_keeps_what_he_said_before_it_and_nothing_after(state):
-    """JJ 2026-10-30 09:11, using mute as push-to-talk (unmute, speak, tap mute): "I just spoke a very long
+    """JJ, using mute as push-to-talk (unmute, speak, tap mute): "I just spoke a very long
     turn and it was discarded as not recognized." The words before the tap are a turn; the tap is where
     hearing stops, so what follows it is never kept."""
     async def go():

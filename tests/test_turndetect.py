@@ -89,7 +89,8 @@ def test_complete_closes_early_and_saves_the_wait():
     """AC2. The latency half: a finished question should not sit through the full timeout."""
     buf = asr.UtteranceBuffer(turn_detector=lambda s: True)
     # Less silence than the timer needs — only the model can close this.
-    got = feed_all(buf, [speech(1.0), silence(config.END_OF_UTTERANCE_MS / 1000 - 0.5)])
+    # past the early-exit floor, short of the timer (the floor is 1.2 s since the trial)
+    got = feed_all(buf, [speech(1.0), silence(config.END_OF_UTTERANCE_MS / 1000 - 0.15)])
 
     assert got is not None, "a confident 'finished' should close the turn early"
     assert buf.last_end_reason == "model-early"
@@ -213,8 +214,9 @@ def test_the_early_exit_floor_is_the_measured_value_not_the_inherited_one():
     12 of 48 early exits and admit none of the truncations. A value at 600 would sit 120 ms from
     the worst observed failure.
     """
-    assert config.TURN_MIN_SILENCE_MS == 800
-    assert config.turn_min_silence_ms() == 800
+    # 800 -> 1200 as a trial he approved: the turns he had to repeat were closed mid-thought by this exit
+    assert config.TURN_MIN_SILENCE_MS == 1200
+    assert config.turn_min_silence_ms() == 1200
     # And it must still be BELOW the timer, or the early exit can never fire and the feature is
     # off while appearing to be on.
     assert config.TURN_MIN_SILENCE_MS < config.END_OF_UTTERANCE_MS
@@ -234,11 +236,11 @@ def test_no_confidence_closes_a_turn_below_the_new_floor():
 def test_the_floor_is_tunable_without_a_code_change(monkeypatch):
     """AC16. It is the number that decides whether he gets cut off, and it was set from a
     measurement the next session may refine — so it has to move without a release."""
-    monkeypatch.setenv("COMMAND_BRIDGE_TURN_MIN_SILENCE_MS", "1200")
-    assert config.turn_min_silence_ms() == 1200
+    monkeypatch.setenv("COMMAND_BRIDGE_TURN_MIN_SILENCE_MS", "1000")
+    assert config.turn_min_silence_ms() == 1000
 
     buf = asr.UtteranceBuffer(turn_detector=lambda s: True)
-    assert buf._min_silence_samples == int(SR * 1.2), (
+    assert buf._min_silence_samples == int(SR * 1.0), (
         "the buffer must read the env value, not the bare constant — otherwise the setting is inert"
     )
 

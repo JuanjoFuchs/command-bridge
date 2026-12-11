@@ -17,13 +17,13 @@ import json
 import time
 
 from ..config import CANVAS_READABLE_PX, DEFAULT_SESSION
-from .folder import KINDS
+from .folder import KINDS, MEDIA_TYPES
 
 PAGE = """<!doctype html>
 <meta charset="utf-8">
 <title>command-bridge</title>
 <script>
-  // THE CANVAS'S LIBRARIES CANNOT TAKE ITS STREAM DOWN (JJ, 2026-11-06 10:31:34: "So the canvas is open, but it
+  // THE CANVAS'S LIBRARIES CANNOT TAKE ITS STREAM DOWN (JJ: "So the canvas is open, but it
   // says nothing drawn yet."). They were blocking tags from a CDN and the canvas's one big script opened with
   // `mermaid.initialize`, so a page that loaded while the CDN could not be reached threw before it ever opened
   // its stream: no frames, no `inspect` answer, no pushed `reload`, and a static "Nothing drawn yet" over a
@@ -188,7 +188,7 @@ PAGE = """<!doctype html>
   }
   /* EMBED MODE (?embed=1): the meeting page (spec 006) embeds this canvas and already carries a
      header + the participant orbs, so the canvas's own header — the lane chips, the title, the
-     frame count — is redundant inside it (JJ, 2026-09-01: 'on the canvas there's no need to show
+     frame count — is redundant inside it (JJ: 'on the canvas there's no need to show
      the lane names … it's live with the agent that's selected'). Hidden, not removed, so /canvas
      standalone is unchanged. */
   html.embed header { display: none; }
@@ -196,7 +196,7 @@ PAGE = """<!doctype html>
   #dot.live { background: #4a9d5f; }
   #count { margin-left: .8rem; }
   #lanes { display: flex; gap: .35rem; margin-left: auto; align-items: center; }
-  /* THE PAGE'S OWN ELEMENTS ONLY (JJ, 2026-11-18 11:27:31, a tasks mock: "These are not cards, these are lines").
+  /* THE PAGE'S OWN ELEMENTS ONLY (JJ, a tasks mock: "These are not cards, these are lines").
      A frame's HTML renders inline in this page, so a rule on a bare common class reaches the frame's own elements: the
      mock's `.card` boxes took the card chrome's position:absolute and stacked. So the chrome is keyed on what only the
      page's elements carry: `.card[data-frame]`, the chips in `#lanes`, a halo straight under `#stage`
@@ -256,7 +256,7 @@ PAGE = """<!doctype html>
   /* Age sits to the right of the title and stays quieter than it: it answers
      "is this still true", which is a second question, not the headline. */
   .card[data-frame] > .bar > .age { opacity: .62; letter-spacing: .04em; }
-  /* COPY BUTTONS in the title bar (JJ, 2026-10-01): one copies the frame's content (its source,
+  /* COPY BUTTONS in the title bar (JJ): one copies the frame's content (its source,
      or the image itself), one copies the full path of the file it renders. Quiet until hovered. */
   .card[data-frame] > .bar > .tools { margin-left: auto; display: flex; gap: .3rem; }
   .card[data-frame] > .bar > .tools > button {
@@ -266,7 +266,27 @@ PAGE = """<!doctype html>
   .card[data-frame]:hover > .bar > .tools > button { opacity: 1; }
   .card[data-frame] > .bar > .tools > button:hover { color: var(--fg, #e7eaf1); }
   .card[data-frame] > .bar > .tools > button.done { color: #5fd38d; border-color: #5fd38d; }
-  /* ONE PER CODE BLOCK (JJ, 2026-10-22), the title bar's look, in the block's top-right corner. */
+  /* READ MODE (JJ: "it would also be great if I could highlight text to copy it in the canvas";
+     double-click to enter): selection is off on the whole surface because a drag is a pan, so it comes
+     back on the ONE frame he double-clicked (long-pressed), which stops panning; Esc or a press elsewhere leaves. */
+  .card[data-frame].reading { outline: 2px solid var(--accent, #6aa3ff); outline-offset: 3px; cursor: text; }
+  .card[data-frame].reading, .card[data-frame].reading * { user-select: text; -webkit-user-select: text; }
+  /* EDIT IN PLACE (JJ: "It'd be great if we could edit right in the canvas"): his markdown as text. */
+  .card[data-frame] > .editor { display: flex; flex-direction: column; gap: .45rem; padding: .5rem .6rem .6rem; }
+  .card[data-frame] > .editor textarea {
+    box-sizing: border-box; width: 100%; min-width: 62ch; min-height: 22em; resize: both;
+    font: 13px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--fg, #e7eaf1);
+    background: rgba(0,0,0,.25); border: 1px solid var(--edge); border-radius: 6px; padding: .6rem .7rem;
+    user-select: text; -webkit-user-select: text; cursor: text;
+  }
+  .card[data-frame] > .editor .row { display: flex; gap: .4rem; align-items: center; }
+  .card[data-frame] > .editor button {
+    font: inherit; font-size: 12px; color: var(--fg, #e7eaf1); background: none; cursor: pointer;
+    border: 1px solid var(--edge); border-radius: 4px; padding: .15rem .6rem;
+  }
+  .card[data-frame] > .editor button.save { border-color: #5fd38d; color: #5fd38d; }
+  .card[data-frame] > .editor .msg { font-size: 12px; color: #f0b450; }
+  /* ONE PER CODE BLOCK (JJ), the title bar's look, in the block's top-right corner. */
   .card[data-frame] pre { position: relative; }
   /* room for the button, so a long line never runs under it (the first render covered `ClaudeCode`) */
   .card[data-frame] pre:has(> button.codecopy) { padding-right: 3.8rem; }
@@ -278,7 +298,7 @@ PAGE = """<!doctype html>
   .card[data-frame] pre:hover > button.codecopy { opacity: 1; }
   .card[data-frame] pre > button.codecopy:hover { color: var(--fg, #e7eaf1); }
   .card[data-frame] pre > button.codecopy.done { color: #5fd38d; border-color: #5fd38d; }
-  /* AN IMAGE NEVER GRABS THE DRAG (JJ, 2026-10-01: "when I try to drag the canvas it doesn't move
+  /* AN IMAGE NEVER GRABS THE DRAG (JJ: "when I try to drag the canvas it doesn't move
      and it's like as if I'm grabbing the image"). The browser's native image drag swallowed the
      pan gesture; with it off, a drag over a picture pans the canvas like anywhere else. */
   .card[data-frame] img, .card[data-frame] video, .card[data-frame] svg image { -webkit-user-drag: none; user-drag: none; user-select: none; }
@@ -306,21 +326,21 @@ PAGE = """<!doctype html>
   .card[data-frame][data-kind="live"] { max-width: none; }
   .card[data-frame] > .body:has(> iframe.live:only-child) { padding: 0; line-height: 0; }
   .card[data-frame] > .body > iframe.live { display: block; border: 0; border-radius: 0 0 7px 7px; background: var(--card); }
-  /* A POINTED ANIMATION IS RINGED, NOT OUTLINED (JJ, 2026-10-23, on the phone: "it's like the whole
+  /* A POINTED ANIMATION IS RINGED, NOT OUTLINED (JJ, on the phone: "it's like the whole
      thing is re-rendering, and there's this awful flickering"). An outline paints AFTER the card's
      contents, over the iframe's own compositor layer, and that forced every frame the animation drew
      to repaint and re-raster the whole card and the whole camera layer too (~30 tiles of each per
      frame, measured) — more than a phone's GPU keeps up with, so tiles flashed. A box-shadow ring
      paints UNDER the contents, so only the animation's own pixels are redrawn. Same look: a 3px gap,
      then the 2px glow. */
-  .card[data-frame][data-kind="anim"].pointed[data-cb-pointed] { outline: none !important;
+  .card[data-frame][data-kind="anim"][data-cb-pointed][data-cb-pointed] { outline: none !important;
     box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--glow); }
-  /* ...AND IT DOES NOT PULSE (JJ, 2026-10-23 14:44: "whenever an agent points to the graph right now,
+  /* ...AND IT DOES NOT PULSE (JJ: "whenever an agent points to the graph right now,
      I see some flickering within the animation for the first few seconds, and then it calms down").
      The arrival pulse animates the card's box-shadow for 2.2 s, and that repainted and re-rasterised
      the whole camera layer every frame (~900 raster tasks per 0.5 s on the phone stack, against ~100
      without it). The animation is already moving; the steady ring is the highlight. */
-  .card[data-frame][data-kind="anim"].pointed[data-cb-pointed] { animation: none; }
+  .card[data-frame][data-kind="anim"][data-cb-pointed][data-cb-pointed] { animation: none; }
   .card[data-frame] svg { max-width: none !important; }
   .card[data-frame] pre { white-space: pre-wrap; font: 13px/1.5 ui-monospace, "Cascadia Code", monospace; }
   /* Markdown. Deliberately narrow: a measure wider than about 70 characters is
@@ -332,7 +352,7 @@ PAGE = """<!doctype html>
      so zooming out shows you a small box with a scrollbar rather than the
      document. `look` handles the tall case by fitting the WIDTH and starting
      at the top, which is reading position rather than an unreadable overview. */
-  /* THE PROSE MEASURE IS THE CANVAS THIS PAGE HAS (JJ, 2026-10-22: "why are we enforcing that same
+  /* THE PROSE MEASURE IS THE CANVAS THIS PAGE HAS (JJ: "why are we enforcing that same
      width when I'm in the computer? ... they should adapt to the available space on the canvas, to the
      screen real estate", and "something that the tool handles by itself dynamically without the agent
      having to know"). `100vw` here is THIS document's viewport, i.e. the canvas area on THIS device,
@@ -403,12 +423,14 @@ PAGE = """<!doctype html>
   #linknote.show { opacity: 1; }
 
   /* The pointer. A highlighted thing pulses twice and then holds, so a glance
-     that arrives late still finds it. */
-  .pointed[data-cb-pointed] {
+     that arrives late still finds it. The page marks what it points at with `data-cb-pointed` ONLY, never a class
+     a frame's own `.pointed` is its business. The attribute is written twice in each selector to
+     keep the weight `.pointed[data-cb-pointed]` had, so no frame rule that lost to it before wins now. */
+  [data-cb-pointed][data-cb-pointed] {
     outline: 2px solid var(--glow) !important;
     outline-offset: 3px; border-radius: 3px;
   }
-  /* The pulse is on the HTML halo ONLY, never on `.pointed[data-cb-pointed]`. A CSS animation on
+  /* The pulse is on the HTML halo ONLY, never on `[data-cb-pointed][data-cb-pointed]`. A CSS animation on
      an SVG element that lives inside a CSS-`transform`ed, `will-change: transform`
      ancestor (our `#stage` camera) makes WebKit promote that element to its own
      layer WITHOUT the ancestor transform — so the node visibly JUMPS to the
@@ -417,22 +439,22 @@ PAGE = """<!doctype html>
      diagram" (2026-09-11). The box-shadow the pulse animates is invisible on an
      SVG node anyway, so scoping it to the halo loses nothing and the static
      outline still holds the highlight for a late glance. */
-  div.pointed[data-cb-pointed] { animation: pulse 1.1s ease-out 2; }
-  /* A mermaid node (g.node) is a self-contained box: the `.pointed[data-cb-pointed]` outline above
+  div[data-cb-pointed][data-cb-pointed] { animation: pulse 1.1s ease-out 2; }
+  /* A mermaid node (g.node) is a self-contained box: the `[data-cb-pointed][data-cb-pointed]` outline above
      already IS the pointer rectangle. Recolouring its own border on top drew a
      SECOND orange line 3px inside the outline — "two orange lines next to each
-     other" (JJ, 2026-09-03). So exclude `.node` from the descendant recolour and
+     other" (JJ). So exclude `.node` from the descendant recolour and
      let the outline stand alone; non-node containers (a hand-authored group, a
      sequence step's parts) still get their inner shapes marked. */
-  /* 🔴 NEVER A WHOLE FRAME'S INSIDES (JJ, 2026-10-13: "you're highlighting every word and every
+  /* 🔴 NEVER A WHOLE FRAME'S INSIDES (JJ: "you're highlighting every word and every
      line inside of the frame. Make sure that when you highlight, you highlight specific pieces on
-     purpose, or the frame outline"). `point <frame-id>` puts `.pointed[data-cb-pointed]` on the CARD, and these
+     purpose, or the frame outline"). `point <frame-id>` puts `[data-cb-pointed][data-cb-pointed]` on the CARD, and these
      descendant recolours then lit every bar, axis and label of a chart. A card (`[data-frame]`) gets
      the outline alone; only a piece pointed at INSIDE a frame recolours its own parts. */
-  .pointed[data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) rect,
-  .pointed[data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) polygon,
-  .pointed[data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) circle,
-  .pointed[data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) path {
+  [data-cb-pointed][data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) rect,
+  [data-cb-pointed][data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) polygon,
+  [data-cb-pointed][data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) circle,
+  [data-cb-pointed][data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) path {
     stroke: var(--glow) !important; stroke-width: 2.5px !important;
   }
   /* A sequence STEP is pointed at as three separate elements, and two of them
@@ -440,9 +462,9 @@ PAGE = """<!doctype html>
      without these the arrow and the label stayed grey while the number lit —
      which is what "only the number was highlighted" looked like. Text takes a
      fill; a line takes a stroke. */
-  line.pointed[data-cb-pointed] { stroke: var(--glow) !important; stroke-width: 2.5px !important; }
-  text.pointed[data-cb-pointed], .pointed[data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) text,
-  .pointed[data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) tspan {
+  line[data-cb-pointed][data-cb-pointed] { stroke: var(--glow) !important; stroke-width: 2.5px !important; }
+  text[data-cb-pointed][data-cb-pointed], [data-cb-pointed][data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) text,
+  [data-cb-pointed][data-cb-pointed]:not(.node):not(.cluster):not([data-frame]) tspan {
     fill: var(--glow) !important; font-weight: 600;
   }
   /* When the thing being pointed at is SEVERAL elements — a sequence step is a
@@ -490,7 +512,7 @@ PAGE = """<!doctype html>
     touch-action: manipulation;   /* a tap on a tool fires at once, never held for a gesture */
   }
   #tools .tool.on { border-color: var(--glow); color: var(--glow); }
-  /* Previous / next frame (JJ, 2026-11-19 11:47:51: "arrow buttons in the bottom right of the canvas"), the
+  /* Previous / next frame (JJ: "arrow buttons in the bottom right of the canvas"), the
      drawing toolbar's twin in the other corner. Hidden with nothing to step to; an end that goes nowhere dims. */
   #steps { position: absolute; right: .6rem; bottom: .6rem; display: flex; gap: .3rem; z-index: 10; }
   #steps[hidden] { display: none; }
@@ -573,7 +595,7 @@ PAGE = """<!doctype html>
 </script>
 <script>
   // A built-in Command Bridge mermaid theme so an agent writes a plain diagram and it
-  // matches the canvas with no hand-styling (JJ, 2026-09-03). The load-bearing rule:
+  // matches the canvas with no hand-styling (JJ). The load-bearing rule:
   // NO orange anywhere in here — orange is the deixis POINTER's colour (var(--glow)), and
   // a node painted the pointer's colour reads as permanently pointed-at, so a real point at
   // it barely shows ("that is confusing"). Nodes stay uniform + neutral; focus comes from the
@@ -614,7 +636,7 @@ PAGE = """<!doctype html>
     // a global when he tapped the node. Strict still keeps labels' line breaks; its SVG also goes through
     // frameFragment like any frame's HTML (paint).
     mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: vars, suppressErrorRendering: true });
-    // Icon packs for architecture-beta diagrams and flowchart `@{ icon: }` nodes (JJ, 2026-10-21 14:55:
+    // Icon packs for architecture-beta diagrams and flowchart `@{ icon: }` nodes (JJ:
     // "Let's register an icon pack. Or multiple."). Lazy: a pack is fetched only when a diagram names it,
     // from web/vendor like mermaid itself. Use as `service x(logos:python)[...]` or `(mdi:brain)`.
     if (mermaid.registerIconPacks) {
@@ -644,7 +666,7 @@ PAGE = """<!doctype html>
   let cards, order;             // bound to the live canvas by `useLane`
   let seq = 0;
 
-  // THE CAMERA SURVIVES A RELOAD (JJ, 2026-10-22: only pointing moves the camera). A pushed `reload`
+  // THE CAMERA SURVIVES A RELOAD (JJ: only pointing moves the camera). A pushed `reload`
   // or the version self-reload re-runs this page, and a page that forgot its camera landed on the
   // latest edited frame: a camera move nobody pointed. So each lane's camera is parked in
   // sessionStorage as the page goes away, and read back once as the reloaded page builds that lane.
@@ -661,7 +683,8 @@ PAGE = """<!doctype html>
   // is plainly reading stops being named the moment the page reloads (magnus, 2026-11-06 18:17: "a reload
   // shouldn't change what he's reading").
   const AIM_KEY = CAM_KEY + ".aim";
-  let aims = {};   // lane -> {id, k}: the frame an explicit move brought the camera to, at the zoom it landed
+  let aims = {};   // lane -> {id, k, hand}: the frame an explicit move brought the camera to, at the zoom it landed,
+                   // and whether his hand has moved the camera since
   try {
     aims = JSON.parse(sessionStorage.getItem(AIM_KEY) || "{}") || {};
     sessionStorage.removeItem(AIM_KEY);
@@ -675,7 +698,7 @@ PAGE = """<!doctype html>
       sessionStorage.setItem(AIM_KEY, JSON.stringify(aims));
     } catch (_) {}
   });
-  // THE LAST LOOK THIS TAB LANDED, PER LANE (JJ, 2026-11-07, twice, his phone asleep: "your frames don't focus").
+  // THE LAST LOOK THIS TAB LANDED, PER LANE (JJ, twice, his phone asleep: "your frames don't focus").
   // The server replays a lane's last camera move to a page that connects (`replay`, stamped `at` on its clock),
   // because a look sent while the phone slept went to a stream that had died. It runs only when it is newer than
   // the last look landed here AND his own hand since, so a reconnect never re-runs a move he panned away from
@@ -695,16 +718,26 @@ PAGE = """<!doctype html>
   function keepLooks() { try { sessionStorage.setItem(LOOK_KEY, JSON.stringify(looks)); } catch (_) {} }
   function lookSent(msg) { if (msg.at > (lookKnown[msg.lane || live] || 0)) lookKnown[msg.lane || live] = msg.at; }
   // WHAT THIS PAGE DID WITH A CAMERA MOVE, in the timing log (backlog 10-02, "canvas focus misses on a
-  // long-open page", which only a live miss can explain; vela, 2026-11-14 12:30). One report per request,
-  // keyed by the server's `at` so it joins `canvas_look_sent`: framed, parked while the canvas was hidden,
+  // long-open page", which only a live miss can explain; vela). One report per ending,
+  // keyed by the server's `at` so it joins `canvas_look_sent` (a look that must wait for its frame says `waiting`
+  // first, so the server hears the page got it, see `canvas.not_landed`): framed, parked while the canvas was hidden,
   // superseded by a newer move, expired waiting for its frame (found? settled?), or meant for another
   // lane. With how long it waited, how old this page is, and whether the tab and the canvas were visible.
   function lookReq(msg, kind) {
     return { at: msg && typeof msg.at === "number" ? msg.at : null, kind, t0: performance.now() };
   }
+  // WHICH PAGE ANSWERED: the UI frame's view id, the one its `canvas_view` report carries, so the server can tell
+  // the page he is on from another that is still awake (`canvas.not_landed`; JJ, the app
+  // minimized: "the frame didn't move"). Null on a page that reports no view (spectate, a mock, the bare canvas).
+  function pageView() {
+    try {
+      const s = window.parent !== window && window.parent.cbViewStream ? window.parent.cbViewStream() : "";
+      return new URLSearchParams(s).get("view");
+    } catch (_) { return null; }
+  }
   function reportLook(req, outcome, extra) {
     if (!req) return;
-    const body = Object.assign({ at: req.at, kind: req.kind, outcome, lane: live,
+    const body = Object.assign({ at: req.at, kind: req.kind, outcome, lane: live, view: pageView(),
       waited_ms: Math.round(performance.now() - req.t0), page_age_s: Math.round(performance.now() / 1000),
       visible: document.visibilityState === "visible", shown: portReady() }, extra || {});
     fetch(withSession("/canvas/look-outcome"), { method: "POST", headers: { "Content-Type": "application/json" },
@@ -741,7 +774,7 @@ PAGE = """<!doctype html>
     if (!synced) return "Connecting to the canvas…";
     if (waiting) return "Loading " + waiting + (waiting === 1 ? " frame…" : " frames…");
     // A frame nobody has edited or shown for a day is not sent here, so an empty lane may not be a lane
-    // that drew nothing, and the empty state says which (JJ, 2026-11-06).
+    // that drew nothing, and the empty state says which (JJ).
     if (hidden) return hidden + (hidden === 1 ? " older frame is hidden." : " older frames are hidden.");
     return "Nothing drawn yet.";
   }
@@ -778,7 +811,7 @@ PAGE = """<!doctype html>
 
   // spec 022 FR6's on-demand re-pack: forget every pinned position on the lane and pack it afresh (the new
   // positions are pinned again and reported, so the tidy board is the sticky one). The camera stays where it
-  // is (JJ, 2026-10-22: only pointing moves it) — the agent that re-packed brings him to a frame with
+  // is (JJ: only pointing moves it) — the agent that re-packed brings him to a frame with
   // `point <id> --look`.
   // AN AUTOMATIC RE-PACK WAITS UNTIL HE CAN'T SEE THE BOARD MOVE (2026-11-10). The server re-packs a lane by
   // itself when frames expiring leave its survivors scattered (`auto` names what ran the check), and laid
@@ -821,7 +854,7 @@ PAGE = """<!doctype html>
     const c = canvasFor(lane);
     for (const [name, other] of canvases) other.el.style.display = name === lane ? "" : "none";
     wakeImages(c.el);   // pictures painted while this lane was hidden (see holdImages)
-    lookHold = null;    // a look belongs to the lane it was made on
+    endHold("superseded");   // a look belongs to the lane it was made on
     seenFrame = null;   // so does the frame he was looking at (see layout)
     cards = c.cards; order = c.order;
     cam = { ...c.cam };
@@ -840,7 +873,7 @@ PAGE = """<!doctype html>
     }
     // A playing clip's frame (`say --show`) that was posted before this lane was live here: it wins
     // over the landing above, as the agent's explicit ask.
-    if (clipLookFor && clipLookFor.lane === lane) { const id = clipLookFor.id; clipLookFor = null; clipLook(id); }
+    if (clipLookFor && clipLookFor.lane === lane) { const { id, at } = clipLookFor; clipLookFor = null; clipLook(id, at); }
     // The moment that matters for a held clip: this lane just got the floor, so
     // anything armed for it starts now.
     fireArmed(lane);
@@ -886,9 +919,15 @@ PAGE = """<!doctype html>
   // ---- the camera -------------------------------------------------------
   let cam = { x: 0, y: 0, k: 1 };
   let tagTimer = null;
+  let flightEnds = 0;   // when the camera's current move arrives (performance.now), for `cbLookLeft`; above `apply`, which sets it
 
+  // An animated apply is a camera move too: `cbLookLeft` counts it (procyon). Only `flyTo` set `flightEnds`,
+  // so the board's opening fit and every other `apply(true)` slid for .35 s while `cbLookLeft` read 0: a test clicking
+  // "once the camera is still" hit the canvas where the link had been (test_frame_expiry_page, 2 of 5 traced runs).
+  const SLIDE_MS = 350;
   function apply(animate) {
-    stage.style.transition = animate ? "transform .35s cubic-bezier(.4,0,.2,1)" : "none";
+    stage.style.transition = animate ? `transform ${SLIDE_MS / 1000}s cubic-bezier(.4,0,.2,1)` : "none";
+    if (animate) flightEnds = Math.max(flightEnds, performance.now() + SLIDE_MS);
     stage.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.k})`;
     zoomTag.textContent = Math.round(cam.k * 100) + "%";
     zoomTag.classList.add("show");
@@ -897,7 +936,7 @@ PAGE = """<!doctype html>
     viewMoved();
   }
 
-  // WHICH FRAME HE IS LOOKING AT (JJ, 2026-11-06 16:55:22: "what frame is focused right now so that you
+  // WHICH FRAME HE IS LOOKING AT (JJ: "what frame is focused right now so that you
   // know what I'm seeing"). Read from the screen, so a pan or a zoom-out changes the answer with nobody
   // telling anybody. The frame under the centre of the view, if the view is about it:
   // - the camera was brought to it and is still at about that zoom (`aim`). That covers a small frame at the
@@ -909,12 +948,18 @@ PAGE = """<!doctype html>
   // Otherwise null, and only then: over a board at a zoom-out, or panned off onto nothing, or two frames side
   // by side he has found by hand, no one frame is what he is looking at. It must also be big enough to read
   // (VIEW_MIN_SHARE of the view) unless the camera was brought to it. Pure so the test runs it.
+  // AN AIM HIS HAND HAS NOT MOVED (`held`) holds while it takes the largest share of the view of any frame, centre or
+  // not: the board can move under a still camera (a re-pack, a copy landing, a tall frame's pictures loading) and put
+  // another frame at the centre while most of what he sees is still the one he was brought to. A sliver of it beside a
+  // frame that fills the view does not hold. Once his hand has moved the camera, the centre decides as above.
   const VIEW_WHOLE = 0.6, VIEW_RIVAL = 0.5, VIEW_MIN_SHARE = 0.05, AIM_MIN_ZOOM = 0.6;
-  function focusedFrameOf(rows, port, aim) {
+  function focusedFrameOf(rows, port, aim, held) {
     const cx = (port.left + port.right) / 2, cy = (port.top + port.bottom) / 2;
     const seen = r => Math.max(0, Math.min(r.right, port.right) - Math.max(r.left, port.left))
                     * Math.max(0, Math.min(r.bottom, port.bottom) - Math.max(r.top, port.top));
     const whole = r => seen(r) / Math.max(1, (r.right - r.left) * (r.bottom - r.top));
+    const aimed = aim && held ? rows.find(r => r.id === aim) : null;
+    if (aimed && seen(aimed) > 0 && rows.every(r => r === aimed || seen(r) <= seen(aimed))) return aim;
     let c = null;
     for (const r of rows) {
       if (r.left <= cx && cx <= r.right && r.top <= cy && cy <= r.bottom && (!c || seen(r) > seen(c))) c = r;
@@ -933,7 +978,9 @@ PAGE = """<!doctype html>
     if (a.k == null) a.k = cam.k;   // read once it has landed: the first settled reading after the move
     return cam.k >= a.k * AIM_MIN_ZOOM ? a.id : null;
   }
-  function aimAt(id) { aims[live] = { id, k: null }; }
+  function aimAt(id) { aims[live] = { id, k: null, hand: false }; }
+  // Whether the aim still stands as the camera left it: no wheel, pinch or drag of his since (handCancelsLook).
+  function aimHeld() { return !!(aims[live] && !aims[live].hand); }
   // The parent page puts this together with whether the canvas is open, and tells the server. Only once
   // the camera has come to rest and only when the answer changed: a flight is one report, not sixty.
   const VIEW_SETTLE_MS = 450;
@@ -945,7 +992,8 @@ PAGE = """<!doctype html>
   let seenFrame = null;
   function viewMoved() {
     clearTimeout(viewT);
-    viewT = setTimeout(() => { if (!flight) seenFrame = frameInView(); paintSteps(); tellView(); }, VIEW_SETTLE_MS);
+    viewT = setTimeout(() => { if (!flight) seenFrame = frameInView(); paintSteps(); tellView(); gateAnims(); },
+                       VIEW_SETTLE_MS);
   }
   // The one frame he is looking at on the live lane, or null (focusedFrameOf): what `canvas_view` reports, and
   // where a step goes on from.
@@ -956,7 +1004,7 @@ PAGE = """<!doctype html>
       const b = el.getBoundingClientRect();
       rows.push({ id, left: b.left, top: b.top, right: b.right, bottom: b.bottom });
     }
-    return focusedFrameOf(rows, view.getBoundingClientRect(), viewAim());
+    return focusedFrameOf(rows, view.getBoundingClientRect(), viewAim(), aimHeld());
   }
   function tellView() {
     if (window.parent === window || SHOT !== null) return;
@@ -989,7 +1037,6 @@ PAGE = """<!doctype html>
   // a neighbour is theatre.
   const FLIGHT_MS = 600, HOP_MS = 350;
   let flight = null;
-  let flightEnds = 0;   // when the camera's current move arrives (performance.now), for `cbLookLeft`
 
   function cancelFlight() {
     if (flight) { cancelAnimationFrame(flight); flight = null; }
@@ -998,7 +1045,7 @@ PAGE = """<!doctype html>
 
   function flyTo(target) {
     cancelFlight();
-    // A HIDDEN DOCUMENT RUNS NO ANIMATION FRAME (JJ, 2026-11-07 12:19:54, his phone's screen off: "You didn't focus
+    // A HIDDEN DOCUMENT RUNS NO ANIMATION FRAME (JJ, his phone's screen off: "You didn't focus
     // the frame"). The flight below moves `cam` only inside requestAnimationFrame, so a look that came while the
     // screen was off left `cam` on the old frame, and that stale camera is what this page parks when the UI frame
     // re-points it on wake. Nobody is watching a flight: land at once.
@@ -1050,7 +1097,7 @@ PAGE = """<!doctype html>
     // Scale to FILL the viewport, up as well as down. A small drawing sitting
     // at 100% in the middle of a big window is the bug, not the safe default.
     // Margin is tight and the cap is 8× (raised from 4×): a small diagram should
-    // use the canvas, not float in it (JJ, 2026-09-03: "the frame does not take
+    // use the canvas, not float in it (JJ: "the frame does not take
     // the full available canvas").
     const port = view.getBoundingClientRect();
     if (!box || !box.w || !box.h) return;
@@ -1082,8 +1129,8 @@ PAGE = """<!doctype html>
     // An element's box in CANVAS space, whatever the camera is doing. The element's rect is what is
     // RENDERED right now, so divide by the RENDERED transform (the computed matrix, which tracks a
     // CSS transition mid-flight), not by `cam` — `apply(true)` sets `cam` to the TARGET at once, and
-    // measuring against the target during the 0.35s glide landed the camera off its frame (JJ,
-    // 2026-09-28: "whenever I open it, it kind of sometimes scrolls off screen").
+    // measuring against the target during the 0.35s glide landed the camera off its frame (JJ:
+    // "whenever I open it, it kind of sometimes scrolls off screen").
     const b = el.getBoundingClientRect();
     const port = view.getBoundingClientRect();
     const { k, x, y } = renderedCam();
@@ -1121,7 +1168,7 @@ PAGE = """<!doctype html>
   // two clusters, containing the diagrams (FR1) while the long document still falls back (FR2).
   const READABLE = 0.30;
 
-  // ...AND BY LEGIBILITY (JJ, 2026-10-23 11:27, a ~80-line markdown handoff after `point --look`: "It's
+  // ...AND BY LEGIBILITY (JJ, a ~80-line markdown handoff after `point --look`: "It's
   // too small to read and it's not making use of the full width available in the canvas ... I want you
   // to make full use of the available width"). Scale alone let a medium document contain at ~0.35-0.4:
   // the whole card fitted vertically as a narrow column of 5px text in wide empty margins, and the say
@@ -1195,20 +1242,35 @@ PAGE = """<!doctype html>
   function minFontPx(bodyEl) {
     // The SMALLEST rendered text in the frame's BODY (KD3 — the worst-case glyph decides readability,
     // not the average; the title BAR is chrome held at a fixed size, so it is excluded — the caller
-    // passes `.body`). Leaf text runs only: an element whose whole text is already carried by a child
-    // is a wrapper, and measuring it would just re-measure the child.
+    // passes `.body`). Measured on THE TEXT HE CAN SEE: each element holding a non-blank text node of its
+    // own, at its own size. Never a container by the size it inherits: a card's root div with no font set
+    // and every word in 38 px children read the canvas's 15 px, and the say gate refused good cards on his
+    // phone (scripts/phone_fit.py explained it). Any tag counts, so a 13 px <small> caption still reads small.
+    // Not counted: the text of a style or script block (code, not words), and an element he cannot see
+    // (display none or laid out to nothing, visibility hidden, opacity 0 on it or on any ancestor in the card).
     if (!bodyEl) return null;
     // A live frame's text is inside its iframe, out of reach: it reports its own smallest font (cb-live-size).
     const lf = bodyEl.querySelector && bodyEl.querySelector(":scope > iframe.live");
     if (lf) return lf.dataset.minFont ? Number(lf.dataset.minFont) : null;
-    const nodes = bodyEl.querySelectorAll(
-      "text, tspan, li, p, h1, h2, h3, h4, h5, h6, td, th, code, blockquote, a, span, div, pre");
+    const TEXT_NOT_READ = new Set(["STYLE", "SCRIPT", "TEMPLATE", "NOSCRIPT", "TITLE"]);
+    const holders = new Set();
+    (function walk(node) {
+      for (const n of node.childNodes || []) {
+        if (n.nodeType === 3) { if ((n.textContent || "").trim()) holders.add(node); }
+        // Opacity is not inherited, so a transparent element hides its whole subtree with every child still at
+        // opacity 1: the walk does not go into it.
+        else if (n.nodeType === 1 && !TEXT_NOT_READ.has(n.tagName.toUpperCase())
+                 && Number(getComputedStyle(n).opacity) !== 0) walk(n);
+      }
+    })(bodyEl);
+    holders.delete(bodyEl);   // as before, the body's own loose text is not measured: only elements inside it
     let min = Infinity;
     const k = renderedCam().k;
-    for (const el of nodes) {
-      const s = (el.textContent || "").trim();
-      if (!s) continue;
-      if ([...el.children].some(c => (c.textContent || "").trim() === s)) continue;  // a wrapper
+    for (const el of holders) {
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) === 0) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
       const fs = renderedFontPx(el, k);
       if (fs > 0) min = Math.min(min, fs);
     }
@@ -1216,7 +1278,7 @@ PAGE = """<!doctype html>
   }
 
   // ---- pictures sharp enough to zoom into ------------------------------------------------------
-  // JJ, 2026-11-13 12:03: "the goal of having a canvas is to be able to zoom in, and there's no point
+  // JJ: "the goal of having a canvas is to be able to zoom in, and there's no point
   // on zooming in into a pixelated picture ... So we need to include high resolution ones." Beside the
   // min font, `report()` names the frame's WORST picture when it has fewer pixels than it shows at the
   // zoom `look` lands on, zoomed in LOW_RES_ZOOM times, on this screen's devicePixelRatio. `imgs` are
@@ -1240,20 +1302,218 @@ PAGE = """<!doctype html>
     return worst;
   }
 
+  // ---- a frame the canvas's shape --------------------------------------------------------------
+  // A frame he called too tall is a rule, not a taste. How many canvas heights a w x h frame is when its width
+  // fills a cw x ch canvas: 1 is the canvas's own shape. Much taller fails whichever way `look` lands: contain
+  // shrinks a column of pictures to a strip, width-fit turns a document into scrolling. The CLI judges it
+  // against CANVAS_TALL_X. Null when either box has no size yet.
+  function tallX(w, h, cw, ch) {
+    if (!w || !h || !cw || !ch) return null;
+    return Math.round((h / w) / (ch / cw) * 10) / 10;
+  }
+  // How much of a frame's height its pictures take: the union of their [top, bottom] spans (canvas space, from the
+  // card's top) over the card's height, so two pictures side by side count once. A tall markdown frame that is
+  // mostly pictures is a gallery, not a document he reads from the top: the frame he called too tall was markdown,
+  // twelve pictures under headings. Null with no height.
+  function imageShare(spans, h) {
+    if (!h) return null;
+    const s = (spans || []).filter((p) => p[1] > p[0]).sort((a, b) => a[0] - b[0]);
+    let total = 0, end = -Infinity;
+    for (const p of s) {
+      if (p[1] <= end) continue;
+      total += p[1] - Math.max(p[0], end);
+      end = p[1];
+    }
+    return Math.round(Math.min(1, total / h) * 100) / 100;
+  }
+
+  // ---- text readable against what is behind it -------------------------------------------------
+  // Black text over a black background is a frame drawn for the other theme, and he cannot read it. Only this
+  // page knows the colours it is showing, so `report()` names each frame's worst text: its colour against the
+  // colour painted behind it, as a WCAG contrast ratio. The CLI judges it against CANVAS_CONTRAST_MIN. Colours
+  // are [r, g, b, a], channels 0-255 and alpha 0-1; `cssColor` reads what getComputedStyle returns (and hex),
+  // and is null for anything that is not one flat colour (a gradient, a pattern, `none`).
+  function cssColor(s) {
+    s = String(s || "").trim().toLowerCase();
+    if (s[0] === "#") {
+      let h = s.slice(1);
+      if (h.length === 3 || h.length === 4) h = h.split("").map((c) => c + c).join("");
+      if (!/^[0-9a-f]{6}([0-9a-f]{2})?$/.test(h)) return null;
+      const n = (i) => parseInt(h.slice(i, i + 2), 16);
+      return [n(0), n(2), n(4), h.length === 8 ? Math.round(n(6) / 255 * 1000) / 1000 : 1];
+    }
+    const m = s.match(/^(rgba?|color)[(](.*)[)]$/);
+    if (!m) return null;
+    let body = m[2].trim(), unit = 1;
+    if (m[1] === "color") {
+      if (!body.startsWith("srgb ")) return null;   // another colour space: not judged rather than misjudged
+      body = body.slice(5);
+      unit = 255;
+    }
+    const halves = body.split("/");
+    const parts = halves[0].split(/[ ,]+/).filter(Boolean);
+    if (parts.length < 3) return null;
+    const alpha = halves.length > 1 ? halves[1].trim() : parts[3];
+    const chan = (v) => v.endsWith("%") ? parseFloat(v) * 2.55 : parseFloat(v) * unit;
+    const out = parts.slice(0, 3).map((v) => Math.round(chan(v) * 1000) / 1000);
+    out.push(alpha === undefined ? 1 : alpha.endsWith("%") ? parseFloat(alpha) / 100 : parseFloat(alpha));
+    return out.some((v) => !isFinite(v)) ? null : out;
+  }
+  function overColor(top, under) {
+    const a = top[3] + under[3] * (1 - top[3]);
+    if (!a) return [0, 0, 0, 0];
+    const c = (i) => (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / a;
+    return [c(0), c(1), c(2), a];
+  }
+  // `layers` top first, each composited over the one under it, down to `base` (the page's own background).
+  function behindColor(layers, base) {
+    let c = base[3] >= 1 ? base : overColor(base, [255, 255, 255, 1]);
+    for (let i = layers.length - 1; i >= 0; i--) c = overColor(layers[i], c);
+    return c;
+  }
+  function luminance(c) {
+    const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  }
+  // Text with alpha shows blended into what is behind it, so it is judged as it shows.
+  function contrastRatio(fg, bg) {
+    if (bg[3] < 1) bg = overColor(bg, [255, 255, 255, 1]);
+    if (fg[3] < 1) fg = overColor(fg, bg);
+    const a = luminance(fg), b = luminance(bg);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+  // `samples` are {fg, bg, text}; a null fg or bg is text over a picture, a gradient or a pattern: counted as
+  // unmeasured, never as a pass. `ratio` is null when nothing in the frame could be measured.
+  function worstContrast(samples) {
+    let worst = null, unmeasured = 0;
+    for (const s of samples || []) {
+      if (!s.fg || !s.bg) { unmeasured++; continue; }
+      const bg = s.bg[3] >= 1 ? s.bg : overColor(s.bg, [255, 255, 255, 1]);
+      const fg = s.fg[3] >= 1 ? s.fg : overColor(s.fg, bg);
+      const r = contrastRatio(fg, bg);
+      if (!worst || r < worst.r) worst = { r, fg, bg, text: s.text };
+    }
+    const hex = (c) => "#" + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+    if (!worst) return { ratio: null, unmeasured };
+    return { ratio: Math.round(worst.r * 100) / 100, fg: hex(worst.fg), bg: hex(worst.bg),
+             text: String(worst.text || "").slice(0, 40), unmeasured };
+  }
+  // The DOM half: each text run in a frame's BODY (capped), its own colour (`fill` for SVG text), and what is
+  // behind it: up its ancestors to the first opaque background, and inside an SVG the filled shapes painted
+  // before it under its centre. A CSS background picture or gradient, or a url() fill, is not judged. Memoised
+  // per frame render and theme, so a re-layout that moved nothing costs nothing.
+  const CONTRAST_MAX_TEXTS = 400;
+  const contrastSeen = new WeakMap();
+  function textContrast(bodyEl) {
+    if (!bodyEl || bodyEl.querySelector(":scope > iframe")) return null;   // live and anim frames draw out of reach
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    const key = (dark ? "d" : "l") + bodyEl.getElementsByTagName("*").length;
+    const first = bodyEl.firstElementChild;
+    const memo = first && contrastSeen.get(first);
+    if (memo && memo.key === key) return memo.val;
+    const base = cssColor(getComputedStyle(document.body).backgroundColor) || [255, 255, 255, 1];
+    const shapesOf = new Map();
+    function shapesUnder(root, anchor, x, y) {
+      let shapes = shapesOf.get(root);
+      if (!shapes) {
+        shapes = [...root.querySelectorAll("rect, circle, ellipse, path, polygon, polyline")].map((sh) => {
+          const cs = getComputedStyle(sh);
+          return { sh, box: sh.getBoundingClientRect(), fill: cs.fill,
+                   op: (parseFloat(cs.fillOpacity) || 0) * (parseFloat(cs.opacity) || 0),
+                   shown: cs.display !== "none" && cs.visibility !== "hidden" };
+        });
+        shapesOf.set(root, shapes);
+      }
+      const out = [];
+      for (let i = shapes.length - 1; i >= 0; i--) {
+        const s = shapes[i], b = s.box;
+        if (!s.shown || s.fill === "none" || s.op <= 0 || s.sh.contains(anchor)) continue;
+        if (!(anchor.compareDocumentPosition(s.sh) & Node.DOCUMENT_POSITION_PRECEDING)) continue;   // painted over it
+        if (x < b.left || x > b.right || y < b.top || y > b.bottom) continue;
+        // A circle, a path: its box is not its fill. Map the point into its user space from its own two boxes
+        // (the same ratio renderedFontPx uses), so the camera's transform needs no special case.
+        if (s.sh.localName !== "rect" && s.sh.isPointInFill && s.sh.getBBox) {
+          try {
+            const bb = s.sh.getBBox();
+            if (bb.width && bb.height && b.width && b.height) {
+              const p = new DOMPoint(bb.x + (x - b.left) * bb.width / b.width, bb.y + (y - b.top) * bb.height / b.height);
+              if (!s.sh.isPointInFill(p)) continue;
+            }
+          } catch (_) { /* measured by its box */ }
+        }
+        const c = cssColor(s.fill);
+        if (!c) return null;                       // a gradient or a pattern under the text
+        c[3] *= Math.min(1, s.op);
+        out.push(c);
+        if (c[3] >= 1) break;
+      }
+      return out;
+    }
+    function behind(el, x, y) {
+      const layers = [];
+      let node = el;
+      while (node && node !== document.documentElement) {
+        if (node instanceof SVGElement) {
+          let root = node;
+          while (root.ownerSVGElement) root = root.ownerSVGElement;
+          if (root !== node) {
+            const under = shapesUnder(root, node, x, y);
+            if (under === null) return null;
+            layers.push(...under);
+            if (under.length && under[under.length - 1][3] >= 1) return layers;
+          }
+          node = root;                             // the outer <svg> can carry a CSS background like any element
+        }
+        const s = getComputedStyle(node);
+        if (s.backgroundImage && s.backgroundImage !== "none") return null;   // a picture or a gradient
+        const bg = cssColor(s.backgroundColor);
+        if (bg && bg[3] > 0) {
+          layers.push(bg);
+          if (bg[3] >= 1) return layers;
+        }
+        node = node.parentElement;
+      }
+      return layers;
+    }
+    const samples = [], seen = new Set();
+    const walker = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT);
+    for (let t = walker.nextNode(); t && samples.length < CONTRAST_MAX_TEXTS; t = walker.nextNode()) {
+      const text = t.nodeValue.trim();
+      const el = t.parentElement;
+      if (!text || !el || seen.has(el)) continue;
+      seen.add(el);
+      if (el.closest("style, title, desc, defs, metadata, clipPath, mask, marker, symbol, pattern")) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const isSvg = el instanceof SVGElement;
+      let fg = cssColor(isSvg ? cs.fill : cs.color);
+      if (fg && isSvg) fg[3] *= Math.min(1, parseFloat(cs.fillOpacity) || 0);
+      if (fg && !fg[3]) fg = null;                 // transparent text is a picture's (background-clip: text)
+      const layers = behind(el, r.left + r.width / 2, r.top + r.height / 2);
+      samples.push({ fg, bg: layers ? behindColor(layers, base) : null, text });
+    }
+    const val = samples.length ? worstContrast(samples) : null;
+    if (first) contrastSeen.set(first, { key, val });
+    return val;
+  }
+
   function zoomTo(el, margin = 24, fly = false) {
     // Hidden: remember THIS target (spec 037). A bare focusWhenShown replays as "the latest edit",
     // which is not what an explicit look asked for.
-    if (!portReady()) { lookWhenShown = { el, margin }; return; }
+    // Returns whether the camera moved: a target with no size yet frames nothing (mizar's N1, vela).
+    if (!portReady()) { lookWhenShown = { el, margin }; return false; }
     const box = boxOf(el);
     const port = view.getBoundingClientRect();
-    if (!box.w || !box.h) return;
+    if (!box.w || !box.h) return false;
     const across = (port.width - margin) / box.w;
     const whole = Math.min(across, (port.height - margin) / box.h);
     // The frame's own body when `el` is a card; a pointed-at element inside one measures itself.
     const minFont = minFontPx(el.querySelector(":scope > .body") || el);
     if (containsWhole(across, whole, minFont)) {
       if (fly) { flyTo(camFor(box, margin)); } else { frameBox(box, true, margin); }
-      return;
+      return true;
     }
     // Too tall to show whole AND read. Fit the width and park at the top —
     // reading position. He pans down with the canvas, which is the scrollbar.
@@ -1261,6 +1521,7 @@ PAGE = """<!doctype html>
     const target = { k, x: port.width / 2 - (box.x + box.w / 2) * k,
                      y: margin / 2 - box.y * k };
     if (fly) flyTo(target); else { cam = target; apply(true); }
+    return true;
   }
 
   function camFor(box, margin) {
@@ -1272,11 +1533,12 @@ PAGE = """<!doctype html>
   }
 
   view.addEventListener("wheel", e => {
+    // His editor scrolls its own text; a wheel there is never a canvas zoom.
+    if (e.target.closest && e.target.closest(".card[data-frame] > .editor")) return;
     e.preventDefault();
     tellTouched();
     cancelFlight();                    // the human always wins an in-flight move
-    pendingLook = null;                // …and a look still waiting for its frame
-    lookHold = null;                   // …and a look following its card
+    handCancelsLook("wheel");          // …and a look still waiting for its frame, or following its card
     looksDone();                       // …and a look replayed on a reconnect
     stage.style.transition = "none";
     const port = view.getBoundingClientRect();
@@ -1298,7 +1560,7 @@ PAGE = """<!doctype html>
   // doing this for us, so we track the raw pointers and drive the same `cam` the wheel handler does.
   // Registered BEFORE the pan and draw handlers so `pts` is already updated when their
   // `pts.size >= 2` guards run — a second finger then turns a pan, or a half-drawn stroke, into a
-  // pinch cleanly. JJ 2026-09-09: two-finger zoom did nothing on the phone.
+  // pinch cleanly. JJ: two-finger zoom did nothing on the phone.
   const pts = new Map();          // every active canvas pointer: id -> {x, y} in client coords
   let pinch = null;               // set when the 2nd finger lands: start distance, anchor, and k
 
@@ -1322,8 +1584,7 @@ PAGE = """<!doctype html>
     const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
     const mx = (a.x + b.x) / 2 - port.left, my = (a.y + b.y) / 2 - port.top;
     cancelFlight();                 // the human always wins an in-flight move
-    pendingLook = null;
-    lookHold = null;
+    handCancelsLook("pinch");
     looksDone();
     cam.k = Math.max(0.05, Math.min(6, pinch.k * dist / pinch.dist));
     cam.x = mx - pinch.ax * cam.k;
@@ -1334,7 +1595,7 @@ PAGE = """<!doctype html>
   view.addEventListener("pointerdown", e => {
     if (e.target.closest("#tools, #steps")) return;
     // A PRIMARY pointer going down means no other finger is on the glass, so anything still in `pts` is a
-    // ghost (JJ, 2026-11-07 12:55:09: "If I just move with one finger, it zooms, and two fingers does
+    // ghost (JJ: "If I just move with one finger, it zooms, and two fingers does
     // nothing"). A frame re-rendered under his finger takes the touched node out of the document, so its
     // lift never bubbles to #view and the finger stayed here: one real finger then pinched against it, and
     // two made three, which never starts a pinch. More often since the canvas stays open while agents draw.
@@ -1363,10 +1624,31 @@ PAGE = """<!doctype html>
     try { window.parent.postMessage({ type: "cb-view-touch" }, location.origin); } catch (_) {}
   }
   view.addEventListener("pointerdown", tellTouched);
+  // The mouse moving over the canvas or the wheel turning on it is his hand too, and the canvas fills most of the
+  // page. Only a real move (not the same screen point again, not the first sight of the cursor), and at most once a
+  // second from here: the parent throttles hands again.
+  let movedAtX = null, movedAtY = null, movedSent = 0;
+  function tellMoved(e) {
+    if (e.type === "pointermove") {
+      const first = movedAtX === null, still = e.screenX === movedAtX && e.screenY === movedAtY;
+      movedAtX = e.screenX; movedAtY = e.screenY;
+      if (first || still) return;
+    }
+    if (Date.now() - movedSent < 1000) return;
+    movedSent = Date.now();
+    tellTouched();
+  }
+  view.addEventListener("pointermove", tellMoved, { passive: true });
+  view.addEventListener("wheel", tellMoved, { passive: true });
   // Escape closes the canvas, and that is the parent's to do. Once he has clicked in here the key comes to
   // this document, not to the parent's listener. Whether it means anything is the parent's call too.
   window.addEventListener("keydown", e => {
-    if (e.key !== "Escape" || window.parent === window) return;
+    if (e.key !== "Escape") return;
+    // His editor owns Esc (it cancels an unchanged edit), and a frame he is reading leaves read mode first:
+    // neither closes the canvas from under him.
+    if (e.target && e.target.closest && e.target.closest(".card[data-frame] > .editor")) return;
+    if (reading) { stopReading(); return; }
+    if (window.parent === window) return;
     try { window.parent.postMessage({ type: "cb-canvas-escape" }, location.origin); } catch (_) {}
   });
   // The shortcuts (Space: this canvas, 1-9: a lead, M: mute) are the parent's too, for the same reason.
@@ -1391,12 +1673,23 @@ PAGE = """<!doctype html>
     if (e.target.closest("#tools, #steps")) return;
     if (pts.size >= 2) return;          // two fingers is a pinch-zoom, not a pan
     if (drawMode) return;              // a drawing tool owns the pointer (spec 015); do not pan
+    // The frame he is reading selects text, and his editor is a text box: neither pans. A press anywhere else
+    // leaves read mode and pans as before.
+    if (e.target.closest(".card[data-frame] > .editor")) return;
+    // On a phone, text is selected with a long-press, never a drag, and he has no Esc: there a drag still pans in
+    // read mode, and a tap on the frame's title bar leaves it (review of f79d329, finding 4).
+    if (reading && reading.contains(e.target)) {
+      if (e.target.closest(".bar")) stopReading();
+      else if (e.pointerType !== "touch") return;
+    } else if (reading) stopReading();
     cancelFlight();
-    pendingLook = null;
-    lookHold = null;
+    handCancelsLook("touch");
     looksDone();
     stage.style.transition = "none";
-    drag = { x: e.clientX - cam.x, y: e.clientY - cam.y, moved: false };
+    drag = { x: e.clientX - cam.x, y: e.clientY - cam.y, moved: false,
+             // a finger in the frame he is reading: a real swipe pans, a finger rolling off a long-press selection
+             // doesn't, and what he selected stays selected (second review, finding 2)
+             inRead: !!(reading && reading.contains(e.target)), sx: e.clientX, sy: e.clientY };
   });
   view.addEventListener("pointermove", e => {
     if (pts.size >= 2) return;          // a pinch is in progress; the pan is suspended
@@ -1406,14 +1699,15 @@ PAGE = """<!doctype html>
     // The pointer CAPTURE is part of the claim (2026-10-22): taken on pointerdown it retargeted every
     // mouse click to #view, so a link inside a frame never received its click on a computer at all.
     if (!drag.moved) {
+      if (drag.inRead && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) <= LONG_PRESS_SLOP_PX) return;
       drag.moved = true;
       view.classList.add("dragging");
       try { view.setPointerCapture(e.pointerId); } catch (_) {}
     }
     // Belt and braces: a selection can still be started before `user-select`
     // is consulted on some paths, and a half-highlighted card during a pan is
-    // exactly what he reported.
-    getSelection()?.removeAllRanges();
+    // exactly what he reported. Not in the frame he is reading: that selection is his.
+    if (!drag.inRead) getSelection()?.removeAllRanges();
     cam.x = e.clientX - drag.x;
     cam.y = e.clientY - drag.y;
     apply(false);
@@ -1427,7 +1721,53 @@ PAGE = """<!doctype html>
   };
   view.addEventListener("pointerup", endDrag);
   view.addEventListener("pointercancel", endDrag);
-  view.addEventListener("dblclick", () => fit(true));
+  // READ MODE: the one frame whose text he can select (CSS `.reading`). Double-click a frame, or long-press it on a
+  // phone, to read it; Esc, or a press on anything else, leaves. A double-click on the empty canvas still fits it.
+  let reading = null;
+  const LONG_PRESS_MS = 500, LONG_PRESS_SLOP_PX = 8;
+  function readable(card) {
+    return card && card.dataset.kind !== "ink" && !card.querySelector(":scope > .editor");
+  }
+  function startReading(card) {
+    if (reading === card) return;
+    stopReading();
+    reading = card;
+    card.classList.add("reading");
+  }
+  function stopReading() {
+    if (!reading) return;
+    reading.classList.remove("reading");
+    reading = null;
+    const sel = getSelection();
+    if (sel && !sel.isCollapsed) sel.removeAllRanges();
+  }
+  view.addEventListener("dblclick", e => {
+    const card = e.target.closest && e.target.closest(".card[data-frame]");
+    if (card && card === reading) return;          // a double-click inside it selects a word, as anywhere
+    if (readable(card)) { startReading(card); return; }
+    if (!card) fit(true);
+  });
+  let press = null;
+  view.addEventListener("pointerdown", e => {
+    if (e.pointerType !== "touch") return;
+    if (!e.isPrimary) { endPress(); return; }          // a second finger: a pinch, and the held thumb is not a press
+    const card = e.target.closest && e.target.closest(".card[data-frame]");
+    if (!readable(card) || card === reading) return;
+    press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+      press = null;
+      if (pts.size >= 2) return;
+      drag = null; view.classList.remove("dragging");     // the hold is not a pan
+      startReading(card);
+    }, LONG_PRESS_MS) };
+  });
+  view.addEventListener("pointermove", e => {
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > LONG_PRESS_SLOP_PX) {
+      clearTimeout(press.timer); press = null;
+    }
+  });
+  const endPress = () => { if (press) { clearTimeout(press.timer); press = null; } };
+  view.addEventListener("pointerup", endPress);
+  view.addEventListener("pointercancel", endPress);
   // A resize does NOT refit. Where he is looking is his, and a window resize
   // is not a request to go somewhere else — refitting threw away his place
   // every time the window changed size. It also broke `shot --look`: the
@@ -1566,7 +1906,7 @@ PAGE = """<!doctype html>
 
   // ---- the canvas -------------------------------------------------------
 
-  // WHERE EACH FRAME GOES: READING ORDER (JJ, 2026-11-13 17:17: "it should go top to bottom left to right
+  // WHERE EACH FRAME GOES: READING ORDER (JJ: "it should go top to bottom left to right
   // ... So that if I want to find a specific frame, I know roughly where it should be"; 2026-11-14 11:39:14,
   // creation order, not last-edited: "it should be by created. I agree."). Design:
   // sessions/main.canvas/regulus/reading-order-design.md.
@@ -1590,7 +1930,7 @@ PAGE = """<!doctype html>
   // older frame grew over it, or when a frame before it was still rendering (0x0) as it was placed and has
   // now measured. Frames before it never move.
   //
-  // W keeps the board about his screen's shape, as the skyline it replaces did (JJ, 2026-10-22, against a
+  // W keeps the board about his screen's shape, as the skyline it replaces did (JJ, against a
   // column of frames): of the widths a fresh shelf pack could wrap at, the one a contain fit on this canvas
   // shows largest, and never narrower than the board already is. (The design's sqrt(area x aspect) came out
   // too narrow, because shelves waste the height under short frames: a laptop board read taller than wide.)
@@ -1640,7 +1980,7 @@ PAGE = """<!doctype html>
         // on. Past W it still does when that leaves the board no worse a fit for this screen than a new
         // row would (the skyline's score): frames that arrive one at a time see a W fitted to the few
         // already there, and wrapping at it stacked a laptop's prose frames into a column (mizar,
-        // 2026-11-14: 2138x2536; JJ, 2026-10-22: "it follows like a vertical pattern").
+        // 2138x2536; JJ: "it follows like a vertical pattern").
         const fits = (sx, sy) => {
           let bw = sx + w, bh = sy + h;
           for (const r of placed) { bw = Math.max(bw, r.x + r.w); bh = Math.max(bh, r.y + r.h); }
@@ -1673,6 +2013,14 @@ PAGE = """<!doctype html>
 
   // The camera that keeps a frame where it was on the screen after the frame moved from `before` to `after` (canvas
   // space), or null when it did not move. Pure, so the test runs it.
+  // WHERE A CARD SAT BEFORE A PACK, or null when it has never been packed. A card is built at the canvas origin with no
+  // place of its own, every card of a reloaded page alike: following one of those from the origin to its packed spot
+  // moved a camera restored to where he left it by that card's whole offset, and the neighbour was named after a canvas
+  // reload, a session back and a restart.
+  function placedAt(el) {
+    if (!el || !el.style.left) return null;
+    return { x: el.offsetLeft, y: el.offsetTop };
+  }
   function followShift(cam, before, after) {
     const dx = after.x - before.x, dy = after.y - before.y;
     if (!dx && !dy) return null;
@@ -1691,7 +2039,7 @@ PAGE = """<!doctype html>
 
     const port = view.getBoundingClientRect();
     const aspect = portReady() ? port.width / port.height : BOARD_ASPECT;
-    // THE FRAME HE IS LOOKING AT STAYS UNDER HIM (JJ 2026-11-19 12:06:47: "I saw that you were showing me this frame,
+    // THE FRAME HE IS LOOKING AT STAYS UNDER HIM (JJ: "I saw that you were showing me this frame,
     // but you didn't speak. Why?"). A frame elsewhere that grows (a copy, a live chart's new version) can re-flow the
     // lane and move every frame after it; with no look in the last 30 s (holdLook) the camera stayed and the board slid
     // under it, so another frame was on his screen. Read which frame is in view before the pack, follow it after.
@@ -1700,7 +2048,7 @@ PAGE = """<!doctype html>
     // already covers the view and hides it. Before any settled reading, the screen as it is.
     const anchorId = portReady() && !flight ? (seenFrame && cards.get(seenFrame) ? seenFrame : frameInView()) : null;
     const anchorEl = anchorId && cards.get(anchorId) ? cards.get(anchorId).el : null;
-    const anchorAt = anchorEl ? { x: anchorEl.offsetLeft, y: anchorEl.offsetTop } : null;
+    const anchorAt = placedAt(anchorEl);
     const items = [];
     for (const id of order) {
       const c = cards.get(id);
@@ -1739,7 +2087,7 @@ PAGE = """<!doctype html>
     report();
   }
 
-  // RE-PACK WHEN A FRAME'S MEASURED SIZE SETTLES (JJ, 2026-09-22: frames "one on top of the other",
+  // RE-PACK WHEN A FRAME'S MEASURED SIZE SETTLES (JJ: frames "one on top of the other",
   // and "blank" until a double-click). `layout()` packs by offsetWidth/offsetHeight, but async
   // content — a mermaid SVG being unshrunk, markdown reflow, a webfont load — finishes AFTER the
   // post-paint layout ran, so that first pack measured 0/partial sizes and laid every frame at the
@@ -1752,29 +2100,37 @@ PAGE = """<!doctype html>
   // what he sees while it talks about it; the open-time landing is only "here is the latest edit", so
   // an explicit move cancels any landing still pending.
   let lookWhenShown = null;   // an explicit target asked for while the canvas was hidden
-  function explicitCamera() {
+  // `by`: the newer gesture, so a `superseded` report says what replaced the look (vela: the log
+  // could not say). His own hand is not this: it is the `hand` outcome (handCancelsLook).
+  function explicitCamera(by) {
     pendingFocus = null;
     bootFocusUntil = 0;
     focusWhenShown = false;
-    // A NEWER EXPLICIT MOVE SUPERSEDES AN OLDER ONE STILL WAITING (JJ, 2026-10-23 10:46: "you have
+    // A NEWER EXPLICIT MOVE SUPERSEDES AN OLDER ONE STILL WAITING (JJ: "you have
     // focused the driving frame from two hours ago"). An earlier look parked while the canvas was hidden
     // was replayed when it opened, over a newer look whose frame had not rendered yet.
     supersedeParked();
     lookWhenShown = null;
+    dropLook(by || "move");
+  }
+  // A NEWER GESTURE REPLACES A LOOK STILL WAITING, OR STILL FOLLOWING ITS CARD, AND NAMES ITSELF: the waiting look's
+  // tick reports `superseded` with `by`, and a hold that never framed says so at once.
+  function dropLook(by) {
+    if (pendingLook && !pendingLook.by) pendingLook.by = by;   // the FIRST cause is the one reported (10d138d)
     pendingLook = null;
-    lookHold = null;
+    endHold("superseded", { by });
   }
   // A look parked while the canvas was hidden, replaced before it ran, still says what became of it.
   function supersedeParked() {
     if (lookWhenShown && lookWhenShown.req) reportLook(lookWhenShown.req, "superseded");
   }
-  // A LOOK AT A FRAME THAT IS NOT ON THE PAGE YET WAITS FOR IT (JJ, 2026-10-23). The agent wrote the file
+  // A LOOK AT A FRAME THAT IS NOT ON THE PAGE YET WAITS FOR IT (JJ). The agent wrote the file
   // and pointed at it at once; the frame event can trail the point (the watcher's poll), or arrive just
   // ahead of it but not yet painted, sized and placed — and framing it then frames a box about to move.
   // So the look is kept and retried until its target is drawn and holding still, for LOOK_WAIT_MS. Any
   // newer camera move, point or cue — or his own hand — cancels it.
   const LOOK_WAIT_MS = 5000;
-  let pendingLook = null;   // {selector, how, until, last}
+  let pendingLook = null;   // {selector, cardOnly, how, until, req, ended, by}
   // How long until the camera is on what it was last told to look at, for a clip about to start
   // (`clipShow`). Waiting on a card: at least the two ticks `lookOrWait` needs to see it hold still, then
   // the flight. A diagram that takes longer to draw than that still lands late.
@@ -1813,11 +2169,20 @@ PAGE = """<!doctype html>
       reportLook(req, "parked_hidden");
       return;
     }
-    zoomTo(el, how.margin, how.fly);
-    reportLook(req, "framed");
-    looksDone();
-    lookHold = { el, box: card || el, margin: how.margin, lane: live, sig: boxSig(card || el),
-                 until: Date.now() + LOOK_HOLD_MS };
+    // FRAMED ONLY IF THE CAMERA MOVED (mizar's N1, vela): a card found before it has a size (0x0) frames
+    // nothing, and reporting `framed` for it read as a landed look. It is `following`: the hold below frames it the
+    // moment its box appears, and reports `framed` then.
+    const moved = zoomTo(el, how.margin, how.fly);
+    endHold("superseded");   // an earlier hold still following its card is replaced by this one
+    const h = lookHold = { el, box: card || el, margin: how.margin, lane: live, sig: boxSig(card || el),
+                           until: Date.now() + LOOK_HOLD_MS, req, framed: moved, timer: 0 };
+    if (moved) { reportLook(req, "framed"); looksDone(); checkLanded(h); }
+    else {
+      reportLook(req, "following");
+      // holdLook runs only on a relayout, so a card that stays sizeless with nothing relaid out would never end: this
+      // ends it at the hold's own bound (found on f6e180a, vela). Cleared by any other end.
+      h.timer = setTimeout(() => { if (lookHold === h && !h.framed) endHold("expired"); }, LOOK_HOLD_MS);
+    }
   }
   // THE LOOK FOLLOWS ITS CARD UNTIL SOMETHING NEWER MOVES THE CAMERA (2026-11-04, the verifier of
   // 6860b61: `switch dexter` then `point d05 --look` framed d05 while its picture was still loading, the
@@ -1830,44 +2195,101 @@ PAGE = """<!doctype html>
   function holdLook() {
     const h = lookHold;
     if (!h) return false;
-    if (h.lane !== live || !h.el.isConnected || Date.now() > h.until || !portReady()) { lookHold = null; return false; }
+    if (h.lane !== live || !h.el.isConnected || Date.now() > h.until || !portReady()) { endHold("expired"); return false; }
     const sig = boxSig(h.box);
     if (sig === h.sig) return false;
     h.sig = sig;
+    // EACH GROWTH RESTARTS THE HOLD (mizar): counted from the first frame, a card still growing past
+    // LOOK_HOLD_MS (three mp4s over his phone's link) stopped being followed. A quiet look at it moves nothing.
+    h.until = Date.now() + LOOK_HOLD_MS;
     cancelFlight();
-    zoomTo(h.el, h.margin, false);
+    // WITH THE GLIDE, NEVER A JUMP (vela: "he notices camera moves"): a look frames a card before its media
+    // have sized it, so following its growth is part of every such look.
+    if (zoomTo(h.el, h.margin, true)) {
+      if (!h.framed) {
+        h.framed = true;
+        clearTimeout(h.timer);
+        reportLook(h.req, "framed");
+        looksDone();
+      }
+      checkLanded(h);
+    }
     return true;
   }
-  // Frame `selector` now if it is drawn and placed, else wait for it (LOOK_WAIT_MS).
+  // The hold ends. A look it never framed (`following`) says how it ended: expired (the hold ran out or its card went),
+  // his hand, or a newer move.
+  function endHold(outcome, extra) {
+    const h = lookHold;
+    lookHold = null;
+    if (h) clearTimeout(h.timer);
+    if (h && !h.framed && h.req) reportLook(h.req, outcome, Object.assign({ found: true, settled: false }, extra || {}));
+  }
+  // LANDED: WHERE THE CAMERA STOPPED, NOT WHERE IT WAS SENT (the audit of the focus card, vela:
+  // "the small landed-after-flight check"). `framed` says the camera was sent; a flight that landed off its card, or a
+  // re-pack that moved the card before the camera stopped, read as a success. So once the camera rests after a framed
+  // look, its target is measured against the view and reported `landed` {in_view, seen}: once per look, and only while
+  // that look still owns the camera (a newer move or his hand is not this look's landing to judge). LANDED_SETTLE_MS
+  // past the flight's end also covers a CSS-transition hop (apply(true), .35 s).
+  const LANDED_SETTLE_MS = 450;
+  // In view: the view's centre is on the target (framed whole, or a tall one fit to its width and parked at its top),
+  // or all of it is on screen. `seen`: the share of the target on screen. Pure so the test runs it.
+  function landedOf(r, port) {
+    const w = Math.max(0, Math.min(r.right, port.right) - Math.max(r.left, port.left));
+    const h = Math.max(0, Math.min(r.bottom, port.bottom) - Math.max(r.top, port.top));
+    const seen = Math.round(100 * w * h / Math.max(1, (r.right - r.left) * (r.bottom - r.top))) / 100;
+    const cx = (port.left + port.right) / 2, cy = (port.top + port.bottom) / 2;
+    const centre = r.left <= cx && cx <= r.right && r.top <= cy && cy <= r.bottom;
+    return { in_view: centre || seen >= 0.99, seen };
+  }
+  function checkLanded(h) {
+    if (h.landed) return;
+    clearTimeout(h.landT);   // a re-frame mid-flight: wait for the new flight instead
+    h.landT = setTimeout(() => {
+      if (lookHold !== h || h.landed || !portReady()) return;
+      if (flight || performance.now() < flightEnds) { checkLanded(h); return; }   // still moving
+      h.landed = true;
+      reportLook(h.req, "landed", landedOf(h.el.getBoundingClientRect(), view.getBoundingClientRect()));
+    }, Math.max(0, flightEnds - performance.now()) + LANDED_SETTLE_MS);
+  }
+  // FRAME IT NOW IF IT IS ON THE PAGE, WHEREVER IT IS; WAIT ONLY FOR A CARD NOT THERE YET (LOOK_WAIT_MS).
+  // 🔴 NEVER WAIT INVISIBLY (vela, on the read of JJ's phone miss). The look used to wait
+  // until its card was painted AND holding still. On a page just back from the background, catching up its canvas
+  // stream, the card was there but still settling, so the camera sat still for up to 5 s with nothing on screen to
+  // say why; he touched the screen, which cancelled it, and the look never landed. Now the card is framed where it is
+  // at once, and `holdLook` (LOOK_HOLD_MS) frames it again each time its box moves while it settles.
   function lookOrWait(selector, how, cardOnly, req) {
-    const { el, card, c } = lookTarget(selector, cardOnly);
-    if (el && (!portReady() || cardSettled(card, c))) { lookAt(el, card, selector, how, req); return; }
+    const { el, card } = lookTarget(selector, cardOnly);
+    if (el) { lookAt(el, card, selector, how, req); return; }
     rememberExplicit(null);
-    const p = pendingLook = { selector, how, until: Date.now() + LOOK_WAIT_MS, last: null, req };
+    reportLook(req, "waiting");   // got it, its frame isn't here yet: the server's `not_landed` hears the page is alive
+    const p = pendingLook = { selector, cardOnly, how, until: Date.now() + LOOK_WAIT_MS, req, ended: false };
     const tick = () => {
-      if (pendingLook !== p) { reportLook(p.req, "superseded"); return; }
-      const { el, card, c } = lookTarget(selector, cardOnly);
-      const sig = boxSig(card);
-      // Settled AND holding still since the last tick: a diagram grows after its first paint, and the
-      // packer may move a card once it has its real size.
-      if (el && (!portReady() || (cardSettled(card, c) && p.last === sig))) {
+      if (p.ended) return;                                   // his hand ended it, and said so (handCancelsLook)
+      if (pendingLook !== p) {
+        p.ended = true;
+        reportLook(p.req, "superseded", Object.assign({ by: p.by || "look" }, lookFound(p)));
+        return;
+      }
+      const { el, card } = lookTarget(selector, cardOnly);
+      if (el) {
         pendingLook = null;
+        p.ended = true;
         if (how.light) point(selector);        // the highlight `point` could not apply before it existed
         lookAt(el, card, selector, how, p.req);
         return;
       }
-      p.last = el ? sig : null;
       if (Date.now() < p.until) setTimeout(tick, 100);
       else {
         pendingLook = null;
-        reportLook(p.req, "expired", { found: Boolean(el), settled: Boolean(el && cardSettled(card, c)) });
+        p.ended = true;
+        reportLook(p.req, "expired", lookFound(p));
       }
     };
     setTimeout(tick, 100);
   }
 
   // ---- stepping through the frames ----------------------------------------------------------------------
-  // PREVIOUS / NEXT (JJ, 2026-11-19 11:47:51: "arrow buttons in the bottom right of the canvas, to be able to
+  // PREVIOUS / NEXT (JJ: "arrow buttons in the bottom right of the canvas, to be able to
   // navigate through the frames in ... a particular order, going next or previous, and the navigation should use
   // the camera animation that we have for whenever you focus. And when I moved from a big frame to a small frame,
   // just the buttons should take care of also zooming in or focusing that thing." 11:48:01: "those buttons should
@@ -1882,7 +2304,7 @@ PAGE = """<!doctype html>
     const j = i + dir;
     return j >= 0 && j < ids.length ? ids[j] : null;
   }
-  // A LANE'S OWN ORDER (JJ 2026-11-19 15:47:21: "Can you reorganize the frames so that the whole talk, including the
+  // A LANE'S OWN ORDER (JJ: "Can you reorganize the frames so that the whole talk, including the
   // agenda, I can follow through the arrows"). `canvas sequence` writes `_sequence.txt` in the lane folder; it reaches
   // this page as a text frame, is never drawn, and the arrows walk its ids (those on the lane, sized) in its order.
   // With none they walk the lane's creation order. Lane -> ids.
@@ -1899,13 +2321,19 @@ PAGE = """<!doctype html>
   }
   // A `_`-prefixed background frame (`_status.md`) is stepped over too, as `latestCardId` never lands on one
   // (magnus, 2026-11-19 11:59), unless the lane's sequence names it.
+  // THE SEQUENCE FIRST, THEN THE REST OF THE LANE (vela; JJ: "I have noticed that the
+  // arrows to navigate frames are gone. Why?"): a `_sequence.txt` whose frames had all left the lane emptied the walk,
+  // and the bar hid. So its frames that are here go first, in its order, and every other frame follows in creation
+  // order: a sequence orders the walk, it never leaves a frame out of reach.
   function steppable() {
-    const seq = sequences.get(live);
-    return (seq || order || []).filter(id => {
-      if (!seq && String(id).startsWith("_")) return false;
+    const seq = sequences.get(live) || [];
+    const shown = id => {
       const c = cards && cards.get(id);
       return Boolean(c && c.el.dataset.kind !== "ink" && c.el.offsetWidth && c.el.offsetHeight);
-    });
+    };
+    const first = seq.filter(shown);
+    const rest = (order || []).filter(id => !first.includes(id) && !String(id).startsWith("_") && shown(id));
+    return first.concat(rest);
   }
   // Where a step goes on from: the frame the last step is still on its way to (mid-glide the screen still shows
   // the one he left, so two quick presses go two frames), else the frame in view.
@@ -1919,7 +2347,7 @@ PAGE = """<!doctype html>
     const id = stepTargetOf(steppable(), stepFrom(), dir);
     if (!id) return;
     stepTo = id;
-    explicitCamera();
+    explicitCamera("step");
     lookOrWait(id, LOOK, true, null);
     paintSteps();
   }
@@ -1955,7 +2383,23 @@ PAGE = """<!doctype html>
     if (e.origin !== location.origin || e.source !== window.parent || !e.data || e.data.type !== "cb-canvas-step") return;
     stepFrame(e.data.dir < 0 ? -1 : 1);
   });
-  // THE EXPLICIT TARGET OUTLIVES A HIDE (JJ, 2026-10-13, liaison mode: "your update to the Lyra frame
+  // Was the waiting look's card on the page, and painted and placed? Every ending says (G2, vela):
+  // `superseded` said neither, and only that would have told a missing card from one still settling.
+  function lookFound(p) {
+    const { el, card, c } = lookTarget(p.selector, p.cardOnly);
+    return { found: Boolean(el), settled: Boolean(el && cardSettled(card, c)) };
+  }
+  // HIS HAND ENDS A WAITING LOOK, AND THE LOG SAYS IT WAS HIS HAND (G1, vela): his touch cancelled a
+  // look and the page reported `superseded`, as if a newer camera move had. `gesture`: wheel, pinch or touch.
+  function handCancelsLook(gesture) {
+    // His hand on the camera: from now the centre decides what he looks at, not the frame he was brought to.
+    if (aims[live]) aims[live].hand = true;
+    const p = pendingLook;
+    pendingLook = null;
+    endHold("hand", { gesture });   // a look still following its card is his hand's too
+    if (p && !p.ended) { p.ended = true; reportLook(p.req, "hand", Object.assign({ gesture }, lookFound(p))); }
+  }
+  // THE EXPLICIT TARGET OUTLIVES A HIDE (JJ, liaison mode: "your update to the Lyra frame
   // stole the camera away from the outline"). `point outline --look` landed, the parent then OPENED the
   // canvas for the clip, and opening always flew to the latest EDITED frame (link-1) — an edit moving
   // the camera in the one mode where edits never may. So the last explicit target per lane is kept, and
@@ -1967,7 +2411,7 @@ PAGE = """<!doctype html>
   // RELOAD restored his camera instead (savedCams) and must not land anywhere.
   let bootFocusUntil = camRestored ? 0 : Date.now() + 2500;
   // THE LANDING (spec 022): where the camera goes when he OPENS a canvas, or first sees a lane he has
-  // never framed — never in answer to an edit (JJ, 2026-10-22). ZOOM CAP (JJ 2026-09-25: "the camera
+  // never framed — never in answer to an edit (JJ). ZOOM CAP (JJ: "the camera
   // flew to an empty space"): the contain fit of spec 018 blows a SMALL frame up to 8x, so a three-line
   // note filled the screen and a few pixels of settling offset landed him in blank card. A landing is
   // a "here is the newest thing", not a close read: it frames the card at no more than
@@ -2003,14 +2447,14 @@ PAGE = """<!doctype html>
     return best;
   }
   // The parent page opened the canvas (spec 022): land on the latest edited frame. Same-origin only.
-  // OPENING always lands on the latest frame (JJ, 2026-09-28: "is not scrolling to the file they
+  // OPENING always lands on the latest frame (JJ: "is not scrolling to the file they
   // touched last") — even on a lane whose view he panned before, because opening is "show me what's
   // new". The message names the lane: it is posted 350ms after the parent's switch request, and when
   // the canvas's own `switch` event has not arrived yet, focusing now would frame the PREVIOUS lane's
   // cards and the new lane would then restore its parked view. So a mismatch waits for useLane.
   let focusLatestFor = null;
   // An AGENT opened it (a `point --look` clip or `canvas open`), not his button: never fall back to
-  // "the latest edit" (JJ, 2026-10-13: "you were showing me an old frame"). Consumed by one open.
+  // "the latest edit" (JJ: "you were showing me an old frame"). Consumed by one open.
   let openByAgent = false;
   function focusLatestOnOpen() {
     layout();
@@ -2042,24 +2486,29 @@ PAGE = """<!doctype html>
     }
     focusLatestOnOpen();
   });
-  // `say --show` — THE CLIP ABOUT TO PLAY NAMES ITS FRAME (JJ, 2026-10-27: "You didn't focus the frame,
+  // `say --show` — THE CLIP ABOUT TO PLAY NAMES ITS FRAME (JJ: "You didn't focus the frame,
   // so I didn't understand what you were saying"). The parent posts it BEFORE the audio starts, and it
   // is exactly `point <frame> --look`'s camera move. A clip held off-lane is replayed on his switch-back,
   // and that switch reaches this page on its own stream, so a look for a lane that is not live here yet
   // waits for `useLane` — and, like cb-focus-latest, switches by itself if no switch arrives.
-  let clipLookFor = null;   // {lane, id}
-  function clipLook(id) { explicitCamera(); lookOrWait(id, LOOK, true, lookReq(null, "clip")); }
+  let clipLookFor = null;   // {lane, id, at}
+  // `at`: the server's stamp of this clip's look (the header's `look_at`), so the outcome joins its
+  // `canvas_look_sent` like a `point --look`'s (vela); a clip from an older server has none.
+  function clipLook(id, at) {
+    explicitCamera("clip");
+    lookOrWait(id, LOOK, true, lookReq(typeof at === "number" ? { at } : null, "clip"));
+  }
   window.addEventListener("message", (e) => {
     if (e.origin !== location.origin || !e.data || e.data.type !== "cb-look" || !e.data.id) return;
     if (PIN) return;   // a pinned capture is not his page
-    const lane = e.data.lane, id = String(e.data.id);
+    const lane = e.data.lane, id = String(e.data.id), at = e.data.at;
     if (lane && lane !== live) {
-      clipLookFor = { lane, id };
+      clipLookFor = { lane, id, at };
       setTimeout(() => { if (clipLookFor && clipLookFor.lane === lane && live !== lane) useLane(lane); }, 1500);
       return;
     }
     clipLookFor = null;
-    clipLook(id);
+    clipLook(id, e.data.at);
   });
   // The parent is holding a clip's first word for the camera (`clipShow`). A cue's marks are offsets into
   // that audio, so a cue that arrives during the hold starts when it ends.
@@ -2114,7 +2563,7 @@ PAGE = """<!doctype html>
         pendingFocus = null;
       }
       // cam at the untouched default means he has neither panned nor been framed here yet. spec 022
-      // (JJ, 2026-09-25: "whenever I come back to the canvas or open the canvas, the camera would be
+      // (JJ: "whenever I come back to the canvas or open the canvas, the camera would be
       // focused on the last edited or created frame"): land on the most recently edited frame, not
       // the whole board. A panned/zoomed lane is left exactly as he left it.
       if (cards && cards.size && (Date.now() < bootFocusUntil
@@ -2139,7 +2588,8 @@ PAGE = """<!doctype html>
     if (!portReady()) return;
     const port = view.getBoundingClientRect();
     const frames = {}, visible = [], partial = [], offscreen = [];
-    for (const [id, { el }] of cards) {
+    for (const [id, c] of cards) {
+      const el = c.el;
       const g = { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
       // spec 019 FR1: the EFFECTIVE min font — the smallest BODY text, at the scale a `look` would
       // contain this frame at on his screen — reported per frame beside the geometry, so the agent
@@ -2167,6 +2617,37 @@ PAGE = """<!doctype html>
         const low = imageNeed(imgs, fs, window.devicePixelRatio || 1);
         if (low) g.image_px = low;
       }
+      // Its shape against the canvas's, and its worst text against what is behind it, in the theme on screen.
+      const tx = tallX(g.w, g.h, port.width, port.height);
+      if (tx != null) g.tall_x = tx;
+      // WHICH VERSION THIS READING IS OF: the server judges a frame only by a reading of the version it holds now, and
+      // a report sent after a rewrite can still be of the old layout (in flight, or for a scroll before the redraw).
+      if (c.ver) g.ver = c.ver;
+      // A PICTURE STILL ON ITS WAY has no height yet, so a gallery measured before its pictures land reads as a
+      // few headings: short, and no pictures. Count them so the say gate waits for the real reading, and report
+      // again as each one lands or fails (a failed picture's box is final too).
+      let loading = 0;
+      for (const im of el.querySelectorAll(":scope > .body img")) {
+        if (im.complete) continue;
+        loading++;
+        if (!im.dataset.cbshare) {
+          im.dataset.cbshare = "1";
+          im.addEventListener("load", relayoutSoon, { once: true });
+          im.addEventListener("error", relayoutSoon, { once: true });
+        }
+      }
+      if (loading) g.pictures_loading = loading;
+      const pics = el.querySelectorAll(":scope > .body img, :scope > .body video");
+      if (pics.length) {
+        const kk = renderedCam().k, top = el.getBoundingClientRect().top;
+        const share = imageShare([...pics].map((m) => {
+          const r = m.getBoundingClientRect();
+          return [(r.top - top) / kk, (r.bottom - top) / kk];
+        }), g.h);
+        if (share != null) g.image_share = share;
+      }
+      const con = textContrast(el.querySelector(":scope > .body"));
+      if (con) g.contrast = con;
       frames[id] = g;
       const b = el.getBoundingClientRect();
       const inside = b.left >= port.left && b.right <= port.right
@@ -2180,12 +2661,16 @@ PAGE = """<!doctype html>
       // width/height are the MEASURED canvas area (spec 018 FR3/NFR1): the exact rect the fit above
       // uses, so the aspect an agent reads (derived server-side as width/height) is the same ratio
       // the camera fits to — never a second, inferable value that could disagree.
-      body: JSON.stringify({ lane: live, frames,
+      // `view`: which of his pages measured this, so the gate judges a frame by every page showing it.
+      body: JSON.stringify({ lane: live, frames, view: pageView(),
                              viewport: { visible, partial, offscreen, scale: cam.k,
                                          width: Math.round(port.width),
                                          height: Math.round(port.height) } }),
     }).catch(() => { /* the surface works fine without the server knowing */ });
   }
+  // HIS THEME CHANGED: the same frames now show other colours, so measure them again at once. A frame that reads in
+  // light and goes black on black in dark is reported the moment he switches.
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => report());
 
   // AN HTML FRAME'S CSS STAYS IN ITS FRAME (2026-09-25). HTML frames are inserted raw, so a frame
   // authored as a standalone page — `<style>body { padding:28px; font:16px Roboto }</style>`, which is
@@ -2196,7 +2681,7 @@ PAGE = """<!doctype html>
   // own padding/background still apply — to the frame, as its author meant), everything else becomes a
   // descendant of it. NOT a shadow root: `point`, `cue` and the legibility report find frame elements
   // by id in THIS document, and a shadow boundary would hide them.
-  // LINKS IN A FRAME OPEN OUTSIDE THE PAGE (JJ, 2026-10-09). A plain <a href> in a markdown or html
+  // LINKS IN A FRAME OPEN OUTSIDE THE PAGE (JJ). A plain <a href> in a markdown or html
   // frame navigated the canvas document itself, so tapping a Google Drive link replaced the whole
   // page with Drive and dropped the voice UI. Every outward link opens a new tab instead; in-frame
   // anchors (#…) keep their default.
@@ -2209,7 +2694,7 @@ PAGE = """<!doctype html>
     }
   }
 
-  // A LINK TO ANOTHER FRAME FLIES THE CAMERA THERE (JJ, 2026-10-22: "How can I click a link that
+  // A LINK TO ANOTHER FRAME FLIES THE CAMERA THERE (JJ: "How can I click a link that
   // refers to another frame? And have the camera take me to that other frame ... right now, when I
   // click that full table link in that frame, I just got a 404."). An agent links frames the way it
   // links files — `[Full table](applications.md)` beside `applications.md` in its lane folder — and the
@@ -2258,20 +2743,20 @@ PAGE = """<!doctype html>
                                              body: JSON.stringify({ id: t.id, lane }) })
         .then(r => {
           if (!r.ok) throw new Error(String(r.status));
-          if (live === lane) { explicitCamera(); lookOrWait(t.id, LOOK, true, lookReq(null, "link")); }
+          if (live === lane) { explicitCamera("link"); lookOrWait(t.id, LOOK, true, lookReq(null, "link")); }
         })
         .catch(() => linkNote("No frame \\u201c" + t.id + "\\u201d on this lane"));
       return;
     }
     e.preventDefault();
-    explicitCamera();
+    explicitCamera("link");
     setFocused(t.id);
     aimAt(t.id);
     rememberExplicit(el, 80);
     zoomTo(el, 80, true);
   });
 
-  // A RELATIVE IMAGE RESOLVES AGAINST THE FRAME'S OWN LANE FOLDER (JJ, 2026-10-09: "So the images
+  // A RELATIVE IMAGE RESOLVES AGAINST THE FRAME'S OWN LANE FOLDER (JJ: "So the images
   // are not rendering"). `![x](join-en.png)` in a markdown or html frame resolved against the canvas
   // page's URL and 404'd on every lane; the agent meant the png beside the frame's file, which the
   // server serves at /canvas/file/<lane>/<name>. Only a plain file name is rewritten (the route
@@ -2280,6 +2765,33 @@ PAGE = """<!doctype html>
     const s = String(src || "").replace(/^\\.\\//, "");
     if (!s || !/^[^/\\\\:?#]+$/.test(s)) return null;
     return "/canvas/file/" + encodeURIComponent(lane) + "/" + encodeURIComponent(s);
+  }
+  // A VIDEO OR A SONG WRITTEN AS A PICTURE PLAYS (vela). In a markdown frame `![](clip.mp4)` is the
+  // natural way to write it, and marked makes it an <img> of an mp4, which shows nothing: on JJ, "the
+  // frame that you focused ... doesn't have any pictures", until magnus rewrote it by hand as a <video>. So an image
+  // whose file is a video becomes the <video> the canvas's written recipe prescribes ("a lone
+  // <video> with autoplay muted loop playsinline for hands-free playback, plus controls"), as magnus wrote it that day;
+  // an audio file gets controls only, so nothing makes a sound by itself. Its alt or title carries over as the
+  // player's title.
+  const MEDIA_EXTS = __MEDIA_EXTS__;   // folder.MEDIA_TYPES: extension -> "video" | "audio", the sidecars the server serves
+  function mediaFromImages(body) {
+    for (const img of [...body.querySelectorAll("img[src]")]) {
+      const src = img.getAttribute("src") || "";
+      const file = src.split(/[?#]/)[0].toLowerCase();
+      const dot = file.lastIndexOf(".");
+      const kind = dot < 0 ? null : MEDIA_EXTS[file.slice(dot)] || null;
+      if (!kind) continue;
+      const m = document.createElement(kind);
+      m.setAttribute("src", src);
+      m.setAttribute("controls", "");
+      if (kind === "video") {
+        for (const a of ["autoplay", "muted", "loop", "playsinline"]) m.setAttribute(a, "");
+        m.muted = true;   // the attribute alone is not the property on an element made in script, and autoplay needs it
+      }
+      const label = img.getAttribute("title") || img.getAttribute("alt");
+      if (label) m.setAttribute("title", label);
+      img.replaceWith(m);
+    }
   }
   function resolveLaneImages(body, lane) {
     // Images, and since 2026-10-28 the video and audio a frame plays (JJ: "the ability to play
@@ -2296,7 +2808,7 @@ PAGE = """<!doctype html>
     for (const m of body.querySelectorAll("video, audio")) if (m.querySelector("source")) m.load();
   }
 
-  // A HIDDEN LANE'S PICTURES WAIT FOR ITS LANE (JJ, 2026-11-04 18:54: "Now your canvas is empty."). The
+  // A HIDDEN LANE'S PICTURES WAIT FOR ITS LANE (JJ: "Now your canvas is empty."). The
   // page holds every lane's frames, and an <img> in a display:none lane still downloads: one load of
   // the main session asked for 282 files, dexter's 191 PNGs among them at up to 25 MB each, six at a
   // time, while the load event waited for all of them. The lane he looks at queued behind the ones he
@@ -2423,13 +2935,13 @@ PAGE = """<!doctype html>
   // seeks to one and plays only to the next beat (or the end), then HOLDS there, so the animation
   // advances as the agent explains it rather than running ahead of the voice. "<" + "/script>" so this
   // page's own script block is not closed by the string.
-  // THE FRAME FITS ITS CONTENT, never the other way round (JJ 2026-11-19 15:36:00: "But I thought the frames would
+  // THE FRAME FITS ITS CONTENT, never the other way round (JJ: "But I thought the frames would
   // accommodate the content and not the other way around"; 15:35:38, a bandwidth frame drawn taller than its declared
   // box showed a scroll bar). We can't read a sandboxed opaque-origin document, so the driver reports the content's
   // scroll size whenever it overflows the box ({size}), on load, on a resize and once a second while it plays, and
   // the page grows the box to it (`animSize`). window.width/height stay the first guess. Its own scrollbars are
   // hidden: nothing inside an animation can be scrolled (the iframe takes no pointer), so one only ever hid content.
-  // A POINT INSIDE THE ANIMATION (vela's design, approved 2026-11-19 15:38, after JJ 15:01:23 "Can you highlight in
+  // A POINT INSIDE THE ANIMATION (the design, approved, after JJ "Can you highlight in
   // animations?"). A selector can't reach into this sandboxed document, so the file may opt in beside its beats:
   // `window.highlights = [short names]` and `window.highlight(name | null)`. The page sends {cbAnim: "highlight", name};
   // only a declared name (or null, the clear) reaches the file, and the driver re-seeks the current t so it paints now,
@@ -2437,6 +2949,11 @@ PAGE = """<!doctype html>
   const ANIM_DRIVER = "<script>(() => {" +
     "const W = window; let t0 = 0, from = 0, until = -1, d = 0, beats = {}, sent = '', lastFit = 0, over = null, asks = 0;" +
     "let lights = null, cur = 0, playing = false, hlTold = false;" +
+    // PAUSED: no requestAnimationFrame at all, the last frame held. Each animation repainting every frame while
+    // nobody could see it took his GPU to 100% (a lane of 18 of them, open). The page says play or pause
+    // (`gateAnims`); resuming shifts the clock by the time paused, so it goes on where it stopped.
+    "let paused = false, pausedAt = 0, ticking = false, tick = null;" +
+    "const runLoop = () => { if (!ticking && tick && playing && !paused) { ticking = true; requestAnimationFrame(tick); } };" +
     "const light = name => {" +
     "  if (!lights || (name !== null && !lights.includes(name))) return;" +
     "  try { W.highlight(name); }" +
@@ -2462,12 +2979,14 @@ PAGE = """<!doctype html>
     "};" +
     "addEventListener('message', e => {" +
     "  if (e.source !== parent || !e.data) return;" +
-    "  if (e.data.cbAnim === 'restart') { t0 = performance.now(); until = -1; }" +
+    "  if (e.data.cbAnim === 'restart') { t0 = performance.now(); pausedAt = t0; until = -1; }" +
     "  if (e.data.cbAnim === 'beat' && e.data.name in beats) {" +
     "    from = beats[e.data.name];" +
     "    until = Math.min(d, ...Object.values(beats).filter(v => v > from));" +
-    "    t0 = performance.now();" +
+    "    t0 = performance.now(); pausedAt = t0;" +
     "  }" +
+    "  if (e.data.cbAnim === 'pause' && !paused) { paused = true; pausedAt = performance.now(); }" +
+    "  if (e.data.cbAnim === 'play' && paused) { paused = false; t0 += performance.now() - pausedAt; runLoop(); }" +
     "  if (e.data.cbAnim === 'highlight' && (e.data.name === null || typeof e.data.name === 'string')) light(e.data.name);" +
     "});" +
     "addEventListener('load', () => {" +
@@ -2492,17 +3011,47 @@ PAGE = """<!doctype html>
     "  fit();" +
     "  try { const ro = new ResizeObserver(fit); ro.observe(document.documentElement);" +
     "        if (document.body) ro.observe(document.body); } catch (_) {}" +
-    "  t0 = performance.now(); playing = true;" +
-    "  const tick = now => {" +
+    "  t0 = performance.now(); pausedAt = t0; playing = true;" +
+    "  tick = now => {" +
+    "    if (paused) { ticking = false; return; }" +
     "    if (now - lastFit > 1000) { lastFit = now; fit(); }" +
     "    const s = Math.max(0, now - t0) / 1000;" +
     "    cur = until < 0 ? s % d : Math.min(from + s, until);" +
-    "    try { W.seek(cur); } catch (_) { return; }" +
+    "    try { W.seek(cur); } catch (_) { ticking = false; return; }" +
     "    requestAnimationFrame(tick);" +
     "  };" +
-    "  requestAnimationFrame(tick);" +
+    "  runLoop();" +
     "});" +
     "})();<" + "/script>";
+
+  // AN ANIMATION PLAYS ONLY WHERE HE CAN SEE IT. JJ, "whenever I run my Chrome browser, the GPU jumps to 100%": every
+  // animation on the open lane repainted every frame, on screen or not, and a lane held 18 of them. Now one plays only
+  // while its card is on screen in the open canvas of the live lane, the tab visible, and the card at least
+  // ANIM_PLAY_MIN_PX wide (smaller, it is a thumbnail of a board at a zoom-out); otherwise it holds its frame and asks
+  // for no animation frames at all. Pure so the test runs it.
+  const ANIM_PLAY_MIN_PX = 160;
+  function animPlays(s) {
+    if (s.lane !== s.live || s.hidden || !s.portReady || !s.rect || !s.port) return false;
+    const r = s.rect, p = s.port;
+    if (r.width < ANIM_PLAY_MIN_PX) return false;
+    return r.right > p.left && r.left < p.right && r.bottom > p.top && r.top < p.bottom;
+  }
+  // Tell each animation whether to play: on every settled camera move, lane switch, tab show or hide, canvas open or
+  // close, a new animation, and once a second for whatever else moves a card. Only a change is posted.
+  function gateAnims() {
+    const port = portReady() ? view.getBoundingClientRect() : null;
+    for (const [lane, c] of canvases) {
+      for (const card of c.cards.values()) {
+        const a = card.body && card.body._anim;
+        if (!a || !a.setPlaying) continue;
+        const f = a.frame;
+        a.setPlaying(!!f && f.isConnected && animPlays({ lane, live, hidden: document.hidden, portReady: !!port, port,
+                                                           rect: f.getBoundingClientRect() }));
+      }
+    }
+  }
+  document.addEventListener("visibilitychange", () => gateAnims());
+  setInterval(() => gateAnims(), 1000);
 
   // An animation's reported content size, or null: only from that frame's own window, numbers only, within bounds.
   function animSize(e, win) {
@@ -2582,7 +3131,7 @@ PAGE = """<!doctype html>
       } catch (err) {
         body.innerHTML = "<pre></pre>";
         body.firstChild.textContent = String(err && err.message || err);
-        // JJ, 2026-09-24: the error shows on the canvas but the AGENT that drew it never learned and
+        // JJ: the error shows on the canvas but the AGENT that drew it never learned and
         // gave up, falling back to markdown. RETURN it so `place()` reports the failure to the server
         // regardless of live lane — the real case is an agent drawing while JJ is on ANOTHER lane,
         // where the live-lane-only `report()` never runs, so a silent "ok" was all the agent saw.
@@ -2634,8 +3183,9 @@ PAGE = """<!doctype html>
         body.replaceChildren(md);
         scopeSvgIds(body);   // raw inline <svg> in markdown; mermaid's own ids are unique per render
         openLinksOutside(body);
+        mediaFromImages(body);   // before resolveLaneImages, so the player's src is the lane file's
         resolveLaneImages(body, msg.lane || live);
-        // FENCED MERMAID INSIDE MARKDOWN (JJ, 2026-09-29: "agents are writing a markdown frame with
+        // FENCED MERMAID INSIDE MARKDOWN (JJ: "agents are writing a markdown frame with
         // Mermaid inside of it, and the mermaid doesn't render"). marked turns ```mermaid into a plain
         // <pre><code class="language-mermaid"> block and stops there, so the diagram showed as its
         // source. Render each block with the same mermaid.render a `.mmd` frame uses, in place. A bad
@@ -2686,7 +3236,7 @@ PAGE = """<!doctype html>
       body.appendChild(img);
       holdImages(body, msg.lane || live);
     } else if (msg.kind === "anim") {
-      // AN ANIMATION PLAYS LIVE (JJ, 2026-10-23: "why do we need to render to MP4 to play it on the
+      // AN ANIMATION PLAYS LIVE (JJ: "why do we need to render to MP4 to play it on the
       // canvas?"). The file sets `window.duration` and defines `window.seek(t)`, drawing every pixel
       // from t; ANIM_DRIVER, appended to it, loops seek over the duration on requestAnimationFrame.
       // SANDBOXED to scripts only: no same-origin, so the agent's code cannot reach this page, its
@@ -2723,8 +3273,11 @@ PAGE = """<!doctype html>
       if (said) { frame.style.width = said.width + "px"; frame.style.height = said.height + "px"; }
       const post = m => { if (frame.contentWindow) frame.contentWindow.postMessage(m, "*"); };
       // `lights`: the names the file declared it can light (null: no API; `said` null: it never reported, unknown).
+      let playingNow;   // what the frame was last told: undefined until the first gate, so that one always goes
       body._anim = { beats: new Set((said && said.beats) || []),
                      lights: said ? (Array.isArray(said.highlights) ? new Set(said.highlights) : null) : undefined,
+                     frame,
+                     setPlaying(on) { if (on === playingNow) return; playingNow = on; post({ cbAnim: on ? "play" : "pause" }); },
                      restart() { post({ cbAnim: "restart" }); },
                      beat(name) { post({ cbAnim: "beat", name }); },
                      highlight(name) { post({ cbAnim: "highlight", name }); } };
@@ -2739,8 +3292,9 @@ PAGE = """<!doctype html>
       };
       addEventListener("message", onSize);
       relayoutSoon();
+      setTimeout(() => gateAnims(), 0);   // once its card is in place: off screen, it stops at once
     } else if (msg.kind === "live") {
-      // A LIVE FRAME (JJ 2026-11-19 12:21-12:26: "Command Bridge only holds the ability to render a live frame and the
+      // A LIVE FRAME (JJ: "Command Bridge only holds the ability to render a live frame and the
       // communication channel and protocol back through it"; "the frame itself should be self-contained into a single
       // thing"). Its own folder's page, served under a CSP that gives it no network (live.PAGE_CSP), in an iframe
       // SANDBOXED to scripts: no same-origin, so its code cannot reach this page, its token or its routes. It talks
@@ -2777,7 +3331,7 @@ PAGE = """<!doctype html>
     } else {
       body.innerHTML = "";
     }
-    unshrink(body);
+    unshrink(body, msg.kind);
     highlight(body);
     addCodeCopy(body, msg.kind);
   }
@@ -2866,7 +3420,7 @@ PAGE = """<!doctype html>
   // stop any native drag that starts inside a card (Firefox ignores -webkit-user-drag).
   document.addEventListener("dragstart", e => { if (e.target.closest && e.target.closest(".card[data-frame]")) e.preventDefault(); }, true);
 
-  // ---- copy buttons (JJ, 2026-10-01) ------------------------------------------------------------
+  // ---- copy buttons (JJ) ------------------------------------------------------------
   // "content" copies what the agent wrote — the frame's SOURCE (markdown, mermaid, html, svg, json,
   // text), which is what pastes usefully elsewhere — or, for an image frame, the picture itself.
   // "path" copies the full path of the file the frame renders.
@@ -2914,10 +3468,117 @@ PAGE = """<!doctype html>
       return m.kind === "image" ? copyImage(withSession(String(m.content || ""))) : copyText(String(m.content ?? ""));
     });
     if (c.path) mk("path", "Copy the path of this frame's file", () => copyText(c.path));
+    const m = c.src || {};
+    if (m.kind === "markdown" && m.file) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = "edit"; b.title = "Edit this frame's markdown here";
+      b.addEventListener("pointerdown", e => e.stopPropagation());
+      b.addEventListener("click", e => { e.stopPropagation(); openEditor(c); });
+      tools.appendChild(b);
+    }
     bar.appendChild(tools);
   }
 
-  // A COPY BUTTON ON EVERY CODE BLOCK (JJ, 2026-10-22: "Whenever there is code in a frame in Command
+  // ---- EDIT IN PLACE (JJ: "It'd be great if we could edit right in the canvas."; then, a
+  // plain markdown text box). The frame's source in a text box under its title bar; Save (or Ctrl+S) writes his text
+  // over the frame's file through /frame-edit, which refuses if the agent changed the file while he typed (his text
+  // stays in the box) and tells the lane that owns the frame. Cancel, or Esc with nothing changed, puts the frame back.
+  function openEditor(c) {
+    if (c.el.querySelector(":scope > .editor")) return;
+    if (reading === c.el) stopReading();
+    // His hand is on the canvas: no look follows its card, or replays, while he edits (review finding 9).
+    tellTouched(); cancelFlight(); handCancelsLook("edit"); looksDone();
+    const m = c.src || {};
+    const base = String(m.content ?? "");
+    const ed = document.createElement("div");
+    ed.className = "editor";
+    const ta = document.createElement("textarea");
+    ta.value = base; ta.spellcheck = true;
+    const row = document.createElement("div"); row.className = "row";
+    const btn = (label, cls, fn) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = label; if (cls) b.className = cls;
+      b.addEventListener("click", e => { e.stopPropagation(); fn(); });
+      row.appendChild(b); return b;
+    };
+    const msg = document.createElement("span"); msg.className = "msg";
+    let force = false, saving = false;
+    const save = async () => {
+      if (saving || c.orphan) return;                 // one save in flight at a time (review finding 8)
+      saving = true; saveBtn.disabled = true;
+      try { await saveOnce(); } finally { saving = false; saveBtn.disabled = !!c.orphan; }
+    };
+    const saveOnce = async () => {
+      msg.textContent = "saving…";
+      let r, body = {};
+      try {
+        // With this page's token, as a live frame's tap carries it (/live/tap): /frame-edit is the voice server's
+        // route, which takes the token, not the canvas's own.
+        let parentSearch = "";
+        try { parentSearch = window.parent !== window ? window.parent.location.search : ""; } catch (_) {}
+        const tok = new URLSearchParams(location.search).get("token") || new URLSearchParams(parentSearch).get("token") || "";
+        let url = withSession("/frame-edit");
+        if (tok) url += (url.indexOf("?") < 0 ? "?" : "&") + "token=" + encodeURIComponent(tok);
+        r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lane: m.lane || live, id: m.id, base, text: ta.value, force }) });
+        body = await r.json().catch(() => ({}));
+      } catch (err) { msg.textContent = "not saved: " + String(err && err.message || err); return; }
+      if (r.ok) { closeEditor(c, ta.value); return; }
+      if (body.code === "conflict") {
+        force = true;
+        saveBtn.textContent = "save anyway";
+        msg.textContent = "The agent changed this frame while you edited. Your text is still here: save anyway, or cancel.";
+        return;
+      }
+      msg.textContent = "not saved: " + (body.error || ("HTTP " + r.status));
+    };
+    const saveBtn = btn("save", "save", save);
+    btn("cancel", "", () => closeEditor(c, null));
+    row.appendChild(msg);
+    ed.append(ta, row);
+    // For drop(): a removed frame must not take his unsaved text with it (review finding 2).
+    ed._dirty = () => ta.value !== base;
+    ed._orphaned = () => {
+      c.orphan = true;
+      saveBtn.disabled = true;
+      msg.textContent = "This frame was removed from the lane. Copy your text before you cancel.";
+    };
+    // ...and it came back (rewritten, unhidden, or a reconnect's sync): editable again, and a save is checked against
+    // the file as it is now, so the agent's new version is never overwritten silently (second review, finding 1).
+    ed._revived = () => {
+      c.orphan = false;
+      saveBtn.disabled = false;
+      msg.textContent = "The frame is back. Saving checks your text against its current file.";
+    };
+    // Not a pan, not a zoom, not a frame drag: the editor is his.
+    ed.addEventListener("pointerdown", e => e.stopPropagation());
+    ta.addEventListener("keydown", e => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === "s" || e.key === "S")) { e.preventDefault(); save(); return; }
+      if (e.key === "Escape") {
+        if (ta.value === base) closeEditor(c, null);
+        else msg.textContent = "Unsaved changes: save, or cancel to drop them.";
+      }
+    });
+    c.body.style.display = "none";
+    c.body.after(ed);
+    ta.focus();
+    relayoutSoon();
+  }
+  function closeEditor(c, saved) {
+    const ed = c.el.querySelector(":scope > .editor");
+    if (ed) ed.remove();
+    c.body.style.display = "";
+    // A frame removed while he edited goes now that its editor is closed.
+    if (c.orphan) { c.orphan = false; drop(c.src.id, c.src.lane); return; }
+    // Show what he saved at once; the watcher's re-render of the file follows with the same text.
+    if (saved !== null && c.src) { c.src = { ...c.src, content: saved }; paint(c.body, c.src); }
+    // A re-render that came while the body was hidden waited as `pending` (a diagram can't lay out unseen): draw it now
+    // (review finding 3: after Cancel a frame showed "diagram renders when this lane is on screen").
+    else if (c.pending) { const p = c.pending; c.pending = null; place(p); }
+    relayoutSoon();
+  }
+
+  // A COPY BUTTON ON EVERY CODE BLOCK (JJ: "Whenever there is code in a frame in Command
   // Bridge, I would like that code section to have a copy button as well"), prompted by a `winget
   // upgrade` line magnus put on a frame for him to run: the frame's own copy takes the whole source.
   // Copies the block's text and nothing else. A plain text frame is one block, which the frame's own
@@ -3061,6 +3722,7 @@ PAGE = """<!doctype html>
       el.innerHTML = '<div class="bar"></div><div class="body"></div>';
       canvasFor(msg.lane || live).el.appendChild(el);
       c = { el, body: el.querySelector(".body"), at: null };
+      watchDetails(c);   // the <details> he opens or closes keep his state through every repaint
       known.set(id, c);
       canvas.order.push(id);
       RO.observe(el);   // re-pack when this card's content finishes rendering (see relayoutSoon)
@@ -3091,6 +3753,10 @@ PAGE = """<!doctype html>
       bar.appendChild(age);
     }
     c.src = msg; c.path = msg.path || msg.file || "";
+    if (c.orphan) {                                   // a frame removed while he edited is back
+      const ed = c.el.querySelector(":scope > .editor");
+      if (ed && ed._revived) ed._revived(); else c.orphan = false;
+    }
     if (msg.kind !== "ink") addCopyTools(bar, c);
     paintAges();
     // A background lane must be invisible until it raises a hand — so it does
@@ -3100,7 +3766,7 @@ PAGE = """<!doctype html>
       paintEmpty();   // not left to layout: a closed canvas's iframe runs no animation frame
       requestAnimationFrame(() => layout());
     }
-    // A DIAGRAM IS NOT DRAWN WHILE IT CANNOT BE SEEN (JJ, 2026-09-29: "after opening the canvas … the
+    // A DIAGRAM IS NOT DRAWN WHILE IT CANNOT BE SEEN (JJ: "after opening the canvas … the
     // mermaid inside the markdown frame is not rendering"). mermaid lays text out with real
     // measurements, and inside a display:none lane — or the whole canvas iframe before it is opened —
     // there are none, so it throws "Could not find a suitable point for the given distance" and the
@@ -3112,6 +3778,7 @@ PAGE = """<!doctype html>
       c.pending = msg;
       c.body.innerHTML = '<pre class="md"></pre>';
       c.body.firstChild.textContent = "diagram renders when this lane is on screen";
+      c.ver = null;                                     // nothing of any version is drawn: no reading is of one
       return;
     }
     c.pending = null;
@@ -3137,10 +3804,12 @@ PAGE = """<!doctype html>
       // A corrupt file can define the name and throw when called: that is the library's failure, not the frame's.
       try { renderError = await paint(c.body, msg); }
       catch (_) { showSource(c, msg, [msg.kind + "'s library"]); lacking.push(msg.kind); }
+      restoreDetails(c.body, c.touched);
     }
     c.el.dataset.painted = "1";   // a look waiting for this card frames it only once it is drawn
+    c.ver = msg.ver;              // the version now drawn: only from here is a reading of this card a reading of it
     if (needsLayout(msg) || msg.kind === "vega" || msg.kind === "anim") {
-      // Report the render outcome for a diagram frame REGARDLESS of live lane (JJ, 2026-09-24), so
+      // Report the render outcome for a diagram frame REGARDLESS of live lane (JJ), so
       // the drawing agent learns it FAILED instead of seeing a silent "ok" on a blank frame. null
       // clears a prior failure on a good re-render. Markdown with ```mermaid blocks counts too: its
       // error was returned by paint() and then dropped here (2026-10-06).
@@ -3148,6 +3817,35 @@ PAGE = """<!doctype html>
     }
     if (lane === live) requestAnimationFrame(() => layout());
     paintLanes();
+  }
+
+  // A <details> HE OPENED OR CLOSED KEEPS HIS STATE THROUGH ITS FRAME'S REPAINT (vela: the tasks
+  // board's "Show N more" snapped shut under him on every refresh of the live frame; found on 441022b: one the markup
+  // ships open that he closed snapped open again). Only HIS toggles are kept (vela): every <details> he never
+  // touched follows the markup, so an agent that opens a section to draw his eye still can. His toggle is a click on
+  // the <details>'s own <summary> (Enter/Space on it click too) that changed `open`; a script setting `open`, ours
+  // after a repaint included, is never recorded. Keyed by the element's `data-key`, else its place among the frame's
+  // <details>. Any frame's <details>, not only the board's.
+  function detailsKey(body, d) {
+    return d.dataset.key || "#" + [...body.querySelectorAll("details")].indexOf(d);
+  }
+  function watchDetails(c) {
+    c.touched = new Map();
+    c.body.addEventListener("click", (e) => {
+      const s = e.target.closest ? e.target.closest("summary") : null;
+      const d = s ? s.parentElement : null;
+      if (!d || d.tagName !== "DETAILS" || d.querySelector(":scope > summary") !== s) return;
+      const was = d.open, key = detailsKey(c.body, d);
+      // the toggle is the click's default action, done by the time this runs; a prevented click changes nothing
+      setTimeout(() => { if (d.open !== was) c.touched.set(key, d.open); }, 0);
+    }, true);
+  }
+  function restoreDetails(body, state) {
+    if (!state.size) return;
+    [...body.querySelectorAll("details")].forEach((d, i) => {
+      const k = d.dataset.key || "#" + i;
+      if (state.has(k)) d.open = state.get(k);
+    });
   }
 
   function drop(id, lane) {
@@ -3158,6 +3856,10 @@ PAGE = """<!doctype html>
     const showing = name === live && portReady();
     const onScreen = showing && cardOnScreen(c.el);
     const reading = onScreen && viewAim() === id;
+    // HIS UNSAVED EDIT OUTLIVES THE FRAME (review of f79d329, finding 2): the agent renamed or deleted the file, or the
+    // 24-hour filter hid it, while he typed. The card stays with his text and says so; closing the editor drops it.
+    const ed = c.el.querySelector(":scope > .editor");
+    if (ed && ed._dirty && ed._dirty()) { ed._orphaned(); return; }
     try { RO.unobserve(c.el); } catch (_) {}
     c.el.remove();
     canvas.cards.delete(id);
@@ -3198,9 +3900,16 @@ PAGE = """<!doctype html>
   function clearAll(lane) {
     const name = lane || live;
     const canvas = canvasFor(name);
+    // HIS UNSAVED EDIT SURVIVES A CLEAR too, as it survives drop() (second review, finding 3): the card stays, orphaned.
+    const keep = [];
+    for (const [id, c] of canvas.cards) {
+      const ed = c.el.querySelector(":scope > .editor");
+      if (ed && ed._dirty && ed._dirty()) { ed._orphaned(); keep.push([id, c]); }
+    }
     canvas.el.innerHTML = "";
     canvas.cards.clear();
     canvas.order.length = 0;
+    for (const [id, c] of keep) { canvas.el.appendChild(c.el); canvas.cards.set(id, c); canvas.order.push(id); }
     owed.delete(name);
     canvas.cam = { x: 0, y: 0, k: 1 };
     if (name === live) {
@@ -3219,12 +3928,25 @@ PAGE = """<!doctype html>
     });
   }
 
-  function unshrink(root) {
+  function unshrink(root, kind) {
     // Mermaid stamps width="100%" and an inline max-width on its <svg>, which
     // makes the drawing track its container instead of having a size of its
     // own. Give it back its intrinsic size from the viewBox, or the layout has
     // nothing real to measure.
-    const svg = root.querySelector("svg");
+    // ONLY an svg mermaid made, or an svg frame that gives no size of its own. It used to take the FIRST svg of
+    // ANY frame, so an html frame's own `<svg width="588" height="562" viewBox="600 40 900 860">` lost its
+    // width and height and was drawn at 900x860 (regulus, the overlay frames, worked around
+    // with `width:588px!important`). An author's size is the author's call.
+    let svg = null;
+    if (kind === "mermaid") svg = root.querySelector(":scope > svg");
+    else if (kind === "markdown") svg = root.querySelector(".md-mermaid > svg");
+    else if (kind === "svg" || kind === "ink") {
+      // A percentage is not a size: `width="100%"` is the stamp mermaid (and an mmdc export) puts on its svg, and
+      // inside a card sized to its content it resolves to nothing.
+      const own = root.querySelector(":scope > svg");
+      const sized = a => { const v = own.getAttribute(a); return v != null && !/%\\s*$/.test(v); };
+      if (own && !sized("width") && !sized("height")) svg = own;
+    }
     if (!svg) return;
     svg.removeAttribute("width");
     svg.removeAttribute("height");
@@ -3269,14 +3991,14 @@ PAGE = """<!doctype html>
   }
 
   // The frame the camera was last brought to. THE CAMERA TAKES PRECEDENCE OVER
-  // HIGHLIGHTING (JJ, 2026-08-27): "you should always have a scene or a frame
+  // HIGHLIGHTING (JJ): "you should always have a scene or a frame
   // focused before highlighting" — so the focused frame is the search SCOPE,
   // not just the view. On a canvas of five diagrams a bare `VT` matched a
   // subgraph in a flowchart the camera was nowhere near, and the highlight
   // landed off screen where it could not possibly help.
   let focused = null;
 
-  // AN ANIMATION STARTS OVER WHEN HIS VIEW LANDS ON IT (JJ 2026-11-19 15:38:21-47: "I have been flicking back and
+  // AN ANIMATION STARTS OVER WHEN HIS VIEW LANDS ON IT (JJ: "I have been flicking back and
   // forth between them and they just continue playing what they were playing." · "the animation should start playing,
   // or restart playing, as soon as I flick into them, as soon as we focus them, either you or me through the arrows").
   // Every change of the focused frame goes through here: his arrows and links, the landing when he opens the canvas,
@@ -3331,7 +4053,7 @@ PAGE = """<!doctype html>
             nth('[class*="messageLine"]')].filter(Boolean);
   }
 
-  // AN ARROW BY WHAT IT SAYS (JJ, 2026-10-21: pointing must reach the ARROWS of a sequence diagram).
+  // AN ARROW BY WHAT IT SAYS (JJ: pointing must reach the ARROWS of a sequence diagram).
   // A message has no id or alias to name it, only its label, so `point "push: the turn"` (or a
   // prefix of it, or its slug `push-the-turn`) finds the message whose label it is and returns the
   // whole step — number, label and arrow — the same three elements `step:N` lights. An exact label
@@ -3501,7 +4223,7 @@ PAGE = """<!doctype html>
     // `mermaid-<ts>-L_gate_kept_0` (doesn't start with "L") with class
     // `flowchart-link` (not `edgePath`) — it slipped BOTH old filters, sat earlier
     // in the DOM than the `...-kept` cluster, and `point kept` hit the arrow, not
-    // the box (JJ, 2026-09-03). Drop `flowchart-link` and any `L_`-segment id too.
+    // the box (JJ). Drop `flowchart-link` and any `L_`-segment id too.
     const rest = [...root.querySelectorAll("[id]")].filter(
       n => !/^L[-_]/.test(n.id) && !/(?:^|[-_])L[-_]/.test(n.id)
         && !n.classList.contains("edgePath") && !n.classList.contains("flowchart-link"));
@@ -3537,16 +4259,17 @@ PAGE = """<!doctype html>
     // Clear the previous pointer first: two things lit at once is exactly the
     // strobe-light failure the research warned about.
     // ONLY WHAT THE PAGE MADE (mizar on 5b0aa27, vela 2026-11-18 11:35): a frame's own `.pointed` and `.halo` are
-    // its business, so the page clears what it marked `data-cb-pointed` and the halo straight under the stage.
+    // its business, so the page clears what it marked `data-cb-pointed` and the halo straight under the stage. It
+    // never adds or removes a `pointed` class at all: the attribute is the whole mark (mizar's nit on 7086f8b).
     if (litAnim) { litAnim.highlight(null); litAnim = null; }
-    stage.querySelectorAll("[data-cb-pointed]").forEach(n => { n.classList.remove("pointed"); n.removeAttribute("data-cb-pointed"); });
+    stage.querySelectorAll("[data-cb-pointed]").forEach(n => n.removeAttribute("data-cb-pointed"));
     stage.querySelectorAll(":scope > .halo").forEach(n => n.remove());
     let els = findEls(selector);
     // Inside an animation the FRAME paints the emphasis, so its card gets no ring (a ring would light the whole frame).
     const lit = lightOf(selector, els);
     if (lit) { lit.anim.highlight(lit.name); litAnim = lit.anim; els = els.filter(el => el !== lit.host); }
     if (els.length > 1) halo(els);        // one box around the group
-    else els.forEach(el => { el.classList.add("pointed"); el.setAttribute("data-cb-pointed", ""); });
+    else els.forEach(el => el.setAttribute("data-cb-pointed", ""));
     // A beat mark is how narration drives an animation: one path for `point`, a `cue` and a say's marks.
     const b = beatOf(selector);
     if (b) { beatAsked = { frame: b.frame, at: performance.now() }; b.anim.beat(b.name); }
@@ -3714,6 +4437,9 @@ PAGE = """<!doctype html>
     const TICK_MS = STREAM_STALL_MS / 4;
     let ctrl = null, retryT = null, closed = false, delay = STREAM_RETRY_MS, stall = STREAM_STALL_MS;
     let openedAt = 0, lastByteAt = 0, lastTick = performance.now();
+    // Why the next connect is a reconnect, and since when the stream has been down: the server stamps both
+    // (`canvas_stream_open`, G3, vela). Null on the first connect, and again once one opens.
+    let reconnectWhy = null, downSince = 0;
     function deliver(block) {
       let name = "message";
       const data = [];
@@ -3731,6 +4457,7 @@ PAGE = """<!doctype html>
       }
     }
     function dropped() {
+      if (!reconnectWhy) { reconnectWhy = "dropped"; downSince = performance.now(); }
       if (api.onerror) api.onerror();
       // A stream that lived a while was fine and has just ended. One that dies straight after opening must not
       // turn into a whole replay every second.
@@ -3743,10 +4470,14 @@ PAGE = """<!doctype html>
       if (ctrl) ctrl.abort();
       const mine = ctrl = new AbortController();
       openedAt = lastByteAt = performance.now();
+      let url = withSession("/events");
+      if (reconnectWhy) url += (url.indexOf("?") < 0 ? "?" : "&") + "reconnect=" + reconnectWhy
+                               + "&down_ms=" + Math.round(performance.now() - downSince);
       try {
-        const resp = await fetch(withSession("/events"), { signal: mine.signal, cache: "no-store",
-                                                           headers: { Accept: "text/event-stream" } });
+        const resp = await fetch(url, { signal: mine.signal, cache: "no-store",
+                                        headers: { Accept: "text/event-stream" } });
         if (!resp.ok) throw new Error("HTTP " + resp.status);
+        reconnectWhy = null;
         if (api.onopen) api.onopen();
         const reader = resp.body.getReader();
         const text = new TextDecoder();
@@ -3790,6 +4521,7 @@ PAGE = """<!doctype html>
         if (asleep) { lastByteAt = now; return; }
         if (now - openedAt > stall * 2 && now - lastByteAt < stall) stall = STREAM_STALL_MS;
         if (now - lastByteAt > stall) {
+          if (!reconnectWhy) { reconnectWhy = "stalled"; downSince = lastByteAt; }
           stall = Math.min(stall * 2, STREAM_STALL_MAX_MS);
           if (api.onerror) api.onerror();
           connect();
@@ -3958,7 +4690,7 @@ PAGE = """<!doctype html>
     }
     await place(msg);
     refreshEmbeds(msg, lane);
-    // AN EDIT NEVER MOVES THE CAMERA (JJ, 2026-10-22 15:37: "remove the feature … that makes the
+    // AN EDIT NEVER MOVES THE CAMERA (JJ: "remove the feature … that makes the
     // camera move whenever there are edits on a frame. I think the way to move the camera is through
     // pointing"). Spec 022 flew here on every edit, and a lone frame was re-fitted on every save; now
     // only `point --look`, `say --show` and a click on a frame link move it. A lane he has never
@@ -3990,6 +4722,9 @@ PAGE = """<!doctype html>
     synced = true;
     const want = PIN || msg.live;
     if (want && want !== live) useLane(want); else paintLanes();
+    // A capture's shutter waits for this: the lane on screen once the pin applied (shot.ready_selector), never a
+    // page still connecting (regulus: a 390x844 shot of "Connecting to the canvas…" on lane main)
+    if (SHOT !== null) document.documentElement.dataset.shotLane = live;
     paintEmpty();
     // This document got as far as drawing, so the watchdog's count of failed starts is done with.
     if (new URLSearchParams(location.search).has("boot")) {
@@ -4084,42 +4819,47 @@ PAGE = """<!doctype html>
       return;
     }
     if (msg.lane && msg.lane !== live) return;  // server already refused it
-    pendingLook = null;   // a cue is a newer gesture than a look still waiting for its frame
-    lookHold = null;
+    dropLook("cue");      // a cue is a newer gesture than a look still waiting for its frame
     if (msg.clip) { cancelCue(); startCueOnClip(String(msg.clip), msg.marks); return; }   // its clip's clock
     const held = clipLeadUntil - Date.now();
     if (held > 0) { cancelCue(); cueTimers.push(setTimeout(() => runCue(msg.marks), held)); }
     else runCue(msg.marks);
   });
-  es.addEventListener("point", e => {
-    const msg = JSON.parse(e.data);
+  es.addEventListener("point", e => onPointMsg(JSON.parse(e.data)));
+  function onPointMsg(msg) {
     if (msg.lane && msg.lane !== live) {  // server already refused it
       if (msg.zoom || msg.look) reportLook(lookReq(msg, "point"), "other_lane");
       return;
     }
-    if (msg.replay && !replayIsNews(msg)) return;   // seen, or his hand moved since: his view stays his
+    if (msg.replay && !replayIsNews(msg)) {   // seen, or his hand moved since: his view stays his
+      if (msg.at && (msg.zoom || msg.look)) reportLook(lookReq(msg, "point"), "replay_skipped");
+      return;
+    }
     if (msg.at) lookSent(msg);
     // A plain `point` is a deliberate override, so it wins over a schedule
     // still running — otherwise the next mark would yank the highlight back.
     cancelCue();
-    pendingLook = null;   // a newer point supersedes one still waiting for its frame
+    dropLook(msg.replay ? "replay" : "point");   // a newer point supersedes one still waiting for its frame
     point(msg.selector);
     // Pointing and moving the camera are one gesture when asked for together:
     // a highlight outside the viewport is a reference with no referent.
     if (msg.zoom || msg.look) {
-      explicitCamera();
+      explicitCamera(msg.replay ? "replay" : "point");
       lookOrWait(msg.selector, POINT_LOOK, false, lookReq(msg, "point"));
     }
-  });
-  es.addEventListener("look", e => {
-    const msg = JSON.parse(e.data);
+  }
+  es.addEventListener("look", e => onLookMsg(JSON.parse(e.data)));
+  function onLookMsg(msg) {
     if (msg.lane && msg.lane !== live) {  // server already refused it
       reportLook(lookReq(msg, "look"), "other_lane");
       return;
     }
-    if (msg.replay && !replayIsNews(msg)) return;   // seen, or his hand moved since: his view stays his
+    if (msg.replay && !replayIsNews(msg)) {   // seen, or his hand moved since: his view stays his
+      if (msg.at) reportLook(lookReq(msg, "look"), "replay_skipped");
+      return;
+    }
     if (msg.at) lookSent(msg);
-    explicitCamera();
+    explicitCamera(msg.replay ? "replay" : "look");
     // `look --all` is a deliberate step back to the whole canvas, so it drops
     // the scope with the view: nothing is focused, and a selector may match
     // anywhere again.
@@ -4127,11 +4867,46 @@ PAGE = """<!doctype html>
     // The camera and the search scope move together (lookAt sets `focused`). This is the rule:
     // focus a frame, THEN highlight inside it. A frame not drawn yet is waited for.
     lookOrWait(msg.id, LOOK, false, lookReq(msg, "look"));
-  });
+  }
+  // BACK TO THE FRONT, THE LAST LOOK COMES WITH IT (JJ, the Android app minimized: "I had
+  // command bridge minimized and the frame didn't move"). A look sent while the page was away reached a stream
+  // that had died there (no answer from the page, ever; it landed 30 s later, on the reconnect's replay) or a
+  // page frozen mid-run. So a page coming back asks for its live lane's last camera move at once and runs it
+  // under the replay rules: only if it is news, never over his own pan. Coming back is the tab turning visible,
+  // a return from the page cache, or this timer finding a gap no running page has (a frozen WebView fires no
+  // visibilitychange, and its timers stop and restart where they were).
+  const FROZEN_GAP_MS = 5000;
+  function wokeAfterFreeze(prev, now) { return now - prev > FROZEN_GAP_MS; }
+  // A WebView can turn visible before its network is back (the verifier), so a failed ask is tried
+  // again, CATCH_UP_TRIES in all, CATCH_UP_RETRY_MS apart, while the page stays visible.
+  const CATCH_UP_TRIES = 4, CATCH_UP_RETRY_MS = 2000;
+  let lookCatchUpBusy = false;
+  function catchUpLook(left) {
+    if (lookCatchUpBusy || document.hidden) return;
+    left = typeof left === "number" ? left : CATCH_UP_TRIES - 1;
+    lookCatchUpBusy = true;
+    fetch(withSession("/canvas/last-look"), { cache: "no-store" }).then(r => r.json()).then(d => {
+      lookCatchUpBusy = false;
+      if (!d || !d.payload || !d.payload.replay) return;
+      if (d.event === "point") onPointMsg(d.payload);
+      else if (d.event === "look") onLookMsg(d.payload);
+    }).catch(() => {
+      lookCatchUpBusy = false;
+      if (left > 0) setTimeout(() => catchUpLook(left - 1), CATCH_UP_RETRY_MS);
+    });
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) catchUpLook(); });
+  window.addEventListener("pageshow", e => { if (e.persisted) catchUpLook(); });
+  let frozenTick = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    if (wokeAfterFreeze(frozenTick, now)) catchUpLook();
+    frozenTick = now;
+  }, 1000);
   es.addEventListener("zoom", e => {
     const msg = JSON.parse(e.data);
     if (msg.lane && msg.lane !== live) return;  // server already refused it
-    explicitCamera();
+    explicitCamera("zoom");
     if (msg.selector) {
       const el = findEl(msg.selector);
       if (el) zoomTo(el);
@@ -4158,8 +4933,12 @@ PAGE = """<!doctype html>
 # a frame, so `applications.md` and `costs.vl.json` resolve to their ids and the two cannot drift.
 PAGE = PAGE.replace("__FRAME_EXTS__", json.dumps([ext for ext, _ in KINDS]))
 
+# An image in a markdown frame whose file is one of the sidecar media types becomes a player (`mediaFromImages`), read
+# from the SAME table the server serves them by, so a type it serves always plays and the two cannot drift.
+PAGE = PAGE.replace("__MEDIA_EXTS__", json.dumps({ext: mime.split("/")[0] for ext, mime in MEDIA_TYPES.items()}))
+
 # The camera's contain/width-fit choice uses the say gate's own legibility floor, so the zoom `look`
-# lands on and the verdict the gate reads cannot disagree (JJ, 2026-10-23).
+# lands on and the verdict the gate reads cannot disagree (JJ).
 PAGE = PAGE.replace("__READABLE_PX__", json.dumps(CANVAS_READABLE_PX))
 PAGE = PAGE.replace("__CB_DEFAULT_SESSION__", DEFAULT_SESSION)
 

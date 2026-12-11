@@ -24,7 +24,7 @@ NGROK_API = "http://127.0.0.1:4040/api/tunnels"
 """ngrok's local agent API (the same one `status` reads): loopback, up whenever a tunnel is."""
 
 ORDER = ("lan", "ngrok", "tunnel", "tailscale")
-"""JJ, 2026-10-14: *"Wi-Fi, and ngrok is the fallback, and then Tailscale."* `tunnel` is any other
+"""JJ: *"Wi-Fi, and ngrok is the fallback, and then Tailscale."* `tunnel` is any other
 https front asserted with COMMAND_BRIDGE_PUBLIC_URL (cloudflared, a reverse proxy)."""
 
 

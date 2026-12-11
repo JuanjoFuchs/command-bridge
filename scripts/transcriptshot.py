@@ -5,7 +5,7 @@
 WHY THIS EXISTS. Spec 013 shipped lane names into the transcript and two defects went out with it
 that no assertion caught: the tag column was a fixed 3.5rem while "YOU -> CODEX" has `nowrap`, so
 the name overlapped the words; and the receipt tick was appended as a third child of a two-column
-grid, landing in an implicit cell instead of trailing the sentence. JJ, 2026-08-24: *"The check
+grid, landing in an implicit cell instead of trailing the sentence. JJ: *"The check
 marks are weird. They don't change color... the text of what I'm saying is overlapping with the
 names of the agents."*
 
@@ -27,6 +27,8 @@ import pathlib
 import socketserver
 import sys
 import threading
+
+import browser_low
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB = ROOT / "command_bridge" / "web"
@@ -91,7 +93,7 @@ def main() -> int:
     httpd, port = serve_static()
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
             for label, size in [("phone", {"width": 412, "height": 915}),
                                 ("desktop", {"width": 1100, "height": 800})]:
                 ctx = browser.new_context(viewport=size, device_scale_factor=2)

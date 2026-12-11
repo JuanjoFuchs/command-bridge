@@ -115,7 +115,7 @@ def test_a_recopy_replaces_the_folder_and_leaves_nothing_of_the_old_one(frame, c
 
 
 def test_doctor_names_the_old_template_app_frames_left_in_a_lane():
-    # The template frame apps are retired (JJ 12:21); a lane still holding one gets a finding with the way out.
+    # The template frame apps are retired (JJ); a lane still holding one gets a finding with the way out.
     lane = canvas_root(config.DEFAULT_SESSION) / "magnus"
     lane.mkdir(parents=True, exist_ok=True)
     for name in ("tasks.html", "tasks.app.json", "tasks.data.json", "tasks.look.tpl"):

@@ -102,9 +102,9 @@ on-lane the camera **animates** to each edit, off-lane the focus **coalesces** t
   **keep their positions** and the new one is placed in free space; the board does **not** re-pack or
   jump. Positions are persisted (survive restart). A collision/overlap is resolved by moving only the
   **new** frame. An explicit, on-demand **relayout** is available for when JJ wants the board re-packed.
-  *(2026-09-24: "I wouldn't want the whole board to jump every time.")*
+  *("I wouldn't want the whole board to jump every time.")*
 - **FR7 — auto-focus follows the latest created/edited file.** ⚠ **SUPERSEDED 2026-10-22 (with KD5,
-  AC7, AC8):** an edit never moves the camera, on any lane, in any mode — JJ, 15:37: *"for command
+  AC7, AC8):** an edit never moves the camera, on any lane, in any mode — JJ: *"for command
   bridge, I think we need to remove the feature or turn off the feature that makes the camera move
   whenever there are edits on a frame. I think the way to move the camera is through pointing."* Only
   `point --look`, `say --show` and a frame-link click move it; `relayout` and a pushed `reload` keep it
@@ -173,7 +173,7 @@ on-lane the camera **animates** to each edit, off-lane the focus **coalesces** t
 ## Key Decisions
 
 - **KD1 — a frame is a file; the folder is the store.** The unit of the canvas is a native file in a
-  per-agent folder, not a record in a JSON blob. *(JJ, 2026-09-24, verbatim in the Prompt.)*
+  per-agent folder, not a record in a JSON blob. *(JJ, verbatim in the Prompt.)*
 - **KD2 — the tool owns the index; agents never hand-edit it.** *(JJ: "agents should not hand-edit the
   JSON index.")* **Superseded within the session:** JJ first said the index is *"edited by using the set
   command"* (a tool-mediated write, still true in spirit), then refined it to **the watcher maintains it
@@ -182,11 +182,11 @@ on-lane the camera **animates** to each edit, off-lane the focus **coalesces** t
 - **KD3 — the index references files, never copies content.** This is what removes the duplication JJ
   spotted; content has exactly one home (the file), and editing the file re-renders with no re-import.
 - **KD4 — sticky layout, not reflow.** Positions persist; a new frame fills a gap; the board never jumps.
-  A whole-board re-pack is an explicit on-demand action. *(JJ, 2026-09-24.)*
+  A whole-board re-pack is an explicit on-demand action. *(JJ.)*
 - **KD5 — auto-focus follows the latest edit; on-lane animate, off-lane coalesce.** Focus is automatic,
   not an agent verb. On the live lane it animates to each edit; off-lane it collapses to the latest and
   replays on switch-back, extending spec 017's held-look. A background-update opt-out exists (FR7).
-  *(JJ, 2026-09-24.)*
+  *(JJ.)*
 - **KD6 — the agent surface is `point` + `shot` (+ `say`); everything structural is automatic.** *(JJ:
   "maybe the only commands are focus and point, if any … and a shot.")* Focus, too, is automated (KD5),
   so of the canvas verbs only `point` and `shot` remain agent-facing.

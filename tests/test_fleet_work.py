@@ -1,8 +1,9 @@
-"""A lane's file activity includes its sub-agents' (JJ, 2026-09-29).
+"""A lane's file activity includes its sub-agents' (JJ).
 
 The working-vs-waiting tests that lived here (watches, background jobs, listeners, async sub-agents)
-moved with their rule out of Command Bridge, which now reads that state from the optional agent-state file
-(`agent_state.py`) and derives none of it; what `fleet` still reads from a session log is what each lane touched.
+moved with their rule to the agent-state gatherer in Tokens Not Included (spec 002 AC16, ported and
+seen red there). Command Bridge now reads that state from the gatherer's file (`agent_state.py`) and
+derives none of it; what `fleet` still reads from a session log is what each lane touched.
 """
 import datetime as dt
 import json

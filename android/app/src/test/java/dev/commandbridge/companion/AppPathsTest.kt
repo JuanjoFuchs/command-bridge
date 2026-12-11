@@ -8,7 +8,7 @@ import org.junit.Test
 
 /** Spec 049 AC3/AC4 (every path from one pairing) and spec 048 AC3 (the cover's timing rule). */
 class AppPathsTest {
-    private val lan = AppPath("lan", "http://192.168.1.169:8765")
+    private val lan = AppPath("lan", "http://192.168.1.42:8765")
     private val ngrok = AppPath("ngrok", "https://abc.ngrok-free.app")
     private val ts = AppPath("tailscale", "https://pc.tail1.ts.net")
     private val other = AppPath("tunnel", "https://bridge.example.com")
@@ -18,10 +18,10 @@ class AppPathsTest {
     }
 
     @Test fun eachPathIsValidatedForItsKind() {
-        assertEquals(lan, PathSet.validate("lan", "http://192.168.1.169:8765/"))
-        assertNull(PathSet.validate("lan", "https://192.168.1.169:8765"))      // the LAN is http only
+        assertEquals(lan, PathSet.validate("lan", "http://192.168.1.42:8765/"))
+        assertNull(PathSet.validate("lan", "https://192.168.1.42:8765"))      // the LAN is http only
         assertNull(PathSet.validate("lan", "http://8.8.8.8:8765"))             // and private only
-        assertNull(PathSet.validate("lan", "http://192.168.1.169"))            // with a port
+        assertNull(PathSet.validate("lan", "http://192.168.1.42"))            // with a port
         assertNull(PathSet.validate("ngrok", "http://abc.ngrok-free.app"))     // a tunnel is https only
         assertNull(PathSet.validate("ftp", "https://x.app"))                    // an unknown kind
         assertEquals(ts, PathSet.validate("tailscale", "https://pc.tail1.ts.net/some/path"))
@@ -39,13 +39,13 @@ class AppPathsTest {
         assertEquals("ngrok", PathSet.classify("https://abc.ngrok-free.app"))
         assertEquals("tunnel", PathSet.classify("https://bridge.example.com"))
         val link = Protocol.parsePairLink("commandbridge://pair?base=https%3A%2F%2Fpc.tail1.ts.net" +
-            "&lan=http%3A%2F%2F192.168.1.169%3A8765&code=c")!!
+            "&lan=http%3A%2F%2F192.168.1.42%3A8765&code=c")!!
         assertEquals(listOf(lan, ts), PathSet.fromPairLink(link))
     }
 
     @Test fun the080PrefsBecomeTheFirstSetSoNoRePairIsNeeded() {
-        assertEquals(listOf(lan, ngrok), PathSet.fromLegacy("https://abc.ngrok-free.app", "http://192.168.1.169:8765"))
-        assertEquals(listOf(lan), PathSet.fromLegacy(null, "http://192.168.1.169:8765"))
+        assertEquals(listOf(lan, ngrok), PathSet.fromLegacy("https://abc.ngrok-free.app", "http://192.168.1.42:8765"))
+        assertEquals(listOf(lan), PathSet.fromLegacy(null, "http://192.168.1.42:8765"))
         assertEquals(emptyList<AppPath>(), PathSet.fromLegacy("http://not-https.example", null))
     }
 

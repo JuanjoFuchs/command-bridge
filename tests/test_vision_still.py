@@ -1,6 +1,6 @@
 """Vision slice 1: a still of the laptop screen, on his say-so, guarded.
 
-JJ, 2026-11-13 17:12: "maybe some vision models or something that can help detect systematically when to capture and
+JJ: "maybe some vision models or something that can help detect systematically when to capture and
 what part of the screen to capture, so that we don't fill up the context window nor spend tokens unnecessarily."
 vela, 2026-11-15 15:17: consent each session as he ruled for the phone (11-14 12:57:08), never on by default, the grant
 in status; untrusted fencing, the app blacklist refusal and expiry all required. The grabber and the window list are
@@ -294,7 +294,7 @@ def test_his_voice_means_a_positive_verdict_not_a_maybe(scored, speaker, sim, wa
 
 def test_the_catch_runs_after_the_voiceprint_and_the_echo_guard():
     import inspect
-    src = inspect.getsource(server._emit)
+    src = inspect.getsource(server._emit_turn)              # the turn's body; `_emit` sets its timing id around it
     at = src.index("_vision_voice(")
     assert at > src.index("voiceprint.should_address(") and at > src.index('addressed, reason = False, "echo"')
     assert "reason != \"echo\"" in src[:at][-600:], "an echoed clip never reaches the consent catch"
@@ -320,7 +320,7 @@ def test_say_refuses_it_before_anything_is_synthesized(state, monkeypatch):
     assert status == 400 and body["code"] == "consent_phrase" and synth == []
 
 
-# --- his two calls (JJ, 2026-11-15 18:04:23-25, via magnus and vela): the orb off ends consent; a grant lapses ----
+# --- his two calls (JJ): the orb off ends consent; a grant lapses ----
 
 class _Sock:
     async def send_json(self, _obj):

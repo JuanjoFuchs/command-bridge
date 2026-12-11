@@ -1,6 +1,6 @@
 """Where HIS attention went, lane by lane, through time: the data and chart behind `command-bridge attention`.
 
-JJ, 2026-09-22 (dev.jsonl turns 6151-6159): "the histogram, which is not about the agents but about ME. About
+JJ (dev.jsonl turns 6151-6159): "the histogram, which is not about the agents but about ME. About
 how I provide my attention throughout and who I give more attention and who I give less, and how it shifts."
 
 Attention is what the card's starvation cue reads: his ADDRESSED turns to a lane (with how long he spoke) and

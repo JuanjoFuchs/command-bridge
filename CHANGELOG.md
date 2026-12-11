@@ -1,6 +1,62 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+Everything built since 0.3.0, grouped by what you notice. The entries after this summary give the
+details of the newest changes.
+
+**On your phone**
+- An Android app keeps the voice channel open with another app in front or the screen off, and
+  shows what it heard in a notification. Pair it once from a link; it then tries home Wi-Fi, then
+  ngrok, then Tailscale on its own. It is a thin wrapper: behaviour ships from the server, so most
+  changes need no app update.
+- Important clips reach you as a heads-up even with the orb off, and turning the orb off hangs up
+  the call, so the car and the phone let go of the audio.
+
+**Talking**
+- Speech to text can use a GPU (Parakeet), and falls back to the CPU cleanly.
+- A voiceprint keeps other voices out; a guest lane lets a voice that isn't yours through.
+- Mute and unmute by voice ("hey <agent>, mute"); while muted, nothing you say is kept.
+- An agent can't talk over you or past something you said that it hasn't read, and a clip that
+  waited too long reminds the agent instead of starting into you. Held clips can be edited before
+  they play.
+- Words come out right at any speed: numbers, versions and names are spoken forms before synthesis.
+- The audio of your turns is kept on this machine for 14 days, so a misheard turn can be checked
+  against what you said (`COMMAND_BRIDGE_KEEP_TURN_AUDIO`, on by default; set it off to keep none).
+
+**Several agents at once**
+- Liaison mode: one lead speaks to you and holds the camera; the agents under it brief the lead, and
+  the lead shows you a worker's frame by copying it.
+- The lead is told when a worker stops, stalls or finishes, gets a digest of the fleet, and a hang
+  alarm when a lane's logs stop growing.
+- One server holds several sessions side by side, and the page switches between them.
+
+**The canvas**
+- A `say` carries the frame it's about, so the canvas opens on it before the first word, and the
+  agent is told whether the frame landed in front of you.
+- Frames are files in the agent's folder; animations can be narrated beat by beat; live frames
+  update from their data.
+- You can read, select and copy a frame's text, edit a markdown frame in place, and step through a
+  lane's frames with previous and next arrows. The camera stays on the frame you are looking at.
+- With the canvas open in two places, agents follow the one your hand is on.
+- An agent can be given a still of the laptop screen, only when you say so, for that session.
+
+**The repo canvas and the colony**
+- Every repo the agents touch is a box, drawn as a sunflower or a tree, with each agent's reads,
+  writes and commits on it. The work view draws the agents as a tree, with their briefs on its
+  lines. Repo boxes can be hidden before a demo.
+- The bottom strip shows each agent working, idle or waiting on you.
+- The colony tab shows Tokens Not Included, a separate app, through a token-gated proxy.
+
+**Running it**
+- Lighter on the machine: `watch` waits on a server push instead of polling, `serve` stops churning
+  the disk, and `/status` costs a fraction of the file operations it did.
+- A restart no longer wakes every agent, and a `watch` rides through it.
+- Command Bridge lends the GPU to a transcription tool while it reprocesses.
+- The `COMMAND_BRIDGE_AGENT_STATE_FILE` setting is gone: the agent-state file is always
+  `~/.agent-state/agents.json`.
+- Windows and Linux are supported. macOS is not tested or supported yet, and contributions to add it
+  are welcome.
 
 ### Added
 
@@ -13,10 +69,10 @@
   is refused while he is mid-utterance (`he_is_speaking`). Every page and the app adopt the server's
   mute. To make the unmute hearable, a muted page and app 0.9.2 keep sending audio, with no level and
   no speaking signal.
-- **Agent state from an optional file.** `/fleet/state`, the cards and the lead alerts take each lane's
-  working / idle / waiting / delegating from a JSON file another program writes
-  (`COMMAND_BRIDGE_AGENT_STATE_FILE`, default `~/.agent-state/agents.json`; the format is in
-  `command_bridge/agent_state.py`). Without it they say the state is unavailable.
+- **The colony tab shows Tokens Not Included.** The repo canvas's `colony` tab is a separate app now,
+  in a frame through a token-gated proxy at `/tni/` (`COMMAND_BRIDGE_TNI_URL`, default
+  `http://127.0.0.1:8790`), so it works on a phone over the tunnel too. When it isn't running the tab
+  says so, with the command, and recovers by itself.
 
 - **Narrate an animation beat by beat.** An `.anim.html` frame may name its moments,
   `window.beats = {"turn-detect": 1.2, "asr": 3.0}`, and `point <id>:<beat>` (or a
@@ -53,8 +109,10 @@
 
 ### Removed
 
-- **The three.js office view.** Its renderer, art and vendored three.js, the model in the page, the
-  `he_speaks` broadcast, the 7-day history, `note_type`, and `command-bridge frames` with `/page/frames`.
+- **The colony's own code.** Its three.js renderer, art and vendored three.js, the model in the page,
+  the `he_speaks` broadcast, the 7-day history, `note_type`, and `command-bridge frames` with
+  `/page/frames`: all of it served only the colony, which now lives in Tokens Not Included. `frames`
+  answers with TNI's own recording, `GET :8790/frames`.
 - **The npm and WinGet channels.** command-bridge installs from PyPI (`pipx` / `uv tool install
   "command-bridge[all]"`), with the install script straight from this repository (`install.ps1` /
   `install.sh`), or — on Windows without Python — from the bundle zip on each GitHub Release.

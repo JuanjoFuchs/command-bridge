@@ -1,6 +1,6 @@
 """`lane_unanswered` reads only the turns it has not already weighed (the 2026-11-13 CPU find).
 
-magnus 12:58: JJ kept seeing 100% CPU. py-spy put the server's event loop in `lane_unanswered` in 6 of 10
+magnus: JJ kept seeing 100% CPU. py-spy put the server's event loop in `lane_unanswered` in 6 of 10
 dumps: it walked the WHOLE turn log once per lane on every snapshot (22,303 turns x 15 lanes, ~70 ms), and
 the status pump snapshots every second, five times a second while he talks, plus every `/status`. The log is
 read incrementally already; the walk over it was not. Now each lane keeps where it stopped and only the new
@@ -39,7 +39,24 @@ def _reference(st) -> dict:
 
 
 def _same(a: dict, b: dict) -> bool:
-    return a.keys() == b.keys() and all(abs(a[k] - b[k]) <= 0.2 for k in a)
+    return a == b
+
+
+@pytest.fixture
+def both(st, monkeypatch):
+    """`(scan, reference)` read at ONE instant: the clock is frozen for the pair, so they can be compared exactly.
+
+    They used to read `time.time()` each, and under load (the full suite at below-normal priority) more
+    than the 0.2 s tolerance passed between the two, so a correct scan read 6.6 s against the walk's 6.8 s and the
+    test failed on main and branches alike. The ages come from the same turns, so with one clock they are equal."""
+    import time
+
+    def read():
+        t = time.time()
+        with monkeypatch.context() as m:
+            m.setattr(time, "time", lambda: t)
+            return st.lane_unanswered(), _reference(st)
+    return read
 
 
 @pytest.fixture
@@ -57,7 +74,7 @@ def _say(lane, addressed=True, text="x"):
     store.append_turn("t", text, 0.0, 1.0, addressed, lane=lane, stamp_lane=True)
 
 
-def test_it_answers_exactly_what_the_whole_log_walk_answered(st):
+def test_it_answers_exactly_what_the_whole_log_walk_answered(st, both):
     rng = random.Random(7)
     lanes = ["claude", "codex", "orion", "vela", store.BROADCAST, None]
     for step in range(400):
@@ -66,8 +83,23 @@ def test_it_answers_exactly_what_the_whole_log_walk_answered(st):
             last = store.last_turn_id("t")
             st.lane_read_through[rng.choice(["claude", "codex", "orion", "vela"])] = rng.randint(-1, last)
         if step % 7 == 0:
-            assert _same(st.lane_unanswered(), _reference(st)), step
-    assert _same(st.lane_unanswered(), _reference(st))
+            assert _same(*both()), step
+    assert _same(*both())
+
+
+def test_a_slow_machine_between_the_two_reads_changes_nothing(st, both, monkeypatch):
+    """The failure, forced: the clock moves a second between the scan and the walk. Mutation: read the two
+    on their own clocks again (drop the freeze in `both`) and this goes red."""
+    import time
+    for lane in ("claude", "codex"):
+        _say(lane)
+    real, calls = time.time, [0]
+
+    def drifting():
+        calls[0] += 1
+        return real() + calls[0]                     # every read a second later than the one before
+    monkeypatch.setattr(time, "time", drifting)
+    assert _same(*both())
 
 
 class _Counting(dict):
@@ -115,7 +147,7 @@ def test_a_moved_cursor_restarts_from_the_cursor_not_the_top(st, counted):
     assert "claude" not in st.lane_unanswered(), "answering clears the debt"
 
 
-def test_a_rewritten_log_is_read_again(st):
+def test_a_rewritten_log_is_read_again(st, both):
     for _ in range(5):
         _say("claude")
     assert "claude" in st.lane_unanswered()
@@ -123,10 +155,10 @@ def test_a_rewritten_log_is_read_again(st):
         pass                                         # the log was replaced by an empty one
     assert st.lane_unanswered() == {}
     _say("codex")
-    assert _same(st.lane_unanswered(), _reference(st)) and "codex" in st.lane_unanswered()
+    assert _same(*both()) and "codex" in st.lane_unanswered()
 
 
-def test_a_log_replaced_by_a_longer_one_is_read_again(st):
+def test_a_log_replaced_by_a_longer_one_is_read_again(st, both):
     # Not shorter, so only noticing that the first turn is a different one can tell.
     for _ in range(5):
         _say("claude")
@@ -135,5 +167,5 @@ def test_a_log_replaced_by_a_longer_one_is_read_again(st):
         pass
     for _ in range(8):
         _say("codex")
-    got = st.lane_unanswered()
-    assert _same(got, _reference(st)) and "claude" not in got and "codex" in got
+    got, ref = both()
+    assert _same(got, ref) and "claude" not in got and "codex" in got

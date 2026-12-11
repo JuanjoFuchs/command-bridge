@@ -1,4 +1,4 @@
-"""Spec 054: `serve` must not churn the disk. JJ, 2026-10-15 14:32: "And we definitely should cut our
+"""Spec 054: `serve` must not churn the disk. JJ: "And we definitely should cut our
 own churn ourselves."
 
 Measured on the live server: ~22,600 non-read/write file operations a second, which kept Microsoft

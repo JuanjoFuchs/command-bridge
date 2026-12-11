@@ -13,7 +13,7 @@ blocks: []
 
 The page is session-based by platform rule: Android Chrome stops a page's microphone the moment another
 app is in front or the screen is off (`ai-docs/reference/browser.md`, "The mic is foreground-only").
-That doc called a native app "out of scope". JJ moved the scope on 2026-10-09: he wants to switch to
+That doc called a native app "out of scope". JJ moved the scope: he wants to switch to
 another app and keep talking and listening, and he wants notifications.
 
 Research (2026-10-09, sources in the session report) settled the shape:
@@ -32,7 +32,7 @@ The server stays dumb and unchanged in behaviour (AGENTS.md: "This tool is DUMB 
 app is a second client of the existing socket, not a new protocol.
 
 **Known tradeoff, stated rather than discovered:** JJ reaches the laptop over **ngrok** today
-(2026-10-09, his choice). ngrok terminates TLS on its servers, so audio crosses a third party's
+(his choice). ngrok terminates TLS on its servers, so audio crosses a third party's
 infrastructure — in tension with Convention 6 ("Local only"). The app takes whatever URL he pastes, so
 Tailscale (`https://<host>.<tailnet>.ts.net`) is the local-only path and needs no app change.
 

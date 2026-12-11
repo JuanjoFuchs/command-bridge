@@ -1,6 +1,6 @@
-"""Vision slice 1: a still of the laptop screen, on his say-so, guarded (JJ 2026-11-13 17:12; vela 2026-11-15).
+"""Vision slice 1: a still of the laptop screen, on his say-so, guarded (JJ; vela).
 
-JJ, 2026-11-13 17:12: "maybe some vision models or something that can help detect systematically when to capture and
+JJ: "maybe some vision models or something that can help detect systematically when to capture and
 what part of the screen to capture, so that we don't fill up the context window nor spend tokens unnecessarily." The
 prior-art research set the build order, cheapest proof first: (1) the laptop
 screen `still` plus a zoom region. This is (1). No model: a capture is pixels to a file, nothing judges them.

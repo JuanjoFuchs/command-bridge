@@ -1,7 +1,7 @@
 """heard_via: where he is speaking from, on every turn, say and status.
 
-JJ, 2026-11-15 11:32:15: "I would actually expect Command Bridge to give you all this telemetry. You should know. How
-am I speaking to you?" · 11:32:27: "like through the phone or the computer or, you know, my headset or the speaker
+JJ: "I would actually expect Command Bridge to give you all this telemetry. You should know. How
+am I speaking to you?" · "like through the phone or the computer or, you know, my headset or the speaker
 phone or whatever. Over the internet or the Wi-Fi, you should have all that telemetry."
 
 vela, 11:35: where no real signal exists the field is unknown or null, never a guess, and every route read from a

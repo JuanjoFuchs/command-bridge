@@ -30,5 +30,8 @@ the camera and the frame it was framed on) and reads it back once. `scripts/canv
 No stop+serve needed — only a server-CODE change (`server.py`, `config.py`, `tts.py`, …) needs
 `stop`+`serve`.
 
+The colony tab's Tokens Not Included is a separate app with its own rule: its page checks `./build` and reloads itself
+inside the frame, so nothing here pushes it.
+
 ⚠ **A server restart that changes how pages are SERVED (the routes, the signature stamp) needs one
 refresh of an open tab**; a restart alone does not, because the pages compare signatures.

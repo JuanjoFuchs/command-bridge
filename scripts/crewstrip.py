@@ -27,6 +27,8 @@ import socketserver
 import sys
 import threading
 
+import browser_low
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "command_bridge", "web")
 VERBOSE = "-v" in sys.argv
@@ -119,7 +121,7 @@ PURE = """() => {
                              'a', 102.5, 600, 3)),
     empty: round(V.crewRuns([], 'a', 100, 600, 3)),
   };
-  // The CARD state the strip samples. The agent-state file decides (agent_state.py; the mapping is
+  // The CARD state the strip samples. The agent-state file decides (TNI spec 002 FR11; the mapping is
   // pinned in tests/test_agent_state.py); the card only words it. One lane, 'x', not live unless
   // said; `work` is its `fleet_state` answer ('unavailable' when the file is missing or stale).
   const card = ({ work, watching = false, live = false, reported = '' }) =>
@@ -190,7 +192,7 @@ def pure_checks(page):
     check(c["reportedThinking"] == "idle", "AC7: the server's idle outranks a stale reported thinking")
     check(c["unknownNoWatch"] == "unknown" and c["unknownWatch"] == "unknown"
           and c["noAnswerNoWatch"] == "unknown" and c["noAnswerWatch"] == "unknown",
-          "with no agent state for the lane the card says unknown; a watch decides nothing", str(c))
+          "TNI 002 FR11: with no agent state for the lane the card says unknown; a watch decides nothing", str(c))
     check(c["unavailable"] == "unavailable" and c["unavailableLive"] == "listening",
           "FR12: a missing or stale file reads unavailable (his own live lane still listening)", str(c))
     check(r["unknownDraws"] == "", "and the strip draws nothing for it", repr(r["unknownDraws"]))
@@ -324,7 +326,7 @@ def main():
     httpd, port = serve(WEB)
     url = f"http://127.0.0.1:{port}/index.html?mock=crew"
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = browser_low.launch(p)
         for vw, vh in ((1280, 800), (412, 915)):
             ctx = browser.new_context(viewport={"width": vw, "height": vh}, device_scale_factor=1)
             page = ctx.new_page()
@@ -339,7 +341,7 @@ def main():
             got = pixel_checks(page)
             check(got["H"] > 48, f"the fleet canvas is up ({got['W']}x{got['H']})")
             g = got["geom"]
-            # 3 px a row since 2026-10-28 (JJ: "Half the current size should be enough")
+            # 3 px a row since (JJ: "Half the current size should be enough")
             check(g["rows"] == len(ROWS) and g["rh"] == 3 and g["H"] - g["top"] == 3 * len(ROWS),
                   f"the strip is one 3px row per lane, no taller ({g})")
             check(not console, "no page errors", "; ".join(console[:3]))

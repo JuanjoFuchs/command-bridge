@@ -37,6 +37,8 @@ import subprocess
 import sys
 import threading
 
+import browser_low
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WEB = ROOT / "command_bridge" / "web"
 TUNNEL_PORT = 8765
@@ -189,7 +191,7 @@ def main() -> int:
     results = []
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
             # His two real surfaces: the phone he actually talks into, and the desktop the page
             # is usually open on. A narrower phone is included because 360px is the common floor.
             for label, w, h in [("phone", 412, 915), ("phone-narrow", 360, 800),

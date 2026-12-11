@@ -99,6 +99,9 @@ class VoiceService : Service() {
 
     private val main = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
+    // This service's own id, sent on every hello: the server closes this service's older socket when it comes back on
+    // a new one after a dropped path, and never the app's WebView page or a laptop tab, which have their own.
+    private val serviceId = "a" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
     private var endpoint: Protocol.Endpoint? = null
     private var socket: WebSocket? = null
     private val connected = AtomicBoolean(false)
@@ -303,7 +306,7 @@ class VoiceService : Service() {
                 driven = false
                 main.post { lastReport = null }
                 send(JSONObject().put("type", "hello").put("sample_rate", Protocol.SAMPLE_RATE)
-                    .put("streams", true)
+                    .put("streams", true).put("instance", serviceId)
                     .put("mic", JSONObject().put("device", "android-companion").put("echoCancellation", true))
                     // Spec 044: the primitives this app can carry out.
                     .put("native", Primitives.hello(appVersion())))

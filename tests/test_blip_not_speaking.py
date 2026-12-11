@@ -1,6 +1,6 @@
 """A click is not him speaking: `say` must not refuse on a blip the segmenter will throw away.
 
-magnus, 2026-10-28 (JJ at 10:59: *"I was not speaking."*): `say` was refused `user_speaking` with an
+magnus (JJ: *"I was not speaking."*): `say` was refused `user_speaking` with an
 empty `partial` three times — 10:58:31, 10:58:40, 11:15:13. The timing log shows each one 0.1-1.0 s
 after a silence->speech onset that never became an utterance: 266 onsets that day, 131 utterances.
 One 20 ms window above the noise threshold set `_seen_speech`, which held `speech_active` and

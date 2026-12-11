@@ -1,6 +1,6 @@
 """The canvas page's own styles never reach inside a frame.
 
-JJ, 2026-11-18 11:27:28-31, on a tasks mock in his laptop canvas: "it's weird ... These are not cards, these are lines."
+JJ, on a tasks mock in his laptop canvas: "it's weird ... These are not cards, these are lines."
 The frame named its task boxes `.card`, and the page's own `.card` rule (its frame chrome: position:absolute,
 width:max-content) is global, so every task box was absolutely positioned and they stacked into lines. A frame's HTML
 renders inline in the page, so any page rule keyed on a bare common class reaches it: `.card`, `.lane`, `.halo`.
@@ -99,10 +99,18 @@ const lightOf = () => null;
 point('#target');
 point('#target');
 console.log(JSON.stringify({ ownHalo: !own.halo.removed, ownPointed: own.pointed.cls.has('pointed'),
-  pageHaloGone: pageHalo.removed, targetLit: target.cls.has('pointed') }));
+  pageHaloGone: pageHalo.removed, targetLit: 'data-cb-pointed' in target.attrs,
+  targetClass: target.cls.has('pointed') }));
 """
-    got = json.loads(subprocess.run([_NODE, "-e", js], capture_output=True, text=True, check=True, timeout=20).stdout)
-    assert got == {"ownHalo": True, "ownPointed": True, "pageHaloGone": True, "targetLit": True}, got
+    got = json.loads(subprocess.run([_NODE, "-e", js], capture_output=True, text=True, encoding="utf-8", check=True, timeout=20).stdout)
+    assert got == {"ownHalo": True, "ownPointed": True, "pageHaloGone": True, "targetLit": True,
+                   "targetClass": False}, got   # mizar's nit on 7086f8b: the mark is the attribute, never the class
+
+
+def test_the_page_never_touches_a_pointed_class():
+    assert not re.findall(r"""classList\.\w+\(\s*["']pointed["']""", JS), "the page's mark is data-cb-pointed only"
+    bare = [s for s in _selectors() if re.search(r"\.pointed(?![\w-])", s)]
+    assert not bare, ("a page rule a frame's own .pointed would match", bare[:6])
 
 
 def test_the_page_finds_its_halo_and_its_pointer_by_what_only_it_sets():

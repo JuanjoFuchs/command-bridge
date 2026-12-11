@@ -1,8 +1,8 @@
 """Spec 053: Command Bridge lends the GPU while a transcription tool reprocesses.
 
-JJ, 2026-10-15 14:00: "I actually liked option two better." · "Assuming that the reprocess by moving
+JJ: "I actually liked option two better." · "Assuming that the reprocess by moving
 Command Bridge to the CPU would be fast. And then after it finishes, we return Command Bridge to the
-GPU." · 14:01: "The same happens with the synthesization, right? We move it to the CPU while we're
+GPU." · "The same happens with the synthesization, right? We move it to the CPU while we're
 lending the GPU."
 
 The models are faked at their library boundary (sherpa-onnx, onnxruntime, kokoro-onnx): no GPU is
@@ -105,8 +105,15 @@ def kokoro(monkeypatch, tmp_path):
         def get_outputs(self):
             return []
 
+    class RunOptions:
+        def __init__(self):
+            self.entries = {}
+
+        def add_run_config_entry(self, key, value):
+            self.entries[key] = value
+
     ort = types.SimpleNamespace(InferenceSession=Sess, SessionOptions=lambda: types.SimpleNamespace(),
-                                preload_dlls=lambda: None)
+                                RunOptions=RunOptions, preload_dlls=lambda: None)
 
     class Kokoro:
         sess: Any = None
@@ -164,6 +171,110 @@ def test_restoring_from_a_lend_keeps_the_pool_option(kokoro):
     k.set_provider("cpu")
     k.set_provider(None)
     assert k._kokoro.sess.options["CUDAExecutionProvider"]["arena_extend_strategy"] == "kSameAsRequested"
+
+
+# The pool gives back after every run (procyon; magnus: bound the voice model's arena). The server
+# held 6,011 MiB of GPU and 9,480 MiB of commit with ~970 MiB resident; commit grew ~2,200 MiB in an hour.
+
+def test_a_gpu_voice_shrinks_its_pool_after_every_run(kokoro):
+    k, _ = kokoro
+    assert getattr(k._run_options, "entries", None) == {"memory.enable_memory_arena_shrinkage": "gpu:0"}
+
+
+def test_a_lent_voice_runs_without_the_gpu_shrink_and_a_restore_brings_it_back(kokoro):
+    k, _ = kokoro
+    k.set_provider("cpu")
+    assert k._run_options is None, "a CPU session has no gpu:0 pool to shrink"
+    k.set_provider(None)
+    assert getattr(k._run_options, "entries", None) == {"memory.enable_memory_arena_shrinkage": "gpu:0"}
+
+
+def test_every_synthesis_pass_carries_the_run_options():
+    import numpy as np
+    k = tts._ResidentKokoro()
+    ro = object()
+    k._run_options = ro
+    seen = []
+
+    class Sess:
+        def get_inputs(self):
+            return [types.SimpleNamespace(name="input_ids")]
+
+        def get_outputs(self):
+            return [types.SimpleNamespace(name="waveform")]
+
+        def run(self, names, feeds, run_options=None):
+            seen.append(run_options)
+            return [np.zeros(10, dtype=np.float32)]
+
+    fake = types.SimpleNamespace(sess=Sess(), get_voice_style=lambda v: np.zeros((512, 1, 256), dtype=np.float32),
+                                 tokenizer=types.SimpleNamespace(tokenize=lambda s: [1, 2, 3]))
+    k._run(fake, "a b", "bm_daniel", 1.0)
+    assert seen == [ro]
+
+
+# NEVER A SAY LOST TO THE RUN OPTION: onnxruntime checks the shrink entry against the session's
+# allocators on every run, and a session with no GPU arena raises INVALID_ARGUMENT, so every synthesis would fail.
+
+class _Sess:
+    """A session whose runs raise while `refuse` is set and a run options object is passed; records each call."""
+
+    def __init__(self, refuse_options=False, always_fail=False):
+        self.refuse_options, self.always_fail, self.calls = refuse_options, always_fail, []
+
+    def run(self, names, feeds, run_options=None):
+        self.calls.append(run_options)
+        if self.always_fail:
+            raise RuntimeError("the model itself failed")
+        if run_options is not None and self.refuse_options:
+            raise RuntimeError("[ONNXRuntimeError] : 2 : INVALID_ARGUMENT : Did not find an arena based allocator "
+                               "registered for device-id  combination in the memory arena shrink list: gpu:0")
+        return ["audio"]
+
+
+def test_a_session_that_refuses_the_option_drops_it_stamps_why_and_still_speaks(monkeypatch):
+    events = []
+    monkeypatch.setattr(tts, "_event_sink", lambda stage, fields: events.append((stage, fields)))
+    k = tts._ResidentKokoro()
+    ro = object()
+    k._run_options = ro
+    sess = _Sess(refuse_options=True)
+    fake = types.SimpleNamespace(sess=sess)
+    assert k._run_once(fake, {}) == ["audio"], "his voice, whatever the option did"
+    assert sess.calls == [ro, None]
+    assert k._run_options is None and "INVALID_ARGUMENT" in (k.shrink_dropped or "")
+    assert events and events[0][0] == "tts_shrink_dropped" and "INVALID_ARGUMENT" in events[0][1]["error"]
+    assert events[0][1]["shrink"] == "gpu:0"
+    assert k._run_once(fake, {}) == ["audio"] and sess.calls[-1] is None and len(events) == 1, "dropped for good"
+
+
+def test_a_session_that_takes_the_option_keeps_it():
+    k = tts._ResidentKokoro()
+    ro = object()
+    k._run_options = ro
+    sess = _Sess()
+    for _ in range(3):
+        k._run_once(types.SimpleNamespace(sess=sess), {})
+    assert sess.calls == [ro, ro, ro] and k._run_options is ro and k.shrink_dropped is None
+
+
+def test_a_real_failure_is_still_raised():
+    k = tts._ResidentKokoro()
+    k._run_options = object()
+    with pytest.raises(RuntimeError, match="the model itself failed"):
+        k._run_once(types.SimpleNamespace(sess=_Sess(always_fail=True)), {})
+    k2 = tts._ResidentKokoro()                     # no options: nothing to drop, the error is his
+    with pytest.raises(RuntimeError, match="the model itself failed"):
+        k2._run_once(types.SimpleNamespace(sess=_Sess(always_fail=True)), {})
+
+
+def test_an_event_sink_that_raises_costs_no_reply(monkeypatch):
+    def boom(stage, fields):
+        raise OSError("disk full")
+    monkeypatch.setattr(tts, "_event_sink", boom)
+    k = tts._ResidentKokoro()
+    k._run_options = object()
+    assert k._run_once(types.SimpleNamespace(sess=_Sess(refuse_options=True)), {}) == ["audio"]
 
 
 # ---- AC3: the route and the lease -----------------------------------------------------------------

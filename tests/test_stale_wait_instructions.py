@@ -17,7 +17,7 @@ def _notes(command):
 
 
 def test_narrating_is_not_sent_to_a_watch_first():
-    # The `verbose` command and its notes are retired (one mode, JJ 2026-09-02); the turns hint that
+    # The `verbose` command and its notes are retired (one mode, JJ); the turns hint that
     # carries the narrate-first rule must still name the refusals rather than a pre-say watch.
     _b, _c, hint = cli._next_branch([{"id": 1}], {"clients": 1, "channel_open": True,
                                                   "capturing": True, "muted": False}, 1)

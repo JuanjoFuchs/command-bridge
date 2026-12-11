@@ -34,6 +34,7 @@ import subprocess
 import sys
 import threading
 
+import browser_low
 from pagesplit import SplitPages
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -151,7 +152,7 @@ except ImportError:
     sys.exit(2)
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch()
+    browser = browser_low.launch(pw)
     try:
         bctx = browser.new_context()
         page = bctx.new_page()

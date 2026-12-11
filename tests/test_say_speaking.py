@@ -1,7 +1,7 @@
 """A clip never starts while he is speaking, and `say` refuses instead of needing a pre-say watch.
 Spec 028, AC1-AC8.
 
-JJ, 2026-10-08: *"we are wasting turns on that extra watch with --reply. I think just the say command
+JJ: *"we are wasting turns on that extra watch with --reply. I think just the say command
 can reject immediately if I'm still speaking"* — and *"I have seen multiple times where I'm still
 speaking and a turn from you starts playing and gets interrupted immediately."*
 

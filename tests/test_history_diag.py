@@ -60,7 +60,7 @@ async function run(cases) {
 def _run(cases) -> list:
     assert NODE is not None
     prog = _HARNESS + f"\nrun({json.dumps(cases)}).then((o) => process.stdout.write(JSON.stringify(o)));"
-    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20)
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -96,7 +96,7 @@ def test_the_stamp_keeps_the_last_twenty():
     prog = _HARNESS + "\nrun(" + json.dumps([{"status": 403, "body": {}}] * 25) + \
         ").then(() => process.stdout.write(String(diag.history.length)));"
     assert NODE is not None
-    n = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=20).stdout
+    n = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20).stdout
     assert len(out) == 25 and n == "20"
 
 

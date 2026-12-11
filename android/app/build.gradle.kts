@@ -7,7 +7,7 @@ plugins {
 
 // CLEARTEXT ONLY TO HIS HOME WI-FI ADDRESS (spec 034 FR6). Android's network security config cannot
 // wildcard an IP range or change at runtime, so the LAN host(s) are fixed at build time:
-// `cb.lanHosts=192.168.1.169` in android/local.properties (gitignored), or `-Pcb.lanHosts=…`. Each
+// `cb.lanHosts=192.168.1.42` in android/local.properties (gitignored), or `-Pcb.lanHosts=…`. Each
 // must be an RFC 1918 IPv4 literal or the build fails; everything else stays TLS-only.
 val lanHosts: List<String> = run {
     val props = Properties()

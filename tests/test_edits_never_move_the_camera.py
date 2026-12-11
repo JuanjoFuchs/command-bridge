@@ -1,6 +1,6 @@
 """Editing a frame never moves the camera; only an explicit `point <id> --look` does.
 
-JJ, 2026-10-22 15:37: "for command bridge, I think we need to remove the feature or turn off the feature
+JJ: "for command bridge, I think we need to remove the feature or turn off the feature
 that makes the camera move whenever there are edits on a frame. I think the way to move the camera is
 through pointing [with point --look]."
 
@@ -27,10 +27,12 @@ from pathlib import Path
 
 import pytest
 
+from command_bridge import browser_low
 from command_bridge.canvas import aio
 from command_bridge.canvas import folder as fs
 from command_bridge.canvas import server as canvas
 from command_bridge.canvas.watcher import SETTLE, Watcher
+from tests.no_chromium import no_chromium
 
 pw = pytest.importorskip("playwright.sync_api")
 
@@ -140,9 +142,9 @@ def open_board(page_url, tmp_path, monkeypatch):
     canvas.set_live(LANE)
     with pw.sync_playwright() as p:
         try:
-            browser = p.chromium.launch()
+            browser = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         page = browser.new_page(viewport={"width": 1200, "height": 800})
         b = Board(root, page)
         for fid, (w, h) in FRAMES.items():

@@ -1,4 +1,4 @@
-"""Verbose is the only mode (JJ, 2026-09-02, turn 121): *"we should retire the Verbose toggle because I
+"""Verbose is the only mode (JJ, turn 121): *"we should retire the Verbose toggle because I
 have always used Voice Tunnel and now Command Bridge in Verbose mode. So I don't think it makes sense to
 keep two modes. This mode should be the only mode."*
 
@@ -30,7 +30,7 @@ def test_the_turns_hint_narrates_whatever_the_server_says_about_verbose():
 def test_the_verbose_verb_is_retired_with_its_reason():
     got = cli._unknown_command(["verbose", "on"], cli.build_parser())
     assert got is not None and got["code"] == "unknown_command"
-    assert "only mode" in got["why"] and "2026-09-02" in got["why"]
+    assert "This mode should be the only mode" in got["why"]
     assert got["remedy"]
     # mizar's nit on 3dbe5bb: nothing replaced it, so no "use … instead" frame.
     assert "instead" not in got["error"] and "nothing replaces it" in got["error"]

@@ -1,6 +1,6 @@
 """New frames pack into the shape of the screen (skyline), not into a tall column.
 
-JJ, 2026-10-22 14:58: "I have also noticed that the canvas, the way we are stacking the frames, it
+JJ: "I have also noticed that the canvas, the way we are stacking the frames, it
 follows like a vertical pattern. And I would like you to use the techniques we have used for the repo
 canvas, either the sunflower seed pattern or the skyscraper stacking pattern. Or a skyline, you said,
 right?"
@@ -21,8 +21,10 @@ import threading
 
 import pytest
 
+from command_bridge import browser_low
 from command_bridge.canvas import aio
 from command_bridge.canvas import server as canvas
+from tests.no_chromium import no_chromium
 
 pw = pytest.importorskip("playwright.sync_api")
 
@@ -65,9 +67,9 @@ def page_url():
 def browser():
     with pw.sync_playwright() as p:
         try:
-            b = p.chromium.launch()
+            b = browser_low.launch(p)
         except Exception as exc:  # noqa: BLE001
-            pytest.skip(f"no chromium: {exc}")
+            no_chromium(exc)
         yield b
         b.close()
 

@@ -1,4 +1,4 @@
-"""A live-lane reply streams piece by piece; a held one is still sent whole (JJ, 2026-10-07).
+"""A live-lane reply streams piece by piece; a held one is still sent whole (JJ).
 
 The whole clip used to wait on its last synthesized piece — 1-6 s — before he heard its first,
 which alone takes ~0.2 s. These drive `handle_say`, the real path, and read what went on the wire.

@@ -1,6 +1,6 @@
 """`session <name> --end`: archive a finished session, never delete it.
 
-JJ, 2026-10-28 12:23, on the phone: "the session picker on top, I think we should hide it if there's
+JJ, on the phone: "the session picker on top, I think we should hide it if there's
 only one session. And there should only be one session, because the tinkerers one should be done."
 The picker already hides below two sessions; what was missing is a way to end one. magnus, 12:24:
 archive, never delete (its log and canvas move under `sessions/archive/`), drop it from the hosted

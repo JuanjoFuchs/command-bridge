@@ -15,7 +15,7 @@ in the room and `013` made them legible in the transcript, but the top half of t
 centres on a single orb that has to stand for whichever agent is live — so it shows one agent's
 state while he talks to another, and the name under it is the only thing that says who.
 
-JJ, 2026-08-24, after driving three agents for an hour: *"now that we have multiple lanes and I can
+JJ, after driving three agents for an hour: *"now that we have multiple lanes and I can
 talk to multiple agents, I think having a single orb in the middle makes no sense."*
 
 **This spec replaces the centre orb with one orb per lane**, moves the session's on/off out to a

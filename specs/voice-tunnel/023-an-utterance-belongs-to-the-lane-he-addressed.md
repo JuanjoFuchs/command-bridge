@@ -83,7 +83,7 @@ taken out of it, and he only finds out by watching the wrong orb light up.
 - [x] **AC-3** `unit:tests/test_utterance_lane.py` — **FR2.** A leading summons still switches.
 - [x] **AC-4** `unit:tests/test_utterance_lane.py` — **NFR2.** Nothing latched falls back to the
       live lane.
-- [x] **AC-5** `manual` — **FR1.** ✅ **Confirmed by JJ 2026-08-26**, live: he spoke a long sentence
+- [x] **AC-5** `manual` — **FR1.** ✅ **Confirmed by JJ**, live: he spoke a long sentence
       and switched before the transcript landed. *"It worked."*
 
 ## Testing Approach

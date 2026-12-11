@@ -1,11 +1,11 @@
 """A stale file fades, then stops being drawn on the fleet canvas: by age, not by commit status.
 
-JJ, 2026-09-22 (dev.jsonl turns 6350-6352): "start fading out files that haven't been seen on our log ... for
+JJ (dev.jsonl turns 6350-6352): "start fading out files that haven't been seen on our log ... for
 over X hours ... let's say 24 hours ... so that we don't draw them anymore, whether or not they have been
 committed or not." The backlog line was left "PARTLY DONE: whether they then stop drawing is unconfirmed".
 This pins both halves.
 
-THE WINDOW IS NOT 24 H ANY MORE, by his own later call: spec 051 (JJ, 2026-10-14 17:20-17:32, "maybe instead
+THE WINDOW IS NOT 24 H ANY MORE, by his own later call: spec 051 (JJ, "maybe instead
 of being fixed time, it should be amount of turns from me ... I would expect that rule to apply to either").
 A repo file lives while it was touched within his last FLEET_RETAIN_TURNS (50) addressed turns or the last
 hour, whichever reaches further back (`retain_since`, sent on the push as F.repoWin), and never past the
@@ -36,7 +36,7 @@ def _block(src, marker):
 
 
 def _node(js):
-    return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+    return json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
 
 @needs_node

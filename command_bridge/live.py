@@ -1,8 +1,8 @@
 """Live frames: a frame that is one self-contained folder, which CB hosts and talks to, and nothing more.
 
-JJ 2026-11-19 12:21:45-12:22:12 (via magnus): "I don't want the templates to be part of Command Bridge." · "Command
+JJ: "I don't want the templates to be part of Command Bridge." · "Command
 Bridge only holds the ability to render a live frame and the communication channel and protocol back through it, and
-that's it." 12:26:02: "the frame itself should be self-contained into a single thing." 12:10:46: "yes, I love live
+that's it." · "the frame itself should be self-contained into a single thing." · "yes, I love live
 frames."
 
 A live frame is a folder `<lane>/<frame>.live/` holding:
@@ -16,7 +16,7 @@ THE CHANNEL. CB pushes {data, version, viewport} into the page; the page posts {
     {"protocol": 1, "action", "args", "data", "frame", "lane", "who", "version",
      "context": {"running_lanes", "roster", "session_dir", "viewport"}}
 and one back on stdout: {"data": {...}, "result": {...}} or {"error": {"code", "message", "hint"}}.
-This replaced the template "frame apps" (11-18; retired 11-19, JJ 12:21: "I don't want the templates to be part of
+This replaced the template "frame apps" (retired JJ: "I don't want the templates to be part of
 Command Bridge"): no look, no template engine, no app registry; the frame's own page draws its data.
 
 THE TRUST (vela 12:28, approved). A folder's scripts run on his machine, and the folder sits in a lane folder any agent
@@ -61,6 +61,11 @@ DATA = "data.json"
 RATE_MAX = 30
 RATE_WINDOW_S = 60.0
 """A live chart refreshing every two seconds is inside the cap; a frame looping on its own act is not."""
+EVERY_MIN_S = 60.0
+"""The shortest `every_s` a manifest may ask for: the server runs a scheduled action on his machine whether or not
+anyone looks, so a board can't ask for more than one run a minute. A shorter value is raised to this."""
+SCHEDULE_WHO = "schedule"
+"""Who a scheduled run is stamped as (`live_action`, the script's `who`): no agent asked for it."""
 INTERPRETERS = {"{python}": lambda: sys.executable, "{node}": lambda: shutil.which("node") or "node"}
 """The only programs a live frame's action may start: CB's own python, and node."""
 CODE_FLAGS = ("--eval", "--print", "--require", "--import", "--loader", "--experimental-loader", "-c", "-m", "-e",
@@ -220,10 +225,44 @@ def manifest(folder: Path) -> dict | None:
     for name, a in (m.get("actions") or {}).items():
         argv = a.get("argv") if isinstance(a, dict) else None
         if isinstance(name, str) and isinstance(argv, list) and argv and all(isinstance(x, str) for x in argv):
-            acts[name] = {"argv": argv, "args": [str(x) for x in (a.get("args") or []) if isinstance(x, str)],
-                          "timeout_s": float(a.get("timeout_s") or DEFAULT_TIMEOUT_S)}
+            names = [str(x) for x in (a.get("args") or []) if isinstance(x, str)]
+            acts[name] = {"argv": argv, "args": names,
+                          "timeout_s": float(a.get("timeout_s") or DEFAULT_TIMEOUT_S),
+                          "every_s": _every(a.get("every_s"), names)}
     page = m.get("page") if isinstance(m.get("page"), str) else "index.html"
     return {"page": page, "actions": acts}
+
+
+def schedule(canvas_root: Path) -> list[tuple[str, str, str, float]]:
+    """Every scheduled action in a session's canvas: (lane, frame, action, every_s), for each live frame folder
+    directly in a lane folder whose manifest gives an action `every_s`. A BOARD KEEPS ITSELF CURRENT WHILE HIDDEN
+    (JJ: "make sure that the task frame ... is recent and works"): a live board's page
+    refreshes it only while drawn, and the canvas stops drawing a frame 24 h stale, so without the server running it a
+    board nobody looked at froze, and stayed frozen. Trust is still checked by `act` on every run."""
+    out: list[tuple[str, str, str, float]] = []
+    try:
+        lanes = sorted(p for p in Path(canvas_root).iterdir() if p.is_dir())
+    except OSError:
+        return out
+    for lane_dir in lanes:
+        try:
+            folders = sorted(p for p in lane_dir.iterdir() if p.name.endswith(FOLDER_SUFFIX) and p.is_dir())
+        except OSError:
+            continue
+        for folder in folders:
+            m = manifest(folder)
+            for name, a in ((m or {}).get("actions") or {}).items():
+                if a.get("every_s"):
+                    out.append((lane_dir.name, folder.name[:-len(FOLDER_SUFFIX)], name, a["every_s"]))
+    return out
+
+
+def _every(v: Any, args: list[str]) -> float | None:
+    """An action's schedule (`every_s` in the manifest), or None. Only an action that takes no args can run on a
+    schedule, since nobody is there to supply them; a value under EVERY_MIN_S is raised to it."""
+    if args or isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0:
+        return None
+    return max(float(v), EVERY_MIN_S)
 
 
 class Refused(Exception):
@@ -345,7 +384,7 @@ def run_root() -> Path:
 
 
 OLD_APP_SUFFIXES = (".app.json", ".data.json", ".look.tpl")
-"""What a retired template frame app left beside its `<frame>.html` (11-18; retired 11-19, JJ 12:21)."""
+"""What a retired template frame app left beside its `<frame>.html` (retired JJ)."""
 
 
 def old_app_frames(canvas_root: Path) -> list[dict]:
@@ -422,9 +461,12 @@ def trust(lane_dir: Path, frame: str, ctx: dict) -> dict:
     path = pins_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, json.dumps(keep + [entry], indent=1))
+    # What the pin lets run UNATTENDED, said at the moment of consent: a scheduled action runs on his machine whether
+    # or not any page is open (review of a47a763, finding 3).
+    sched = {name: a["every_s"] for name, a in m["actions"].items() if a.get("every_s")}
     timing.stamp(ctx.get("session") or "main", "live_trusted", lane=lane_dir.name, frame=frame, digest=d,
-                 who=ctx.get("who"), files=files)
-    return {"trusted": True, "digest": d, "files": files, "frame": frame, "lane": lane_dir.name}
+                 who=ctx.get("who"), files=files, schedule=sched)
+    return {"trusted": True, "digest": d, "files": files, "frame": frame, "lane": lane_dir.name, "schedule": sched}
 
 
 def _rate_ok(key: str) -> bool:
@@ -665,6 +707,14 @@ def act(lane_dir: Path, frame: str, action: str, args: dict, ctx: dict, version:
         # Compared as canonical JSON text, not with ==, which calls True == 1 == 1.0 and False == 0 (mizar on ae0dc5e):
         # a value that changes type is a change the page must see. Key order alone is not.
         if cur > 0 and _canonical(new) == _canonical(cur_doc.get("data")):
+            # ...but it IS fresh (JJ: "one that is recent and works"): the data was
+            # just confirmed current, so its age starts again. A touch, not a write: the version and the bytes stay,
+            # so no page redraws, and the canvas counts the frame fresh from here (folder.fresh_at, the watcher's
+            # touch). Without it a board whose tasks didn't change aged out after 24 h however often it refreshed.
+            try:
+                os.utime(folder / DATA)
+            except OSError:
+                pass
             return {**done(True, reply.get("result"), None, cur), "changed": False}
         atomic_write(folder / DATA, json.dumps({"version": cur + 1, "data": new}, indent=1))
         return {**done(True, reply.get("result"), None, cur + 1), "changed": True}

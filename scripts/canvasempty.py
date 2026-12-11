@@ -1,7 +1,7 @@
 """An open canvas that says "Nothing drawn yet" while frames exist — does the page tell the truth, and heal?
 
-JJ, 2026-11-06 10:31:34: "So the canvas is open, but it says nothing drawn yet." 10:31:43: "No frames are
-showing at all." 10:41:38: "So I just refreshed Command Bridge and now the canvas loads."
+JJ: "So the canvas is open, but it says nothing drawn yet." · "No frames are
+showing at all." · "So I just refreshed Command Bridge and now the canvas loads."
 
 Drives the REAL page (shell -> /ui -> /canvas iframe) in headless Chromium through what his page went
 through, on an isolated server behind a small relay that can throttle, freeze, cut or refuse an event stream
@@ -48,6 +48,8 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any
+
+import browser_low
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = os.path.join(ROOT, "bin", "command-bridge-run.py")
@@ -268,7 +270,7 @@ CARD = """(id) => {
   if (!c) return null;
   return { h1: !!c.querySelector("h1"), svg: !!c.querySelector("svg"), note: !!c.querySelector(".libnote"),
            bars: c.querySelectorAll(".vega-embed svg .mark-rect path").length,
-           pointed: !!(c.querySelector(".pointed") || document.querySelector(".halo")) };
+           pointed: !!(c.querySelector("[data-cb-pointed]") || document.querySelector(".halo")) };
 }"""
 
 STORAGE_DENIED = """if (location.pathname === "/canvas") Object.defineProperty(window, "sessionStorage",
@@ -420,7 +422,7 @@ class Harness:
 
     @staticmethod
     def show(page) -> None:
-        """The canvas on screen, by the classes that show it: `canvas open` acts only when
+        """The canvas on screen, by the classes that show it as sunflower2.py does: `canvas open` acts only when
         the page's own idea of the live lane agrees, and a headless page with no fleet has none."""
         for _ in range(120):
             ui = next((f for f in page.frames if "/ui" in f.url and "/canvas" not in f.url), None)
@@ -1238,7 +1240,7 @@ def main() -> int:
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            h.browser = p.chromium.launch()
+            h.browser = browser_low.launch(p)
             wanted = [s.strip() for s in args.only.split(",") if s.strip()] or list(SCENARIOS)
             for name in wanted:
                 print(f"--- {name}", flush=True)

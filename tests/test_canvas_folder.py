@@ -242,7 +242,7 @@ def test_relayout_forgets_the_lanes_positions(live_canvas, root):
     assert [e[0] for e in events(q)] == ["relayout"]
 
 
-# ---- auto re-pack after a mass removal (JJ, 2026-10-15) ---------------------------------------------
+# ---- auto re-pack after a mass removal (JJ) ---------------------------------------------
 # ~118 frames were archived out of the magnus lane; the 4 survivors kept their sticky spots at these
 # tops, tens of thousands of px apart, and the roster frame could not be found until a hand `relayout`.
 SCATTERED_TOPS = [19059, 35321, 41579, 41884]
@@ -399,7 +399,7 @@ def test_a_packed_index_on_disk_keeps_its_positions_at_boot(root, monkeypatch):
         canvas._geometry.pop("_fa", None)
 
 
-# ---- an edit never moves the camera (JJ, 2026-10-22; supersedes spec 022 FR7) ----------------------
+# ---- an edit never moves the camera (JJ; supersedes spec 022 FR7) ----------------------
 # The page-level proof (the camera's transform in a real browser) is test_edits_never_move_the_camera.py;
 # this is the browser-free half: no edit, live or off-lane, sends or holds a camera move.
 
