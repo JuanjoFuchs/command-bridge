@@ -51,19 +51,25 @@ def fingerprint(cert_pem: bytes) -> str:
 
 def owner_only(path: str) -> bool:
     """The private key readable by this user alone. POSIX: mode 0600. Windows ignores the mode bits, so the file's
-    inherited ACL is replaced by one entry, full control for the current user (`icacls`). True when it took."""
+    inherited ACL is replaced by one entry, full control for the current user (`icacls`). True when it took.
+
+    `/reset` first: some folders hand their entries to a new file as its own, not marked inherited (a Windows temp
+    folder, a folder Python 3.13 made with mode 0700), and `/inheritance:r` takes out only what is marked. After the
+    reset all of them are."""
     if os.name != "nt":
         os.chmod(path, 0o600)
         return True
     import getpass
     import subprocess
-    try:
-        r = subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", f"{getpass.getuser()}:F"],
-                           capture_output=True, text=True, timeout=20,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return r.returncode == 0
+    for change in (["/reset"], ["/inheritance:r", "/grant:r", f"{getpass.getuser()}:F"]):
+        try:
+            r = subprocess.run(["icacls", path, *change], capture_output=True, text=True, timeout=20,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if r.returncode != 0:
+            return False
+    return True
 
 
 def _make(cert_path: str, key_path: str) -> None:

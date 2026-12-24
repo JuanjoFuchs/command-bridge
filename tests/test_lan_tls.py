@@ -70,6 +70,25 @@ def test_the_private_key_is_readable_by_this_user_only(tmp_path):
     assert len(entries) == 1 and getpass.getuser().lower() in entries[0].lower() and "(F)" in entries[0], out
 
 
+@pytest.mark.parametrize("fails_at", [None, 0, 1])
+def test_on_windows_the_file_is_reset_before_inheritance_is_taken_out(monkeypatch, fails_at):
+    """Else entries a folder gave it unmarked stay. Either step failing means the key is not protected."""
+    import subprocess
+    ran = []
+
+    def icacls(cmd, **_k):
+        ran.append(cmd)
+        return subprocess.CompletedProcess(cmd, 5 if len(ran) - 1 == fails_at else 0)
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", icacls)
+        m.setattr(lan_tls.os, "name", "nt")
+        took = lan_tls.owner_only("the.pem")
+    assert took is (fails_at is None)
+    assert ran[0] == ["icacls", "the.pem", "/reset"]
+    if fails_at != 0:
+        assert ran[1][:4] == ["icacls", "the.pem", "/inheritance:r", "/grant:r"] and ran[1][4].endswith(":F")
+
+
 def test_a_key_that_cannot_be_protected_is_never_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(lan_tls, "owner_only", lambda path: False)
     with pytest.raises(lan_tls.KeyUnprotected):
