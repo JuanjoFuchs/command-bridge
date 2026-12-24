@@ -5,7 +5,7 @@
     python scripts/tla_covered.py record --rev <commit> # the hashes as they were at <commit> (to see the check go red)
 
 tla/covered.json lists, per source file, each function a model action stands for and a hash of its code. The hash is
-taken over the function's syntax tree printed back (`ast.unparse`) with every docstring taken out, so a comment or a
+taken over the function's syntax tree, written out by `_plain`, with every docstring taken out, so a comment or a
 docstring edit doesn't count as drift, and any change to what the code does does. A model that stands for code nobody
 checks it against goes stale silently; this makes that loud.
 
@@ -16,8 +16,8 @@ The re-sync, when `check` names functions: read each one's change against the mo
 from the commit that last changed covered.json), change the model where the change is a real new path, run the TLC
 configs (`python scripts/tla.py tla/ClipQueue.tla --config <cfg> --each`), then `record`.
 
-The hash follows the interpreter's `ast.unparse`, so a new Python version can change every hash at once: `check` then
-names them all, and a `record` after reading that nothing but the printer moved is the re-sync.
+The hash is the same on every Python the suite runs on. `ast.unparse` and `ast.dump` are not: both print the same code
+differently from one version to the next, and a check recorded on 3.14 was red on 3.10 with no code changed.
 Exit 0 in step, 1 drift, 2 bad input (no covered.json, a file or function that isn't there).
 """
 from __future__ import annotations
@@ -44,6 +44,17 @@ def _strip_docstrings(tree: ast.AST) -> None:
                 node.body = body[1:] or [ast.Pass()]
 
 
+def _plain(x: object) -> str:
+    """A syntax tree as text that no Python version words its own way: each node's name and its fields by name, without
+    the empty ones (a newer version adds fields, empty in older code) and without `kind`, the `u` before a string."""
+    if isinstance(x, ast.AST):
+        fields = sorted((k, v) for k, v in ast.iter_fields(x) if v is not None and v != [] and k != "kind")
+        return f"{type(x).__name__}({','.join(f'{k}={_plain(v)}' for k, v in fields)})"
+    if isinstance(x, list):
+        return f"[{','.join(map(_plain, x))}]"
+    return repr(x)
+
+
 def function_hashes(source: str, names: list[str]) -> dict[str, str | None]:
     """{name: hash} for each module-level or nested function called `name` in `source`; None when there is none.
     Two definitions of one name are refused: the hash would stand for only one of them."""
@@ -62,7 +73,7 @@ def function_hashes(source: str, names: list[str]) -> dict[str, str | None]:
             continue
         node = nodes[0]
         _strip_docstrings(node)
-        out[name] = hashlib.sha256(ast.unparse(node).encode("utf-8")).hexdigest()[:16]
+        out[name] = hashlib.sha256(_plain(node).encode("utf-8")).hexdigest()[:16]
     return out
 
 

@@ -137,6 +137,36 @@ def test_a_half_reply_shuts_the_gate_at_its_last_sound_and_comes_again_whole(st)
     asyncio.run(drive())
 
 
+def test_a_half_reply_comes_again_on_a_clock_that_has_not_moved(st, monkeypatch):  # noqa: F811
+    """On Windows before Python 3.13 the clock moves every 16 ms: the hello and his coming back read the same time."""
+    s, sock = st
+    began = time.time()
+    monkeypatch.setattr(server.time, "time", lambda: began)
+
+    async def drive():
+        cid = await playing(s)
+        new = await reconnect(s, sock, playing=cid)
+        await send(s, new, type="half_ended", id=cid)
+        await server._return_overdue(s, now=began + 0.01)
+        assert texts(new) == [LONG]
+
+    asyncio.run(drive())
+
+
+def test_a_half_reply_that_sounds_again_is_half_no_longer(st):  # noqa: F811
+    s, sock = st
+
+    async def drive():
+        cid = await playing(s)
+        new = await reconnect(s, sock, playing=cid)
+        await send(s, new, type="half_ended", id=cid)
+        assert s.barged_inflight[cid]["clip"]["half"]
+        await reconnect(s, new, playing=cid)
+        assert "half" not in server._sent_clip(s, cid)[1]
+
+    asyncio.run(drive())
+
+
 def test_a_half_reply_still_rendering_comes_again_only_once_it_is_whole(st):  # noqa: F811
     s, sock = st
 

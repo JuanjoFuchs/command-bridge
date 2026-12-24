@@ -18,7 +18,8 @@ rr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rr)
 
 
-def test_a_server_that_never_answers_is_killed_and_its_dir_removed(tmp_path):
+def test_a_server_that_never_answers_is_killed_and_its_dir_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(rr.harness_voice, "env", dict)       # (it never speaks: a machine with no voice runs this too)
     never = tmp_path / "never.py"
     never.write_text("import time\ntime.sleep(120)\n", encoding="utf-8")
     port = _free_port()

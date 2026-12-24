@@ -103,6 +103,8 @@ shot = ["playwright>=1.40"]
 all = ["piper-tts>=1.6", "kokoro-onnx>=0.4", "sherpa-onnx>=1.10", "onnxruntime>=1.17", "transformers>=4.40", "cryptography>=42,<47"]
 dev = [
     "build>=1.0.0",
+    # The `lan` extra: its tests make a real certificate. On Linux it came along with twine, on Windows nothing brought it.
+    "cryptography>=42,<47",
     # Property tests (tests/test_props_*.py): the turn log's exactly-once contract and lane routing,
     # stated as rules and searched for counterexamples rather than pinned to hand-picked rows.
     "hypothesis>=6.100",

@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # scripts/ too, last: a test that loads a script by path (test_layout_harness, test_tnitab_source...) runs that script's
@@ -9,6 +10,26 @@ sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__f
 import pytest
 
 from command_bridge import config
+
+
+def _never_the_same(clock):
+    """`clock`, but a reading that did not move is a microsecond later than the last one."""
+    last = 0.0
+
+    def read() -> float:
+        nonlocal last
+        now = clock()
+        last = now if now > last or now < last - 1 else last + 1e-6      # a real step back is let through
+        return last
+
+    return read
+
+
+time.time = _never_the_same(time.time)
+"""On Windows before Python 3.13 the clock moves in steps, so two replies said in one test could read the same time, and which
+was said first was a guess: the tests of their order failed there by chance. In use, each comes from a command of its own.
+What the server must do when the clock has NOT moved is a test of its own, which holds it still
+(test_a_half_reply_comes_again_on_a_clock_that_has_not_moved)."""
 
 
 @pytest.fixture(autouse=True)

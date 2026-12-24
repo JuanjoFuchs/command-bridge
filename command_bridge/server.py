@@ -6431,7 +6431,7 @@ async def _return_overdue(state: TunnelState, now: float | None = None) -> list[
         """`c` as it goes back on its hold. One sent before he came back (the orb on, a page back) is part of what plays
         now that he is: marked like the rest, or alone it would wait for his next turn."""
         clip = {"header": dict(c.get("header") or {}), "pcm": c.get("pcm") or b"", "at": c.get("at"), "unheard": True}
-        if float(c.get("sent_at") or now) < state.back_at:
+        if c.get("half") or float(c.get("sent_at") or now) < state.back_at:
             clip["chain"] = clip["resend"] = True
         if c.get("sent") is False:               # released and never sent: still first to go, and its sender must not
             clip["chain"] = clip["resend"] = True
@@ -6769,7 +6769,7 @@ async def _still_playing(state: TunnelState, ws: Any, clip_id: Any) -> None:
             del state.lane_held[lane]
         await _broadcast_json(state, {"type": "lane_waiting", "lane": lane, "waiting": len(state.lane_held.get(lane, [])),
                                       "split": state.lane_split_for(lane)})
-    for mark in ("barged", "cut", "chain", "resend", "unheard", "handed_back", "due"):
+    for mark in ("barged", "cut", "chain", "resend", "unheard", "handed_back", "due", "half"):
         clip.pop(mark, None)
     clip["sent"] = clip["after_drop"] = True         # its agent's next reply waits for its end (`behind` in `_speak_now`)
     _sounds_on(state, clip_id, [ws])
@@ -6797,7 +6797,11 @@ async def _half_ended(state: TunnelState, ws: Any, clip_id: Any) -> None:
         del state.lane_inflight[lane]
     clip["barged"] = True                            # not on the air: a stream's end sets it no new deadline
     clip["due"] = time.time()
-    clip["sent_at"] = clip.get("sent_at") or clip.get("at")   # sent before he came back, so it plays now that he is
+    clip["sent_at"] = clip.get("sent_at") or clip.get("at")
+    # SENT BEFORE HE CAME BACK, so it plays now that he is: said here, never worked out from the two times. The hello put
+    # it on the air again and he came back in one tick of a coarse clock (16 ms on Windows before Python 3.13), and then
+    # the reply waited for his next turn.
+    clip["half"] = True
     state.barged_inflight[clip_id] = {"lane": lane, "clip": clip, "why": "disconnect"}
     state.air_until = min(state.air_until, time.time())
     if not state.lane_inflight.get(lane):

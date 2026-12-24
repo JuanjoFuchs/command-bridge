@@ -54,6 +54,22 @@ def test_a_code_edit_is_drift():
     assert tc.function_hashes(BASE, ["f"]) != tc.function_hashes(BASE.replace("x + 1", "x + 2"), ["f"])
 
 
+def test_the_hash_is_the_same_on_every_python():
+    """Taken from `ast.unparse` it was not, and the check above went red on 3.10 with no code changed. The code here has
+    what the versions print or hold differently: quotes inside an f-string, a tuple in a return, a `u` string, an empty
+    list, a constant None, a type's brackets. The hash is written down, so each version is held to the others'."""
+    code = """
+def f(a, *b: int, c: "dict[str, int] | None" = None, **d) -> tuple[int, ...]:
+    x = f"{a['k']!r:>{c}} it's {d}" 'and "so"'
+    with open(a) as g, open(x) as h:
+        y = [*b, u"u", [], None, -1, 1e10, b"b", ...]
+    return *y, lambda: (yield)
+"""
+    assert tc.function_hashes(code, ["f"]) == {"f": "30d5b8f377d884f9"}
+    for was, now in (("None, -1", "None, 1"), ("[], None", "None"), ("*b: int", "*b: str"), ("!r", "!s")):
+        assert tc.function_hashes(code.replace(was, now), ["f"]) != {"f": "30d5b8f377d884f9"}, (was, now)
+
+
 def test_a_nested_docstring_edit_is_not_drift_and_a_nested_code_edit_is():
     src = 'def f():\n    def g():\n        """g."""\n        return 1\n    return g\n'
     assert tc.function_hashes(src, ["f"]) == tc.function_hashes(src.replace('"""g."""', '"""g, again."""'), ["f"])

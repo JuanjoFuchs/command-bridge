@@ -195,6 +195,14 @@ def test_the_all_extra_is_the_union_of_the_others():
         assert dist in all_line, f"[all] is missing {dist}"
 
 
+def test_dev_brings_the_package_the_lan_tests_need():
+    """They make a real certificate. Nothing in `dev` named it: on Linux it came along with twine, on Windows it didn't,
+    and a fresh checkout there was red."""
+    block = PYPROJECT.read_text(encoding="utf-8").split("[project.optional-dependencies]", 1)[1].split("\n[", 1)[0]
+    lan = next(ln for ln in block.splitlines() if ln.startswith("lan = ["))
+    assert lan.split("[", 1)[1].rstrip("]") in block.split("\ndev = [", 1)[1]
+
+
 def test_setup_installs_the_all_extra():
     """`setup` is the one command that must leave nothing on a fallback."""
     src = (ROOT / "command_bridge" / "cli.py").read_text(encoding="utf-8")
