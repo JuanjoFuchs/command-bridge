@@ -26,6 +26,7 @@ import time
 import urllib.request
 
 import browser_low
+import harness_voice
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 8799
@@ -57,7 +58,7 @@ def api(path, payload=None):
 # A scratch session dir and the zero-install voice: this checks CONTROL FLOW, not audio
 # quality, and it must run on a machine with no models downloaded.
 env = dict(os.environ, COMMAND_BRIDGE_DIR=tempfile.mkdtemp(prefix="command-bridge-chan-"),
-           COMMAND_BRIDGE_TTS="sapi")
+           **harness_voice.env())
 server = subprocess.Popen(
     [sys.executable, f"{ROOT}/bin/command-bridge-run.py", "serve",
      "--session", SESSION, "--port", str(PORT), "--token", TOKEN],

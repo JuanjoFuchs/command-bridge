@@ -113,9 +113,14 @@ def test_the_voiceprint_scores_and_learns_against_the_mic_that_closed_the_turn(r
     assert enrolled == ["desk"], enrolled
 
 
-def test_each_turns_stamps_carry_the_id_it_was_given_at_its_close(room):
-    """found on dd322b7 (vela): `command-bridge timing` groups a turn's stages by this id, so two overlapping turns
-    no longer read as one. Two lines close back to back, the second before the worker has reached the first."""
+def test_each_turns_stamps_carry_the_id_it_was_given_at_its_close(room, monkeypatch):
+    """`command-bridge timing` groups a turn's stages by this id, so two overlapping turns
+    no longer read as one. Two lines close back to back, the second before the worker has reached the first.
+
+    Two TURNS, so joining is off: with it on (the default, and what a checkout with no settings file gets), the first
+    line is held while the second is already closed, and the two are logged as one joined turn (test_turn_join.py
+    owns that case). Pinned here rather than left to whatever the machine's settings file says."""
+    monkeypatch.setenv("COMMAND_BRIDGE_TURN_JOIN", "0")
     st, a, b, stamps, _enrolled = room
 
     async def go():

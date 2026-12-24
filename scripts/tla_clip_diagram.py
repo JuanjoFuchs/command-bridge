@@ -1,7 +1,6 @@
 """Draw the life of one clip, as TLC found it in tla/ClipQueue.tla, as a Mermaid state diagram JJ can read instead of the TLA+.
 
-    python scripts/tla_clip_diagram.py --config tla/ClipQueueToday.cfg > today.mmd
-    python scripts/tla_clip_diagram.py --config tla/ClipQueueFixed.cfg --clip 1
+    python scripts/tla_clip_diagram.py --config tla/ClipQueueCode.cfg --clip 1 > clip.mmd
 
 TLC dumps every reachable state of the model and every step between them. This projects each state onto the stage of
 one clip (waiting for him, held, in flight, heard, cut and reported, or LOST: the server let go of it with no receipt)
@@ -35,9 +34,14 @@ def _ints(val: str) -> list[int]:
     return [int(x) for x in re.findall(r"\d+", val)]
 
 
+def _clips(val: str) -> list[int]:
+    """The clips a list of plays, receipts or barged records names, in order."""
+    return [int(x) for x in re.findall(r"clip \|-> (\d+)", val)]
+
+
 def stage(state: dict[str, str], clip: int) -> str:
     """Where one clip stands in a state: the server's view first, then the truth of what he heard."""
-    heard = _ints(state.get("heard", ""))
+    heard = _clips(state.get("playLog", "")).count(clip)
     if clip >= int(state.get("next", "1")):
         return "not said yet"
     if clip in _ints(state.get("inflight", "")):
@@ -46,13 +50,17 @@ def stage(state: dict[str, str], clip: int) -> str:
         return "held"
     if clip in _ints(state.get("composing", "")):
         return "waiting for him"
-    if len(heard) >= clip and heard[clip - 1] >= 2:
-        return "heard twice"
-    if len(heard) >= clip and heard[clip - 1] >= 1:
-        return "heard"
-    if clip in _ints(state.get("retired", "")) or clip in _ints(state.get("inTransit", "")):
+    if clip in _ints(state.get("away", "")):
+        return "waiting for a player"
+    if heard:
+        return "heard" if heard == 1 else "heard twice"
+    if clip in _ints(state.get("parking", "")) or clip in _ints(state.get("whole", "")):
+        return "on its way back"
+    if clip in _clips(state.get("barged", "")) or clip in _ints(state.get("cut", "")):
+        return "cut, its fate open"
+    if clip in _ints(state.get("settled", "")) or clip in _clips(state.get("inTransit", "")):
         return "cut, reported"
-    if clip in _ints(state.get("page", "")):
+    if clip in _clips(state.get("page", "")):
         return "only on the page"
     return "LOST, nobody told"
 
@@ -83,7 +91,10 @@ def project(dot: str, clip: int) -> dict[tuple[str, str], set[str]]:
     return edges
 
 
-PLAIN = {"Speak": "sent", "PagePlays": "page plays it", "Receipt": "receipt", "Barge": "barge-in",
+PLAIN = {"Speak": "it is his turn to hear", "Send": "sent", "Made": "its sound is all made", "Park": "back on the hold",
+         "Player": "the player comes or goes", "Return": "the player is ready", "SettleWorded": "he did speak",
+         "SettleWordless": "it was only a sound", "Disconnect": "the page goes away", "SweepBarged": "no receipt in time",
+         "PagePlays": "page plays it", "Receipt": "receipt", "Barge": "barge-in",
          "Sweep": "no receipt in time", "ReleaseLiveHold": "his turn ends", "SwitchFlush": "lane switch",
          "PageDrops": "page drops it", "Talk": "he talks", "Say": "agent says", "Restart": "server restarts"}
 """The model's action names in his words, for `--plain`."""
@@ -112,8 +123,9 @@ def main() -> int:
     ap.add_argument("--n", type=int, default=2, help="clips in the model for the drawing (default 2)")
     ap.add_argument("--plain", action="store_true", help="label the arrows in plain words, not action names")
     a = ap.parse_args()
-    if not shutil.which("java"):
-        print("java not on PATH", file=sys.stderr)
+    java = tla.java()
+    if not java:
+        print("no java: not on PATH, no JDK in ~/.local/opt", file=sys.stderr)
         return 2
     jar = tla.ensure_jar()
     with open(a.config, encoding="utf-8") as f:
@@ -126,7 +138,7 @@ def main() -> int:
         cfg_path, dot_path = os.path.join(work, "d.cfg"), os.path.join(work, "g.dot")
         with open(cfg_path, "w", encoding="utf-8") as f:
             f.write(cfg)
-        subprocess.run(["java", "-cp", jar, "tlc2.TLC", "-workers", "2", "-metadir", os.path.join(work, "meta"),
+        subprocess.run([java, "-cp", jar, "tlc2.TLC", "-workers", "2", "-metadir", os.path.join(work, "meta"),
                         "-dump", "dot,actionlabels", dot_path, "-config", cfg_path, os.path.basename(SPEC)],
                        cwd=os.path.dirname(SPEC), capture_output=True, text=True, check=True)
         with open(dot_path, encoding="utf-8") as f:

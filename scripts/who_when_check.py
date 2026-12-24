@@ -30,8 +30,8 @@ ALLOW = "who-when: format"
 KINDS = {".ts": "c", ".mjs": "c", ".js": "c", ".cjs": "c", ".kt": "c", ".kts": "c", ".css": "c", ".py": "py",
          ".ps1": "sh", ".sh": "sh", ".yml": "sh", ".toml": "sh", ".txt": "sh", ".md": "md", ".html": "html",
          ".json": "json"}
-# (recorded data; and this check and its test, whose made-up cases are the point)
-SKIP = ("tests/fixtures/", "scripts/who_when_check.py", "tests/test_who_when_check.py")
+# (recorded data; and this check and its test, and the date reader's test, whose made-up cases are the point)
+SKIP = ("tests/fixtures/", "scripts/who_when_check.py", "tests/test_who_when_check.py", "tests/test_strip_quote_dates.py")
 # (third-party libraries, kept byte for byte: skipped, but this repository's own README beside them is read)
 VENDOR = "command_bridge/web/vendor/"
 # (a Python file whose strings are prose for its reader: `describe`'s text)
@@ -39,7 +39,7 @@ PROSE = ("command_bridge/cli.py",)
 # (set aside: a quote or a code span, replaced by a numbered mark no rule can match)
 OPEN, SHUT = chr(0xE000), chr(0xE001)
 
-# a time of day (21:59, 16:33:00, 15:51:46-15:53:23, 14:34/14:35)
+# a time of day (10:00, 10:00:30, 10:00:00-10:02:00, 10:00/10:05)
 TIME = r"\d{1,2}:\d\d(?::\d\d)?(?:\.\d+)?(?:-\d{1,2}(?::\d\d){0,2})?(?:/\d{1,2}:\d\d(?::\d\d)?)*"
 DATE = r"(?:20\d\d-\d\d-\d\d|(?<![\d-])\d{1,2}-\d\d(?![\d-]))"
 STAMP = rf"(?:~?(?:{DATE}(?:/{DATE})*(?:\s+{TIME})?|{TIME}))"

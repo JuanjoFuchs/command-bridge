@@ -20,8 +20,8 @@ the app and it works, right? I'm still secure."*
 
 So pairing gives the app its device key once, and the SERVER tells the app, on every connect and
 whenever it changes, every address it can be reached on. The app keeps them all and tries them in
-order. Security does not move: the device key is required on every path, and clear text stays limited
-to the private home address fixed at build time (spec 034 FR6).
+order. Security does not move: the device key is required on every path, and nothing but loopback
+is reached in clear text (spec 034 FR6).
 
 > **Completion rule:** not complete until every acceptance criterion is verified. Moving between
 > networks with a tunnel up is JJ's manual check; no tunnel is started or exposed to build this.
@@ -45,9 +45,9 @@ to the private home address fixed at build time (spec 034 FR6).
   of the kinds it names and keeps the others (a tunnel that is down right now may come back at the same
   address). A pairing link's `base` and `lan` are stored the same way. The 0.8.0 `base`/`lan` prefs are
   read once as the initial set, so an update in place needs no re-pair.
-- **FR4 — Each path is validated.** `lan` only as `http://<RFC 1918 IPv4>:<port>` (spec 034); every
-  other kind only as an `https://` origin. Anything else is dropped. Paths arrive only from a server
-  that accepted this phone's device key, or from a pairing link (validated as before).
+- **FR4 — Each path is validated.** `lan` only as `https://<RFC 1918 IPv4>:<port>` with the
+  pin of the server's certificate (spec 034); every other kind only as an `https://` origin. Anything else
+  is dropped. Paths arrive only from a server that accepted this phone's device key, or from a pairing link (validated as before).
 - **FR5 — The app tries them in order.** All paths are probed at once (`/status` with the device key,
   each with its own short timeout) and the first in order that answers 200 is used: home Wi-Fi, then
   ngrok, then any other tunnel, then Tailscale. If none answers, the first tunnel path is used (else the
@@ -69,7 +69,7 @@ to the private home address fixed at build time (spec 034 FR6).
   it does not; a change pushes it again; `GET /paths` needs the key; `/notify/wait` carries `paths`
   (pytest).
 - **AC3** The app's path set: merges by kind, keeps an unnamed kind, drops an invalid entry (a public or
-  https `lan`, an `http` tunnel), migrates `base`/`lan`, classifies a pair link's base by host, and
+  http `lan`, one with no pin, an `http` tunnel), migrates `base`/`lan`, classifies a pair link's base by host, and
   orders lan, ngrok, tunnel, tailscale (Kotlin unit test).
 - **AC4** The chooser: the first answering path in order wins; none answering falls back to the first
   tunnel, else home (Kotlin unit test).
@@ -83,4 +83,4 @@ to the private home address fixed at build time (spec 034 FR6).
   the phone has nowhere to ask. A fixed address avoids it: ngrok's free static domain
   (`ngrok http 8765 --url <name>.ngrok-free.app`) or Tailscale Serve.
 - Starting, stopping or configuring any tunnel. The tool still holds no tunnel credentials.
-- Cleartext to any address other than the build-time `cb.lanHosts`.
+- Clear text to any address but loopback.

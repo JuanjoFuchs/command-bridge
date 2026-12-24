@@ -1,4 +1,4 @@
-"""His turn's second reading, shown on his page: a turn the bracket build made ("Post [or: It posed] like that.")
+"""His turn's second reading, shown on his page: a turn the bracket build made ("Oars [or: The doors] go under the bench.")
 draws its "[or: ...]" as a marked aside in the transcript row, and so in his bubble, which is a copy of that row.
 His ask: "the second transcription pass. When it gives you the edits, I would like to see them as well in the
 bubbles or in the transcription view."
@@ -55,18 +55,18 @@ def _page_js():
 def test_a_bracketed_turn_splits_into_his_words_and_the_second_readings():
     out = _node(_block(INDEX, "function bracketParts(") + """
 console.log(JSON.stringify([
-  bracketParts("Post [or: It posed] like that."),
-  bracketParts("Post [or: It posed] like that and skip [or: escape] two"),
+  bracketParts("Oars [or: The doors] go under the bench."),
+  bracketParts("Oars [or: The doors] go under the bench and the lid [or: lead] is loose"),
   bracketParts("we [or: we will] ship"),
-  bracketParts("No, let's leave it at [or: it] as that."),
+  bracketParts("Tie the rope up [or: rope] round the post."),
   bracketParts("Ship it."),
 ]));""")
-    assert out[0] == [{"text": "Post "}, {"text": "[or: It posed]", "alt": "It posed"}, {"text": " like that."}]
-    assert [p.get("alt") for p in out[1]] == [None, "It posed", None, "escape", None]
-    assert "".join(p["text"] for p in out[1]) == "Post [or: It posed] like that and skip [or: escape] two", \
+    assert out[0] == [{"text": "Oars "}, {"text": "[or: The doors]", "alt": "The doors"}, {"text": " go under the bench."}]
+    assert [p.get("alt") for p in out[1]] == [None, "The doors", None, "lead", None]
+    assert "".join(p["text"] for p in out[1]) == "Oars [or: The doors] go under the bench and the lid [or: lead] is loose", \
         "the parts put back together are the turn's text, word for word"
     assert out[2] == [{"text": "we "}, {"text": "[or: we will]", "alt": "we will"}, {"text": " ship"}]
-    assert out[3][-1] == {"text": " as that."}
+    assert out[3][-1] == {"text": " round the post."}
     assert out[4] is None, "no bracket, no parts"
 
 
@@ -87,14 +87,14 @@ console.log(JSON.stringify([dump(a), dump(b), dump(typed)]));""")
 @needs_node
 def test_a_bracketed_turn_draws_each_second_reading_as_a_marked_aside():
     out = _node(_page_js() + """
-const t = mk("span"); fillText(t, "Post [or: It posed] like that and skip [or: escape] two", true);
+const t = mk("span"); fillText(t, "Oars [or: The doors] go under the bench and the lid [or: lead] is loose", true);
 console.log(JSON.stringify(dump(t)));""")
     assert out["kids"] == [
-        {"text": "Post "},
-        {"cls": "alt", "text": "[It posed]", "title": "the second pass heard: It posed"},
-        {"text": " like that and skip "},
-        {"cls": "alt", "text": "[escape]", "title": "the second pass heard: escape"},
-        {"text": " two"},
+        {"text": "Oars "},
+        {"cls": "alt", "text": "[The doors]", "title": "the second pass heard: The doors"},
+        {"text": " go under the bench and the lid "},
+        {"cls": "alt", "text": "[lead]", "title": "the second pass heard: lead"},
+        {"text": " is loose"},
     ], "his words as text, each second reading its own marked span, in order, nothing dropped"
 
 
@@ -103,15 +103,15 @@ def test_his_page_shows_the_second_reading_in_brackets_without_the_or_and_the_ag
     """His ruling on the still: "Yes, drop it" (the "or:"). Only his page drops it, at draw time: the turn's text, which
     is what the agent receives and what is stored, still carries "[or: ...]", the shape he approved for the agent."""
     from command_bridge import brackets
-    text, n = brackets.bracket("Post like that.", "It posed like that.")
-    assert text == "Post [or: It posed] like that." and n == 1, "the agent's text is unchanged"
+    text, n = brackets.bracket("Oars go under the bench.", "The doors go under the bench.")
+    assert text == "Oars [or: The doors] go under the bench." and n == 1, "the agent's text is unchanged"
     out = _node(_page_js() + """
 const t = mk("span"); fillText(t, %s, true);
-const plain = mk("span"); fillText(plain, "Why is number four necessary?", true);
+const plain = mk("span"); fillText(plain, "How deep is the pond?", true);
 console.log(JSON.stringify([dump(t), dump(plain)]));""" % json.dumps(text))
-    assert [k["text"] for k in out[0]["kids"]] == ["Post ", "[It posed]", " like that."]
+    assert [k["text"] for k in out[0]["kids"]] == ["Oars ", "[The doors]", " go under the bench."]
     assert "or:" not in "".join(k["text"] for k in out[0]["kids"])
-    assert out[1] == {"kids": [], "text": "Why is number four necessary?"}, "a row with no reading is as before"
+    assert out[1] == {"kids": [], "text": "How deep is the pond?"}, "a row with no reading is as before"
 
 
 def test_the_aside_has_its_own_look():
@@ -154,8 +154,8 @@ def test_the_mock_feeds_a_turns_readings_so_a_still_shows_the_aside():
 
 def test_a_history_row_is_marked_only_when_its_turn_kept_two_readings(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "session_dir", lambda: str(tmp_path))
-    store.append_turn("main", "Post [or: It posed] like that.", 0, 1, True,
-                      readings={"preview": "Post like that.", "final": "It posed like that."})
+    store.append_turn("main", "Oars [or: The doors] go under the bench.", 0, 1, True,
+                      readings={"preview": "Oars go under the bench.", "final": "The doors go under the bench."})
     store.append_turn("main", "Ship it.", 1, 2, True)
     rows = server.transcript_history("main")
     assert [r.get("bracketed") for r in rows] == [True, None], \

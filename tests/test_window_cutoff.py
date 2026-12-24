@@ -94,4 +94,5 @@ def test_a_low_scored_turn_does_not_hold_the_window_open(state, monkeypatch):
     25 s, then a turn from him at 40 s, 38 s after his last real word, has no window left."""
     _open_window(state, monkeypatch)
     assert _speak(state, monkeypatch, "Oh shit.", 0.156, 25.0, 26.0)["addressed"] is False
-    assert _speak(state, monkeypatch, "Plain words.", 0.40, 40.0, 41.0)["addressed"] is False
+    # under the short-answer bar too (config.SHORT_TURN_VOICE_MIN): only the window could take it, and it has none left
+    assert _speak(state, monkeypatch, "Plain words.", 0.35, 40.0, 41.0)["addressed"] is False

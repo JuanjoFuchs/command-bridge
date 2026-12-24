@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from command_bridge import config, server, timing
+from command_bridge import server, timing
 
 
 class _Sock:
@@ -122,15 +122,61 @@ def test_on_reconnect_a_fresh_unheard_clip_goes_again_even_while_he_is_muted(sta
         "the clip held only to stay behind it follows it, not his mute"
 
 
-def test_on_reconnect_a_stale_unheard_clip_goes_to_its_agent_and_takes_its_followers(state, stamps):
+def _heard(sock):
+    return [m.get("id") for m in sock.of("audio_header") if not m.get("cue")]
+
+
+@pytest.mark.parametrize("why", ["a barge", "an unread turn"])
+def test_a_reconnect_marks_an_unheard_clip_however_old_and_sends_it_only_when_nothing_holds_the_lane(state, why):
+    """Mutations: hold an old one back; send it while a barge holds the lane or his words are unread: red."""
     now = time.time()
-    stale = config.clip_stale_s() + 60
-    state.lane_held["magnus"] = [_clip("c5", now - stale, unheard=True), _clip("c6", now - 10)]
+    state.muted = True                 # the mark is what gets it past his mute
+    if why == "a barge":
+        state.barge_open, state.barge_open_at = True, time.monotonic()
+    else:
+        state.lane_awaiting_read["magnus"] = 3
+    state.lane_held["magnus"] = [_clip("c5", now - 7200, unheard=True), _clip("c6", now - 10)]
     new = _connect(state, instance="tab-1")
-    assert not new.of("audio_header"), "a stale clip never starts into him unchecked"
-    held = state.lane_held["magnus"]
-    assert all(c.get("review") for c in held), "both wait for the agent's review, in order"
-    assert any(s["stage"] == "unheard_held_stale" and s.get("ids") == ["c5", "c6"] for s in stamps)
+    assert _heard(new) == [] and all(c["chain"] and c["resend"] for c in state.lane_held["magnus"])
+    state.barge_open, state.lane_consumed["magnus"] = False, 3
+    asyncio.run(server._release_next(state, "test"))
+    assert _heard(new) == ["c5"]
+
+
+@pytest.mark.parametrize("muted", [False, True])
+def test_a_clip_sent_before_he_came_back_and_never_receipted_plays_again(state, muted):
+    """Alone on the lane, with no chain to join. Mutation: put it back unmarked and it waits for his next turn."""
+    ws = _connect(state, instance="tab-1")
+    state.lane_inflight["magnus"] = [_clip("c5", time.time() - 60, sent_at=time.time() - 50, due=time.time() + 1)]
+    _ctl(state, ws, {"type": "channel", "value": False})
+    _ctl(state, ws, {"type": "channel", "value": True})
+    state.muted = muted
+    asyncio.run(server._return_overdue(state, now=time.time() + 2))
+    assert _heard(ws) == ["c5"]
+
+
+def test_and_one_sent_since_he_came_back_waits_as_any_unheard_clip(state):
+    ws = _connect(state, instance="tab-1")
+    state.lane_inflight["magnus"] = [_clip("c5", time.time(), sent_at=time.time() + 1, due=time.time() + 1)]
+    asyncio.run(server._return_overdue(state, now=time.time() + 2))
+    assert _heard(ws) == [] and not state.lane_held["magnus"][0].get("chain")
+
+
+def test_put_back_ahead_of_a_chain_his_mute_does_not_hold_it_does_not_stop_the_chain(state):
+    held = [_clip("c6", 20.0, chain=True, resend=True)]
+    server._hold_in_order(held, _clip("c5", 10.0))
+    assert [c["header"]["id"] for c in held] == ["c5", "c6"] and held[0]["chain"] and held[0]["resend"]
+
+
+def test_with_the_orb_off_a_reconnect_plays_nothing_and_turning_it_on_does(state):
+    """The orb off is his word that nothing speaks to him. Mutation: drop the orb's check from
+    `_connect_flush` and this goes red."""
+    state.channel_open = False
+    state.lane_held["magnus"] = [_clip("c5", time.time() - 7200, unheard=True)]
+    new = _connect(state, instance="tab-1")
+    assert _heard(new) == []
+    _ctl(state, new, {"type": "channel", "value": True})
+    assert _heard(new) == ["c5"]
 
 
 def test_a_chained_resend_is_not_held_by_mute(state):

@@ -53,6 +53,124 @@ from typing import Any
 
 _EXIT_VERDICT = {4: "usage_error", 5: "no_tests"}
 
+_JOB = None   # the Windows job this runner and every process it starts belong to (kept open for its whole life)
+
+
+def _end_tree_with_this_process() -> None:
+    """ON WINDOWS, EVERY PROCESS THIS RUNNER STARTS ENDS WHEN IT DOES, however it ends. A runner stopped from outside (a
+    hold, a harness stop) is ended with no chance to run a `finally`, and its test run lived on: from a venv the
+    command is a launcher whose real interpreter keeps running pytest, asleep in a planted import, for as long as the
+    plant makes it. A job object marked kill-on-close holds this process; its children join it as they start, and when
+    the last handle closes (this process ending, by any means) Windows ends them all. Elsewhere nothing changes."""
+    global _JOB
+    if os.name != "nt" or _JOB is not None:
+        return
+    win = _run_job()
+    if not win:
+        return
+    kernel32, wintypes, job = win
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    if kernel32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(kernel32.GetCurrentProcess())):
+        _JOB = job
+    else:
+        kernel32.CloseHandle(wintypes.HANDLE(job))           # (nothing to hold: the runner goes on as before)
+
+
+def _run_job():
+    """A Windows job object marked kill-on-close for one run, or None (elsewhere, or when it can't be made)."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class _Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class _Io(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_uint64) for n in ("ReadOps", "WriteOps", "OtherOps", "ReadBytes", "WriteBytes",
+                                                   "OtherBytes")]
+
+    class _Extended(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", _Basic), ("IoInfo", _Io), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    info = _Extended()
+    info.BasicLimitInformation.LimitFlags = 0x2000          # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not kernel32.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info)):
+        kernel32.CloseHandle(wintypes.HANDLE(job))
+        return None
+    return kernel32, wintypes, job
+
+
+def _run_tree(args, *, cwd: str, timeout: float, shell: bool = False) -> subprocess.CompletedProcess:
+    """ONE RUN, AND EVERYTHING IT STARTED ENDS WITH IT: a timeout, or the run ending with programs it started still up,
+    stops them all, not only the process this runner started. `subprocess.run`'s timeout kills the direct child alone, so
+    a check's own program under it (a model check's Java, a server a test started) lived on holding its threads, and a
+    grandchild holding the output pipe kept the read waiting. On Windows the run is a job object of its own, marked
+    kill-on-close and nested in the runner's; elsewhere a process group of its own. Raises subprocess.TimeoutExpired, as
+    `subprocess.run` does, once the whole tree is gone."""
+    import signal
+    win = _run_job()
+    # (its output to files, never pipes: a program the run started inherits a pipe and holds it open after the run ends,
+    # so a read of the pipe would wait as long as that program lives)
+    out_f = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+    err_f = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+    # (on Windows it starts suspended and runs only once it is in the job: started running, a program it starts in its
+    # first milliseconds, before it joins, would be outside the job and outlive the run. Popen keeps no thread handle to
+    # resume, so the whole process is resumed through its process handle)
+    proc = subprocess.Popen(args, cwd=cwd, shell=shell, stdout=out_f, stderr=err_f, start_new_session=os.name != "nt",
+                            creationflags=0x00000004 if win else 0)                 # CREATE_SUSPENDED
+    if win:
+        import ctypes
+        kernel32, wintypes, job = win
+        h = wintypes.HANDLE(int(proc._handle))  # type: ignore[attr-defined]  # (Windows only: Popen's process handle)
+        kernel32.AssignProcessToJobObject(wintypes.HANDLE(job), h)
+        ctypes.WinDLL("ntdll").NtResumeProcess(h)
+
+    def end_tree() -> None:
+        if win:
+            kernel32, wintypes, job = win
+            kernel32.TerminateJobObject(wintypes.HANDLE(job), 1)
+        elif sys.platform != "win32":
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    def read(f) -> str:
+        f.seek(0)
+        return f.read()
+
+    try:
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            end_tree()
+            proc.kill()
+            proc.wait()
+            raise subprocess.TimeoutExpired(args, timeout) from None
+        end_tree()                    # (what the run left running when it ended goes with it too)
+        return subprocess.CompletedProcess(args, proc.returncode, read(out_f), read(err_f))
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        if win:
+            kernel32, wintypes, job = win
+            kernel32.CloseHandle(wintypes.HANDLE(job))
+        out_f.close()
+        err_f.close()
+
 
 def _report(path: str) -> dict[str, Any] | None:
     """Tests, failures, errors and skips from a JUnit report: {tests, failed: [ids], errored: [ids], skipped: n,
@@ -115,9 +233,8 @@ def run_tests(command: list[str], root: str, timeout: float) -> dict[str, Any]:
     try:
         try:
             # (shell on Windows for vitest: `npx` is a .cmd there, which CreateProcess won't start by itself)
-            proc = subprocess.run([*command, *report_args(runner, xml)], cwd=root, capture_output=True, text=True,
-                                  encoding="utf-8", errors="replace", timeout=timeout,
-                                  shell=runner == "vitest" and sys.platform == "win32")
+            proc = _run_tree([*command, *report_args(runner, xml)], cwd=root, timeout=timeout,
+                             shell=runner == "vitest" and sys.platform == "win32")
         except subprocess.TimeoutExpired:
             return {"verdict": "timeout", "exit": None, "tests": 0, "failed": [], "errored": [], "tail": []}
         tail = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()[-3:]
@@ -170,8 +287,7 @@ def run_setup(setup: str, root: str, timeout: float, built: list[str]) -> dict[s
     import time
     t0 = time.monotonic()
     try:
-        s = subprocess.run(setup, cwd=root, shell=True, capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout)
+        s = _run_tree(setup, cwd=root, shell=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"ok": False, "exit": None, "tail": [], "seconds": timeout, "digest": None, "timeout": True}
     return {"ok": s.returncode == 0, "exit": s.returncode, "seconds": time.monotonic() - t0,
@@ -203,8 +319,7 @@ def run_exit_code(command: list[str], root: str, timeout: float, fail_pattern: s
     if left <= 0:
         return {**out, "verdict": "timeout"}
     try:
-        proc = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=left)
+        proc = _run_tree(command, cwd=root, timeout=left)
     except subprocess.TimeoutExpired:
         return {**out, "verdict": "timeout"}
     lines = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()
@@ -365,6 +480,8 @@ def run(plants: list[dict[str, Any]], root: str, command: list[str], timeout: fl
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:                       # (the command line only: a test calling main() in-process keeps its own job)
+        _end_tree_with_this_process()
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--" not in argv:
         print(json.dumps({"error": "no command", "code": "no_command",

@@ -5,6 +5,7 @@ faster-whisper>=1.0   # ASR (CTranslate2 backend; no torch)
 watchdog>=4.0         # canvas folder watcher: OS change notifications instead of a 200 ms stat-scan
 psutil>=5.9           # the pid on the companion's port, for its start stamps (companion.port_holder)
 mss==10.2.0           # screen capture for `still --source screen` (vision slice 1); pinned, it reads his screen
+cryptography>=42,<47  # the home Wi-Fi listener's own certificate (`serve --lan`), pinned by the phone app
 distlib>=0.3.8; sys_platform == "win32"   # builds the Windows exe launcher setup puts in bin/ (launcher.py)
 
 # Development / verification

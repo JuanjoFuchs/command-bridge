@@ -81,7 +81,8 @@ def test_every_lane_change_repaints_the_box():
 def test_a_line_that_went_shows_no_toast_and_a_refused_one_says_why():
     prog = (r"""
       const $typestate = { textContent: "Sending…" }, $typein = { value: "hello" };
-      let typedWaiting = "7", typedTimer = 0, typedClear = null;
+      let typedWaiting = "7", typedTimer = 0, typedClear = null, typedText = "hello";
+      function keepTyped() {}
       function setTimeout() { return 1; } function clearTimeout() {} function holdTypedSend() {}
     """ + _fn("typedRefusalText") + "\n" + _fn("setTypeState") + "\n" + _fn("onTypedReply") + r"""
       const out = {};

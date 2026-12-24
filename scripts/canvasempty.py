@@ -50,6 +50,7 @@ import urllib.request
 from typing import Any
 
 import browser_low
+import harness_voice
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = os.path.join(ROOT, "bin", "command-bridge-run.py")
@@ -309,7 +310,7 @@ def seed(sdir: str) -> None:
 class Harness:
     def __init__(self, sdir: str, shots: str, seeded: bool) -> None:
         self.sdir, self.shots, self.seeded = sdir, shots, seeded
-        self.env = dict(os.environ, COMMAND_BRIDGE_DIR=sdir, COMMAND_BRIDGE_TTS="sapi",
+        self.env = dict(os.environ, COMMAND_BRIDGE_DIR=sdir, **harness_voice.env(),
                         COMMAND_BRIDGE_ENV_FILE=os.path.join(sdir, "no-such.env"))
         if not seeded:
             self.env["COMMAND_BRIDGE_CANVAS_FRAME_MAX_AGE_H"] = "0"    # his whole board, whatever its age

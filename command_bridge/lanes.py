@@ -221,9 +221,9 @@ def resolve(text: str, lanes: Iterable[str], current: str) -> Resolution:
 
     near = tuple(lane for ratio, lane in scored if ratio >= _RATIO)
     # 4. ONLY A BARE CALL IS A SUMMONS (2026-10-28). With words after the name it is a SENTENCE,
-    #    and a refused turn goes to nobody: 18 turns were lost that way, among them a 54 s reply
-    #    opening "Hi Roger" (turn 14917; JJ: "I replied and for some reason it didn't recognize
-    #    it") and "Hey, on the 3D printer, ..." (16044). It stays with the agent he is talking to,
+    #    and a refused turn goes to nobody: turns were lost that way, among them a long reply
+    #    that opened by greeting someone whose name sounds like a lane's (JJ: "I replied and for some
+    #    reason it didn't recognize it"). It stays with the agent he is talking to,
     #    carrying the near miss (`near`) so that agent can see he may have meant someone else. Still
     #    never a switch: only an exact name moves the conversation.
     if len(words) > 2:

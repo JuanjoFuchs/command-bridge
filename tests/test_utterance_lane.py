@@ -92,10 +92,10 @@ def test_a_name_for_the_lane_already_live_does_not_move_anything(state):
 
 
 def test_a_sentence_opening_on_a_near_miss_name_reaches_the_live_lane_with_near(state):
-    """Turn 14917: "Hi Roger. If we're going to do a cold breakfast ..." was refused as ambiguous and
-    reached nobody. It now lands on the live lane, addressed, carrying the lane it nearly named."""
+    """Such a sentence was refused as ambiguous and reached nobody. It now lands on the live lane, addressed,
+    carrying the lane it nearly named."""
     state.lanes.add("rigel")
-    turn = speak(state, "Hi Roger. If we're going to do a cold breakfast, we won't need the stove.")
+    turn = speak(state, "Hello Nigel, somebody left the gate open.")
     assert turn["lane"] == "magnus"
     assert not str(turn.get("reason", "")).startswith("ambiguous")
     assert "rigel" in turn.get("near", [])

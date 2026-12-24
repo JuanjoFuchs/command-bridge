@@ -226,7 +226,10 @@ REFUSED_PLACEHOLDERS = [
     ["tasks-cli", "list", "{key}"], ["tasks-cli", "list", "set", "--key", "{key}"],
 ]
 ACCEPTED_RUNNERS = [["{python}", "move.py", "--key", "{key}"], ["node", "move.js", "{key}"],
-                    ["python", "move.py", "{key}", "-c"],
+                    ["python", "move.py", "{key}", "-c"], ["python3.11", "move.py", "{key}"], ["pwsh", "start.ps1", "{key}"],
+                    ["node", "node.js", "{key}"], ["bash", "time.sh", "{key}"],
+                    ["python", "C:/frames/move.py", "{key}"], ["python", "/opt/frames/move.py", "{key}"],
+                    ["C:/Python311/python.exe", "move.py", "{key}"], ["bash", "/usr/local/bin/sync.sh", "{key}"],
                     ["{python}", "move.py", "--key", "{key}", "--to", "{column}"],
                     ["tasks-cli", "list", "list"]]
 

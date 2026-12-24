@@ -282,6 +282,15 @@ def test_a_watch_opening_past_his_turn_counts_as_the_read(live, monkeypatch):
     assert texts(sock) == ["second"]
 
 
+async def _reaches_the_lock(st):
+    """Rendering happens on another thread, so this waits in real time: a bare `sleep(0)` spin can end before it does."""
+    for _ in range(1000):
+        if any(c["header"].get("text") == "queued behind" for c in st.lane_inflight.get("magnus", [])):
+            return
+        await asyncio.sleep(0.005)
+    raise AssertionError("precondition: the clip never reached the lock")
+
+
 def test_a_clip_handed_back_before_it_reached_the_wire_goes_out_once(room, monkeypatch):
     """A live clip is in flight from the moment its sender waits for the clip lock. A barge in that
     window used to park it on the hold AND leave its sender to send it, so a flush sent it twice."""
@@ -290,12 +299,7 @@ def test_a_clip_handed_back_before_it_reached_the_wire_goes_out_once(room, monke
     async def _run():
         await st._clip_lock.acquire()               # another clip is on the wire
         task = asyncio.create_task(server._speak(st, "queued behind", None, lane="magnus"))
-        for _ in range(200):
-            await asyncio.sleep(0)
-            if any(c["header"].get("text") == "queued behind" for c in st.lane_inflight.get("magnus", [])):
-                break
-        else:
-            raise AssertionError("precondition: the clip never reached the lock")
+        await _reaches_the_lock(st)
         monkeypatch.setattr(st, "reply_held", lambda: True)   # the barge: he is talking when it is parked
         await server._return_inflight(st)          # he barges
         st._clip_lock.release()
@@ -318,10 +322,7 @@ def test_a_clip_parked_after_his_turn_ended_still_plays(room):
     async def _run():
         await st._clip_lock.acquire()
         task = asyncio.create_task(server._speak(st, "queued behind", None, lane="magnus"))
-        for _ in range(200):
-            await asyncio.sleep(0)
-            if st.lane_inflight.get("magnus"):
-                break
+        await _reaches_the_lock(st)
         await server._return_inflight(st)                      # he barges
         await server._release_live_hold(st, "turn_end")        # his turn ends: nothing on the hold yet
         st._clip_lock.release()

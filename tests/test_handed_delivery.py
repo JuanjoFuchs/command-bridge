@@ -240,7 +240,7 @@ class Fake:
 
 
 def _run_watch(capsys):
-    code = cli.main(["watch", "--session", "s", "--lane", "vela", "--since", "5", "--context"])
+    code = cli.main(["watch", "--session", "s", "--lane", "vela", "--since", "5", "--context", "--json"])
     return code, json.loads(capsys.readouterr().out.strip().splitlines()[-1])
 
 
@@ -258,15 +258,16 @@ def test_the_watch_names_itself_on_the_take_and_acks_after_printing(old, monkeyp
         "/briefs/take")
 
 
-def test_a_watch_killed_before_it_printed_acks_nothing(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("form,mark", [((), "BRIEF"), (("--json",), '"context"')], ids=["lines", "json"])
+def test_a_watch_killed_before_it_printed_acks_nothing(form, mark, monkeypatch, tmp_path, capsys):
     fake = Fake(["[from magnus] go"]).install(monkeypatch, tmp_path)
 
     def dies(*a, **k):
         raise KeyboardInterrupt
     real_print = print
-    monkeypatch.setattr("builtins.print", lambda *a, **k: dies() if a and '"context"' in str(a[0]) else real_print(*a, **k))
+    monkeypatch.setattr("builtins.print", lambda *a, **k: dies() if a and mark in str(a[0]) else real_print(*a, **k))
     with pytest.raises(KeyboardInterrupt):
-        cli.main(["watch", "--session", "s", "--lane", "vela", "--since", "5", "--context"])
+        cli.main(["watch", "--session", "s", "--lane", "vela", "--since", "5", "--context", *form])
     assert not any(path == "/handed/ack" for path, _ in fake.posts)
 
 

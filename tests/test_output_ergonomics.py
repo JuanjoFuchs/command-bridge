@@ -83,10 +83,16 @@ def server(monkeypatch, tmp_path):
 
 
 def run(capsys, *argv):
-    """The CLI as an agent runs it: (printed text, parsed result)."""
-    cli.main(list(argv))
+    """The CLI as an agent runs it: (printed text, parsed result). A watch prints plain lines (spec 072), so the budgets
+    here measure those, and its result is the one the renderer was given."""
+    given, render = [], cli.watch_text.render
+    cli.watch_text.render = lambda result: given.append(json.loads(json.dumps(result))) or render(result)
+    try:
+        cli.main(list(argv))
+    finally:
+        cli.watch_text.render = render
     out = capsys.readouterr().out.strip()
-    return out, json.loads(out)
+    return out, given[-1] if given else json.loads(out)
 
 
 def _hand_over(monkeypatch, turns):
@@ -117,7 +123,8 @@ def _unread_refusal(lane="magnus"):
 # branch's `next_why` (and a state's first `hint`) once, by design; it is the repeats that ran to
 # thousands a week, and those are what the budget holds.
 
-BUDGETS = {"watch_quiet": 150, "watch_one_turn": 250, "say_ok": 120, "say_refused": 400,
+# (`now`, the time on every result, is 17 characters; only the say line had no room for it.)
+BUDGETS = {"watch_quiet": 150, "watch_one_turn": 250, "say_ok": 137, "say_refused": 400,
            "status_default": 800}
 
 

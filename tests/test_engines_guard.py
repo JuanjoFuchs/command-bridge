@@ -16,6 +16,34 @@ import pytest
 from command_bridge import alerts, cli, config, degraded, server, voiceprint
 
 
+def _clean():
+    """Every test here starts and ENDS with no engine noted: `degraded` is module state, and an engine one test noted
+    (with a made-up `since` of 1.0) stayed untold, so the next heartbeat pass anywhere in the suite told it, and its
+    alert failed on that epoch. A plain generator, so a test below can hold the fixture to it."""
+    degraded.reset()
+    yield
+    degraded.reset()
+
+
+@pytest.fixture(autouse=True)
+def _no_engine_left_degraded():
+    yield from _clean()
+
+
+def test_an_engine_a_test_notes_is_gone_when_the_test_ends():
+    around = _clean()
+    next(around)
+    degraded.note("transcriber GPU", "the CPU", "a made-up reason", now=1.0)
+    next(around, None)
+    assert degraded.view() == [], "an engine noted here would reach the next heartbeat pass in the suite"
+
+
+@pytest.mark.parametrize("epoch", [0.0, 1.0, -1.0, 1e20, float("nan")])
+def test_an_alerts_time_never_raises_whatever_the_epoch(epoch):
+    """`since` is display text: Windows refuses local time for an epoch near 1970, and an alert must not die of it."""
+    assert isinstance(alerts._iso(epoch), str)
+
+
 def _serve(monkeypatch, tmp_path, capsys, *, model: str | None = "parakeet-dir", sherpa=True, sherpa_error=None,
            whisper=True,
            whisper_error=None, forced="", enrolled=False, titanet=True):

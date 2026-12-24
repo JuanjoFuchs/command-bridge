@@ -194,7 +194,8 @@ console.log(JSON.stringify({ fetched: fetched.length }));
 def test_a_live_row_trims_and_scrolls_but_an_older_one_does_neither():
     body = _block(INDEX, "function addRow(")
     assert "if (!restoring) trimLog();" in body
-    assert "if (!insertingOlder) revealRow(d);" in body
+    assert 'if (!insertingOlder && !d.classList.contains("offscope")) revealRow(d);' in body
+    assert body.index("scopeRow(d);") < body.index("revealRow(d);"), "a hidden row is known to be hidden first"
     assert body.rstrip("}").rstrip().endswith("return d;")
 
 

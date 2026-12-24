@@ -8,6 +8,10 @@
 Prints numbers, never audio (AGENTS.md convention 1). Read-only on `sessions/`; it serves on no port and
 touches no live server: `COMMAND_BRIDGE_DIR` points at a throwaway folder before the package loads. A session
 WAV holds only the last server run, so a turn is used only from the log's last run and only if it fits.
+
+`build` takes the running session's own `main.wav` (copied first), and finds where that recording sits on the turn log's
+clock by lining the logged turns up with the sound (`find_t0`). It refuses when the match is weak, since a corpus cut from
+the wrong place would test nothing and look green.
 """
 from __future__ import annotations
 
@@ -27,11 +31,23 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-LIVE_SESSIONS = os.environ.get("COMMAND_BRIDGE_REPLAY_SESSIONS") or os.path.join(
-    os.path.dirname(ROOT), "command-bridge", "sessions")
+_PLACES = (os.path.join(os.path.dirname(ROOT), "command-bridge", "sessions"),
+           os.path.expanduser("~/.local/share/command-bridge/sessions"))
+LIVE_SESSIONS = os.environ.get("COMMAND_BRIDGE_REPLAY_SESSIONS") or next(filter(os.path.isdir, _PLACES), _PLACES[0])
+"""The real sessions: beside this checkout, or where an installed Command Bridge keeps them."""
 SR = 16000
 FRAME = 640  # what the page's worklet posts: ~40 ms
 PRE_ROOM_S = 2.0
+STEP_S = 0.1
+"""How finely `find_t0` places a recording."""
+T0_MIN_TURNS = 5
+T0_MIN_MATCH = 0.5
+T0_MIN_LEAD = 0.15
+"""A match is taken when this many turns lie inside the recording, sound and turns agree at least this well (correlation,
+1 is perfect), and no place more than T0_APART_S away comes within this much of it."""
+T0_APART_S = 5.0
+START_FIT_S = 0.06
+"""How close to a turn's logged start its sound must begin to count for a place."""
 
 
 def read_wav(path: str) -> np.ndarray:
@@ -141,23 +157,93 @@ def load_model() -> Any:
     return model
 
 
+def last_run(log: str) -> list[dict[str, Any]]:
+    """The turns with words of the log's last server run: `t_start` falls back at a restart."""
+    run: list[dict[str, Any]] = []
+    prev = -1.0
+    with open(log, encoding="utf-8") as fh:
+        for t in map(json.loads, fh):
+            if not t.get("text"):
+                continue
+            s = float(t["t_start"])
+            if s < prev - 1:
+                run = []
+            run.append(t)
+            prev = s
+    return run
+
+
+def find_t0(audio: np.ndarray, turns: list[dict[str, Any]]) -> dict[str, Any]:
+    """The turn clock at the recording's first sample: where the times somebody spoke, by the log, best cover the times
+    there is sound. `{t0, match, next_best, turns, ok}`; `ok` is False when the match is weak (T0_MIN_*). Numbers only.
+
+    🔴 THE BEST COVER IS ONLY NEAR. A turn is logged as ending about a second after its last word, so the sound fits inside
+    it anywhere in that second, and a clock nearly a second off cut the start of every sentence. The START settles it (`by_starts`)."""
+    hop = int(SR * STEP_S)
+    n = audio.size // hop
+    weak = {"t0": None, "match": 0.0, "next_best": 0.0, "turns": 0, "ok": False}
+    if n < 2 or len(turns) < T0_MIN_TURNS:
+        return weak
+    level = np.sqrt((audio[:n * hop].reshape(n, hop) ** 2).mean(axis=1))
+    loud = (level > max(0.004, 3 * float(np.median(level)))).astype(np.float64)
+    if not 0 < loud.sum() < n:
+        return weak
+    starts = np.array([float(t["t_start"]) for t in turns])
+    ends = np.array([float(t["t_end"]) for t in turns])
+    before = int(T0_APART_S / STEP_S)           # (a recording may begin a little before the clock does)
+    said = np.zeros(before + int(ends.max() / STEP_S) + 1 + n)
+    for s, e in zip(starts, ends, strict=True):
+        said[before + int(s / STEP_S):before + int(e / STEP_S)] = 1
+    places = said.size - n + 1
+    size = 1 << (said.size + n).bit_length()
+    both = np.fft.irfft(np.fft.rfft(said, size) * np.conj(np.fft.rfft(loud, size)), size)[:places]
+    total = np.concatenate(([0.0], np.cumsum(said)))
+    share = (total[n:n + places] - total[:places]) / n
+    quiet = loud.mean()
+    spread = np.sqrt(np.clip(share * (1 - share), 0, None) * quiet * (1 - quiet))
+    t0s = (np.arange(places) - before) * STEP_S
+    inside = np.array([np.count_nonzero((starts >= t) & (ends <= t + n * STEP_S)) for t in t0s])
+    usable = (inside >= T0_MIN_TURNS) & (spread > 1e-9)
+    if not usable.any():
+        return weak
+    match = np.where(usable, (both / n - share * quiet) / np.where(spread > 1e-9, spread, 1), -1.0)
+    best = int(match.argmax())
+    away = match[np.abs(t0s - t0s[best]) > T0_APART_S]
+    nxt = max(0.0, float(away.max())) if away.size else 0.0
+    t0 = by_starts(audio, float(t0s[best]), starts)
+    return {"t0": None if t0 is None else round(t0, 2) + 0.0, "match": round(float(match[best]), 3), "next_best": round(nxt, 3),
+            "turns": int(inside[best]), "ok": bool(t0 is not None and match[best] >= T0_MIN_MATCH and match[best] - nxt >= T0_MIN_LEAD)}
+
+
+def by_starts(audio: np.ndarray, near: float, starts: np.ndarray) -> float | None:
+    """`near` moved so that sound begins where the log says each turn did: its start is the first sound less the
+    segmenter's lead. The move on which the most turns agree; None when fewer than T0_MIN_TURNS do."""
+    from command_bridge.asr import PREROLL_S
+
+    hop = int(SR * 0.02)
+    n = audio.size // hop
+    level = np.sqrt((audio[:n * hop].reshape(n, hop) ** 2).mean(axis=1))
+    loud = level > max(0.004, 3 * float(np.median(level)))
+    before = np.concatenate(([0], np.cumsum(loud)))
+    gap = int(0.4 / 0.02)
+    at = np.flatnonzero(loud)
+    begins = np.array([i for i in at if before[i] - before[max(0, i - gap)] == 0]) * 0.02
+    off = (begins[:, None] + near - starts[None, :] - PREROLL_S).ravel()
+    turn = np.tile(np.arange(starts.size), begins.size)
+    close = np.abs(off) < T0_APART_S
+    off, turn = off[close], turn[close]
+    hits = [np.unique(turn[np.abs(off - o) <= START_FIT_S]).size for o in off]
+    if not hits or max(hits) < T0_MIN_TURNS:
+        return None
+    return near - float(np.median(off[np.abs(off - off[int(np.argmax(hits))]) <= START_FIT_S]))
+
+
 def last_run_turns(wav_path: str, duration: float, t0: float = 0.0) -> list[dict[str, Any]]:
     """Turns of the log's last server run (t_start falls back at a restart) that fit the WAV, on the
     WAV's clock. `t0`: the turn clock at the WAV's first sample, when the file was reopened mid-run (a page
     reconnecting rewrites it while the clock runs on); `replay_wav` checks the alignment either way."""
-    log = wav_path[:-4] + ".jsonl"
-    rows = [json.loads(line) for line in open(log, encoding="utf-8")]
-    rows = [t for t in rows if t.get("text")]
-    run: list[dict[str, Any]] = []
-    prev = -1.0
-    for t in rows:
-        s = float(t["t_start"])
-        if s < prev - 1:
-            run = []
-        run.append(t)
-        prev = s
     out = []
-    for t in run:
+    for t in last_run(wav_path[:-4] + ".jsonl"):
         if float(t["t_start"]) < t0 or float(t["t_end"]) - t0 > duration + 0.5 or not t.get("addressed"):
             continue
         if str(t.get("reason", "")).startswith(("not-owner", "echo")):
@@ -294,9 +380,39 @@ def cmd_speech(args: argparse.Namespace) -> None:
         print("MISSED", json.dumps(r))
 
 
+def live_copy(folder: str) -> str | None:
+    """The running session's recording and its log, copied: a page reconnecting rewrites the original at any moment."""
+    wav = os.path.join(LIVE_SESSIONS, "main.wav")
+    if not (os.path.isfile(wav) and os.path.isfile(wav[:-4] + ".jsonl")):
+        return None
+    for ext in (".wav", ".jsonl"):
+        shutil.copy2(wav[:-4] + ext, os.path.join(folder, "main" + ext))
+    return os.path.join(folder, "main.wav")
+
+
+def placed(wav: str, t0: float | None) -> float:
+    """`--t0` as given, else found; exits when it can't be told."""
+    if t0 is not None:
+        return t0
+    got = find_t0(read_wav(wav), last_run(wav[:-4] + ".jsonl"))
+    print(json.dumps({"clock": got}))
+    if not got["ok"]:
+        raise SystemExit(f"{os.path.basename(wav)} can't be placed on its log's clock, so nothing was built: it needs "
+                         f"{T0_MIN_TURNS} turns inside it, a match of {T0_MIN_MATCH} and a lead of {T0_MIN_LEAD} over any "
+                         "other place. Record a longer talk, or give --t0")
+    return float(got["t0"])
+
+
 def cmd_build(args: argparse.Namespace) -> None:
     """Noise clips as they are; his turns picked for what's hard (quiet, short, with a pause), each cut with the
     audio that led into it, so the floor sits where it did. Stays outside the repo: his audio is never committed."""
+    with tempfile.TemporaryDirectory(prefix="cb-corpus-") as tmp:
+        args.live_wav = args.live_wav or live_copy(tmp)
+        args.t0 = placed(args.live_wav, args.t0) if args.live_wav else 0.0
+        _build(args)
+
+
+def _build(args: argparse.Namespace) -> None:
     noise_dir = os.path.join(args.out, "noise")
     speech_dir = os.path.join(args.out, "speech")
     os.makedirs(noise_dir, exist_ok=True)
@@ -306,7 +422,7 @@ def cmd_build(args: argparse.Namespace) -> None:
     picked: list[dict[str, Any]] = []
     manifest = []
     if args.live_wav:
-        # His turns today, on the mic he's on. A live WAV is rewritten on a reconnect, so `--t0` is by hand.
+        # His turns today, on the mic he's on. A live WAV is rewritten on a reconnect, so its clock is found (`placed`).
         audio = read_wav(args.live_wav)
         for t in last_run_turns(args.live_wav, audio.size / SR, args.t0):
             s, e = t["t_start"], t["t_end"]
@@ -318,11 +434,15 @@ def cmd_build(args: argparse.Namespace) -> None:
                 out.setframerate(SR)
                 out.writeframes(to_pcm(audio[int(s * SR) - lead:int(e * SR)]))
             seg = audio[int(s * SR):int(e * SR)]
+            rms = float(np.sqrt(np.mean(seg * seg))) if seg.size else 0.0
             manifest.append({"file": name, "bucket": "live", "lead_s": lead / SR, "text": t["text"], "dur": e - s,
-                             "rms": float(np.sqrt(np.mean(seg * seg))), "source": "main.wav", "turn": t["id"]})
+                             "rms": rms, "source": "main.wav", "turn": t["id"]})
+            if rms >= 0.003:            # the quiet, short and long ones are picked from these too
+                picked.append({"wav": args.live_wav, "id": t["id"], "text": t["text"], "s": s, "e": e, "rms": rms,
+                               "dur": e - s})
     for w in _speech_wavs():
-        # Their logs aren't on their clocks: `replay_wav`'s drift check measured 100 s and 20 s, 0.0 for the rest.
-        if w.endswith("demo.wav") or "pre2-160604" in w:
+        # (a log that isn't on its recording's clock says nothing about it: `replay_wav`'s drift check found these)
+        if w.endswith("demo.wav") or os.path.basename(w).startswith("pre2-") or not os.path.isfile(w):
             continue
         audio = read_wav(w)
         for t in last_run_turns(w, audio.size / SR):
@@ -354,6 +474,8 @@ def cmd_build(args: argparse.Namespace) -> None:
                 out.writeframes(to_pcm(cut))
             manifest.append({"file": name, "bucket": bucket, "lead_s": lead / SR, "text": r["text"], "dur": r["dur"],
                              "rms": r["rms"], "source": os.path.relpath(r["wav"], LIVE_SESSIONS), "turn": r["id"]})
+    if not manifest:
+        raise SystemExit(f"no turn of his was found under {LIVE_SESSIONS}: nothing was built")
     with open(os.path.join(args.out, "manifest.json"), "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=1)
     print(json.dumps({"noise": len(glob.glob(noise_dir + "/*.wav")), "speech": len(manifest), "out": args.out}))
@@ -372,8 +494,8 @@ def main() -> None:
     b = sub.add_parser("build")
     b.add_argument("--out", required=True)
     b.add_argument("--empty", default=os.path.join(LIVE_SESSIONS, "main.empty"))
-    b.add_argument("--live-wav", help="a copy of main.wav with main.jsonl beside it")
-    b.add_argument("--t0", type=float, default=0.0, help="the turn clock at that WAV's first sample")
+    b.add_argument("--live-wav", help="another recording, with its .jsonl beside it (default: the running session's)")
+    b.add_argument("--t0", type=float, help="the turn clock at that WAV's first sample (default: found from the sound)")
     args = parser.parse_args()
     if sys.platform == "win32":
         import ctypes

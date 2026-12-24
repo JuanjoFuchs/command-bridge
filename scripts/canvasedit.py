@@ -27,6 +27,7 @@ import time
 import urllib.request
 
 import browser_low
+import harness_voice
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT, TOKEN, LANE = 8799, "probe", "probe"
@@ -50,7 +51,7 @@ def main() -> int:
     os.makedirs(lane_dir)
     plan = os.path.join(lane_dir, "plan.md")
     env = dict(os.environ, COMMAND_BRIDGE_HOME=os.path.join(sdir, "home"), COMMAND_BRIDGE_DIR=sdir,
-               COMMAND_BRIDGE_LIVE_HOME=os.path.join(sdir, "live"), COMMAND_BRIDGE_TTS="sapi",
+               COMMAND_BRIDGE_LIVE_HOME=os.path.join(sdir, "live"), **harness_voice.env(),
                COMMAND_BRIDGE_ENV_FILE=os.path.join(sdir, "no-such.env"), PYTHONPATH=ROOT)
 
     def cli(*a: str) -> str:

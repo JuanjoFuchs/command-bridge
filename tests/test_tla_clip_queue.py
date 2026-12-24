@@ -1,16 +1,16 @@
 """The clip queue's TLA+ model (tla/ClipQueue.tla) and the wrapper that runs TLC on it (scripts/tla.py).
 
-The parser is pure and always runs. The model checks need Java and the pinned tla2tools.jar, take a few seconds
-each, and skip without Java: they hold the model to what it showed when first run, step 3 of the TLA+ trial.
-  - today's design breaks each of JJ's four checked rules (gaps A-D, the same four the randomized checks found);
-  - with the five fixes, every rule holds;
-  - each fix is needed: switching any one off breaks exactly its rule (E was found by the model, not by step 2).
+The parser is pure and always runs. The model checks need Java and the pinned tla2tools.jar, take a second or two each,
+and skip without Java:
+  - the server as it is keeps the four rules of his the model checks;
+  - each rule of the server's queue is needed: with any one off, the model breaks what it keeps.
+tests/test_tla_covered.py says when the server changed after the model was last read against it.
 """
 import hashlib
 import importlib.util
 import json
 import os
-import shutil
+import re
 import subprocess
 import sys
 
@@ -66,7 +66,7 @@ def test_each_reads_every_invariant_in_the_config():
     assert tla._invariants(cfg) == ["A1", "B2", "C3"]
 
 
-needs_java = pytest.mark.skipif(not shutil.which("java"), reason="TLC needs Java")
+needs_java = pytest.mark.skipif(not tla.java(), reason="TLC needs Java")
 SPEC = os.path.join(ROOT, "tla", "ClipQueue.tla")
 
 
@@ -155,60 +155,88 @@ def test_a_jar_error_is_printed_as_json_and_is_no_violation(cache, monkeypatch, 
     assert json.loads(capsys.readouterr().out)["code"] == "jar_mismatch"
 
 
-def _cfg(fixes: dict, store: str = "inflight", fate: str = "cut") -> str:
-    # FixG and FixH only change anything with the separate store; on, unless the caller says otherwise.
-    fixes = {"FixG": True, "FixH": True, **fixes}
-    consts = "\n".join(f"  {k} = {'TRUE' if v else 'FALSE'}" for k, v in fixes.items())
-    return (f"SPECIFICATION Spec\nCONSTANTS\n  N = 3\n{consts}\n  Store = \"{store}\"\n  BargeFate = \"{fate}\"\n"
-            "CONSTRAINT Bounds\n"
-            "INVARIANTS\n  NothingLostUntold\n  NoClipTwice\n  InOrderSaid\n  NothingIntoHim\n")
+CODE = open(os.path.join(ROOT, "tla", "ClipQueueCode.cfg"), encoding="utf-8").read()
 
 
-FIXES = ["FixA", "FixB", "FixC", "FixD", "FixE", "FixF"]
-RULE_OF = {"FixA": "NothingLostUntold", "FixB": "NoClipTwice", "FixC": "NothingIntoHim",
-           "FixD": "InOrderSaid", "FixE": "InOrderSaid", "FixF": "NothingLostUntold"}
+def _cfg(rules: list[str], **changed: str) -> str:
+    """The server as it is (ClipQueueCode.cfg), with these constants changed and only these invariants checked."""
+    text = CODE
+    for name, value in changed.items():
+        text, n = re.subn(rf"^(  {name} = ).*$", rf"\g<1>{value}", text, flags=re.M)
+        assert n == 1, name
+    return text[:text.index("INVARIANTS")] + "INVARIANTS\n" + "".join(f"  {r}\n" for r in rules)
+
+
+RULES = tla._invariants(CODE)
+RULE_OF = {"FixA": "NothingLostUntold", "FixB": "NoClipTwice", "FixR": "NoClipTwice",
+           "FixC": "NothingIntoHim", "FixD": "InOrderSaid", "FixE": "HoldInOrder",
+           "FixF": "NothingLostUntold", "FixG": "NonePassesDropped", "FixH": "CutStaysCut", "FixI": "InOrderSaid",
+           "FixJ": "InOrderSaid", "FixK": "NothingLostUntold", "FixL": "NoClipTwice", "FixM": "InOrderSaid",
+           "FixN": "InOrderSaid", "FixO": "NothingLostUntold", "FixP": "InOrderSaid",
+           "FixQ": "HoldInOrder", "FixS": "NonePassesDropped"}
+"""Each rule of the server's queue, and what it keeps: switched off, the model breaks that."""
 
 
 @needs_java
-def test_todays_design_breaks_all_four_rules(tmp_path):
+def test_the_server_as_it_is_keeps_every_rule(tmp_path):
+    """One search for all the rules, not one each: it stops at the first that breaks, and names it with its trace."""
+    cfg = tmp_path / "x.cfg"
+    cfg.write_text(_cfg(RULES), encoding="utf-8")
+    p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "tla.py"), SPEC, "--config", str(cfg)],
+                       capture_output=True, text=True, timeout=600)
+    run = json.loads(p.stdout).get("run", {})
+    assert run.get("result") == "ok", (run.get("invariant"), run.get("trace"), run.get("error"), p.stdout[:500], p.stderr[:500])
+
+
+@needs_java
+@pytest.mark.parametrize("off", RULE_OF)
+def test_each_rule_of_the_queue_is_needed(off, tmp_path):
     before = sorted(os.listdir(os.path.dirname(SPEC)))
-    assert set(_check(_cfg(dict.fromkeys(FIXES, False)), tmp_path).values()) == {"violated"}
+    assert _check(_cfg([RULE_OF[off]], **{off: "FALSE"}), tmp_path) == {RULE_OF[off]: "violated"}
     assert sorted(os.listdir(os.path.dirname(SPEC))) == before      # (a violation leaves no _TTrace_ files beside the spec)
 
 
 @needs_java
-def test_with_the_five_fixes_every_rule_holds(tmp_path):
-    assert set(_check(_cfg(dict.fromkeys(FIXES, True)), tmp_path).values()) == {"ok"}
+@pytest.mark.parametrize("assumed", ["Prompt", "OneFault"])
+def test_each_thing_the_model_assumes_is_a_real_limit(assumed, tmp_path):
+    """The order he hears depends on both. One that stops mattering should be taken out, not kept."""
+    assert _check(_cfg(["InOrderSaid"], **{assumed: "FALSE"}), tmp_path) == {"InOrderSaid": "violated"}
 
 
 @needs_java
-@pytest.mark.parametrize("off", FIXES)
-def test_each_fix_is_needed_for_its_rule(off, tmp_path):
-    got = _check(_cfg({f: f != off for f in FIXES}), tmp_path)
-    assert {k for k, v in got.items() if v == "violated"} == {RULE_OF[off]}
-
-
-# The code keeps a barged or disconnected clip in its own store (state.barged_inflight), not in flight. Modelled that
-# way, the model finds gap G itself and one more.
-ALL = dict.fromkeys(FIXES, True)
+def test_the_model_can_play_every_clip(tmp_path):
+    """Or the rules would hold because nothing ever plays."""
+    assert _check(_cfg(["NotAllHeard"]), tmp_path) == {"NotAllHeard": "violated"}
 
 
 @needs_java
-def test_the_separate_store_with_fixes_g_and_h_holds_every_rule(tmp_path):
-    assert set(_check(_cfg(ALL, store="separate"), tmp_path).values()) == {"ok"}
+def test_the_drawing_of_a_clips_life_shows_no_lost_clip_and_every_way_it_ends():
+    p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "tla_clip_diagram.py"), "--config",
+                        os.path.join(ROOT, "tla", "ClipQueueCode.cfg"), "--n", "1"], capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+    stages = set(re.findall(r'state "([^"]+)"', p.stdout))
+    assert {"heard", "cut, reported", "waiting for a player", "on its way back", "held", "in flight"} <= stages
+    assert not {"LOST, nobody told", "heard twice"} & stages
 
 
-@needs_java
-@pytest.mark.parametrize("off", ["FixG", "FixH"])
-def test_the_separate_store_needs_g_and_h_for_rule_5(off, tmp_path):
-    """G: a clip a disconnect left tracked must hold back what comes after it. H: a restart must give a barged clip
-    its fate, not the hold, since clips said after it may already have played."""
-    got = _check(_cfg({**ALL, off: False}, store="separate"), tmp_path)
-    assert {k for k, v in got.items() if v == "violated"} == {"InOrderSaid"}
+def test_every_switch_of_the_model_is_checked_and_on_in_the_servers_config():
+    switches = dict(re.findall(r"^  (Fix\w) = (\w+)$", CODE, re.M))
+    assert set(switches.values()) == {"TRUE"}
+    assert set(switches) == set(RULE_OF)
+    assert set(switches) == set(re.findall(r"^(?:CONSTANTS.*)?\s+(Fix\w),", open(SPEC, encoding="utf-8").read(), re.M))
 
 
-@needs_java
-def test_a_barged_clip_returned_to_its_hold_breaks_rule_5(tmp_path):
-    """BARGE_UNHEARD_FATE = "return" plays a clip he barged over after the ones said since, so only "cut" keeps rule 5."""
-    got = _check(_cfg(ALL, store="separate", fate="return"), tmp_path)
-    assert {k for k, v in got.items() if v == "violated"} == {"InOrderSaid"}
+def test_java_is_found_on_path_or_unpacked_in_the_home_folder(tmp_path, monkeypatch):
+    monkeypatch.delenv("TLA_JAVA", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setattr(tla.shutil, "which", lambda _: None)
+    assert tla.java() is None
+    for name in ("jdk-9", "jdk-17"):
+        (tmp_path / ".local/opt" / name / "bin").mkdir(parents=True)
+        (tmp_path / ".local/opt" / name / "bin/java").touch()
+    assert "jdk-17" in (tla.java() or "")
+    monkeypatch.setattr(tla.shutil, "which", lambda _: "/usr/bin/java")
+    assert tla.java() == "/usr/bin/java"
+    monkeypatch.setenv("TLA_JAVA", "/x/java")
+    assert tla.java() == "/x/java"

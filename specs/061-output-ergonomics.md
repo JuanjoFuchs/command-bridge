@@ -71,7 +71,7 @@ A refusal and its `code`; unread turns; `expired` replies he never heard; `on_la
 ## Acceptance criteria
 
 - **AC1** A size-budget test per verb and branch fails when exceeded: watch-quiet ≤ 150 chars,
-  watch with one short turn ≤ 250, say-ok ≤ 120, say-refused ≤ 400, status default ≤ 800.
+  watch with one short turn ≤ 250, say-ok ≤ 137 (120 before spec 073 added `now`), say-refused ≤ 400, status default ≤ 800.
 - **AC2** Every `next` in the suite's results, run verbatim, is accepted (no `no_lane`).
 - **AC3** A `say` refused and discarded shows up in the next `watch` as `unspoken`.
 - **AC4** A refused `say` cut to its first 120 chars still contains `code` and `remedy`.

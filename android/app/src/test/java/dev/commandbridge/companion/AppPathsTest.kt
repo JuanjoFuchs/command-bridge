@@ -8,7 +8,8 @@ import org.junit.Test
 
 /** Spec 049 AC3/AC4 (every path from one pairing) and spec 048 AC3 (the cover's timing rule). */
 class AppPathsTest {
-    private val lan = AppPath("lan", "http://192.168.1.42:8765")
+    private val pin = "ab".repeat(32)
+    private val lan = AppPath("lan", "https://192.168.1.42:8765", pin)
     private val ngrok = AppPath("ngrok", "https://abc.ngrok-free.app")
     private val ts = AppPath("tailscale", "https://pc.tail1.ts.net")
     private val other = AppPath("tunnel", "https://bridge.example.com")
@@ -18,10 +19,13 @@ class AppPathsTest {
     }
 
     @Test fun eachPathIsValidatedForItsKind() {
-        assertEquals(lan, PathSet.validate("lan", "http://192.168.1.42:8765/"))
-        assertNull(PathSet.validate("lan", "https://192.168.1.42:8765"))      // the LAN is http only
-        assertNull(PathSet.validate("lan", "http://8.8.8.8:8765"))             // and private only
-        assertNull(PathSet.validate("lan", "http://192.168.1.42"))            // with a port
+        assertEquals(lan, PathSet.validate("lan", "https://192.168.1.42:8765/", pin))
+        assertNull(PathSet.validate("lan", "http://192.168.1.42:8765", pin))  // the home path is https only
+        assertNull(PathSet.validate("lan", "https://192.168.1.42:8765"))      // and never without its pin
+        assertNull(PathSet.validate("lan", "https://192.168.1.42:8765", "AB".repeat(32)))  // a pin is lowercase hex
+        assertNull(PathSet.validate("lan", "https://8.8.8.8:8765", pin))       // and private only
+        assertNull(PathSet.validate("lan", "https://192.168.1.42", pin))      // with a port
+        assertNull(PathSet.validate("ngrok", "https://abc.ngrok-free.app", pin)?.pin)  // a pin rides the home path only
         assertNull(PathSet.validate("ngrok", "http://abc.ngrok-free.app"))     // a tunnel is https only
         assertNull(PathSet.validate("ftp", "https://x.app"))                    // an unknown kind
         assertEquals(ts, PathSet.validate("tailscale", "https://pc.tail1.ts.net/some/path"))
@@ -39,14 +43,23 @@ class AppPathsTest {
         assertEquals("ngrok", PathSet.classify("https://abc.ngrok-free.app"))
         assertEquals("tunnel", PathSet.classify("https://bridge.example.com"))
         val link = Protocol.parsePairLink("commandbridge://pair?base=https%3A%2F%2Fpc.tail1.ts.net" +
-            "&lan=http%3A%2F%2F192.168.1.42%3A8765&code=c")!!
+            "&lan=https%3A%2F%2F192.168.1.42%3A8765&pin=$pin&code=c")!!
         assertEquals(listOf(lan, ts), PathSet.fromPairLink(link))
     }
 
-    @Test fun the080PrefsBecomeTheFirstSetSoNoRePairIsNeeded() {
-        assertEquals(listOf(lan, ngrok), PathSet.fromLegacy("https://abc.ngrok-free.app", "http://192.168.1.42:8765"))
-        assertEquals(listOf(lan), PathSet.fromLegacy(null, "http://192.168.1.42:8765"))
+    @Test fun the080PrefsKeepTheirTunnelAndDropThePlainHttpHome() {
+        // A home address with no pin is dropped, and comes back with the next pairing.
+        assertEquals(listOf(ngrok), PathSet.fromLegacy("https://abc.ngrok-free.app", "http://192.168.1.42:8765"))
+        assertEquals(emptyList<AppPath>(), PathSet.fromLegacy(null, "http://192.168.1.42:8765"))
         assertEquals(emptyList<AppPath>(), PathSet.fromLegacy("http://not-https.example", null))
+    }
+
+    @Test fun theServersHomePathCarriesItsPinAndOneWithoutIsDropped() {
+        val arr = org.json.JSONArray()
+            .put(org.json.JSONObject().put("kind", "lan").put("url", "https://192.168.1.43:8765").put("pin", pin))
+            .put(org.json.JSONObject().put("kind", "lan").put("url", "https://192.168.1.44:8765"))
+            .put(org.json.JSONObject().put("kind", "tailscale").put("url", "https://pc.tail1.ts.net"))
+        assertEquals(listOf(AppPath("lan", "https://192.168.1.43:8765", pin), ts), PathSet.parse(arr))
     }
 
     @Test fun storedPathsRoundTripAndBadStorageIsEmpty() {

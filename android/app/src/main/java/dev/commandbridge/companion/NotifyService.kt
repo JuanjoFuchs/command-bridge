@@ -41,10 +41,9 @@ class NotifyService : Service() {
     }
 
     private val prefs by lazy { getSharedPreferences("cb", MODE_PRIVATE) }
-    private val poll = OkHttpClient.Builder()
+    private val poll = Net.client(OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(Notices.WAIT_S + 20L, TimeUnit.SECONDS)
-        .build()
+        .readTimeout(Notices.WAIT_S + 20L, TimeUnit.SECONDS))
     private var loop: Thread? = null
 
     override fun onBind(intent: Intent?): IBinder? = null

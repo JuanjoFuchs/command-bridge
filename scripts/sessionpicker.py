@@ -30,6 +30,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 import browser_low
+import harness_voice
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 8799
@@ -69,7 +70,7 @@ def main() -> int:
     args = ap.parse_args()
 
     sdir = tempfile.mkdtemp(prefix="command-bridge-sessions-")
-    env = dict(os.environ, COMMAND_BRIDGE_DIR=sdir, COMMAND_BRIDGE_TTS="sapi",
+    env = dict(os.environ, COMMAND_BRIDGE_DIR=sdir, **harness_voice.env(),
                COMMAND_BRIDGE_ENV_FILE=os.path.join(sdir, "no-such.env"))
     # Each session's own canvas frame and the default session's own turn, on disk before `serve`.
     for sess, fid, text in ((DEFAULT, "main-plan", "# Main plan"), (OTHER, "tk-plan", "# Tinkerers plan")):

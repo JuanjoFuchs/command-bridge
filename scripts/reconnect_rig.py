@@ -29,6 +29,8 @@ import tempfile
 import time
 import urllib.request
 
+import harness_voice
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = os.path.join(ROOT, "bin", "command-bridge-run.py")
 RECONNECT_WITHIN_S = 40.0
@@ -110,7 +112,7 @@ class Rig:
         self.port, self.base, self.run, self.up_s = port, f"http://127.0.0.1:{port}", run, up_s
         self.dir = tempfile.mkdtemp(prefix="cb-reconnect-")
         # COMMAND_BRIDGE_ENV_FILE is THE settings file: pointed at one that does not exist, no settings are read at all
-        self.env = dict(os.environ, COMMAND_BRIDGE_DIR=self.dir, COMMAND_BRIDGE_TTS="sapi",
+        self.env = dict(os.environ, COMMAND_BRIDGE_DIR=self.dir, **harness_voice.env(),
                         COMMAND_BRIDGE_ENV_FILE=os.path.join(self.dir, "no-such.env"))
         self.server: subprocess.Popen | None = None
 

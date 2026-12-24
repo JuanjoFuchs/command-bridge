@@ -1,7 +1,7 @@
 ---
 title: Page and audio harnesses
 description: Which script verifies which part of the phone page or the audio path, why each exists, and which are safe to run during a live session.
-applies_to: command_bridge/web/index.html, scripts/canvasstays.py, scripts/layout.py, scripts/bargein.py, scripts/voicecheck_replay.py, scripts/orbstate.py, scripts/lanestrip.py, scripts/devicepills.py, scripts/channel.py, scripts/repotree.py, scripts/crewstrip.py, scripts/framewidth.py, scripts/tnitab.py, scripts/colonyswitch.py, scripts/layerrate.py, scripts/sunflower2.py, scripts/gatherer_briefs.py, scripts/board_durations.py, scripts/saymargin.py, scripts/canvasempty.py, scripts/wakelook.py
+applies_to: command_bridge/web/index.html, scripts/canvasstays.py, scripts/layout.py, scripts/bargein.py, scripts/voicecheck_replay.py, scripts/orbstate.py, scripts/lanestrip.py, scripts/devicepills.py, scripts/channel.py, scripts/repotree.py, scripts/crewstrip.py, scripts/framewidth.py, scripts/tnitab.py, scripts/colonyswitch.py, scripts/layerrate.py, scripts/sunflower2.py, scripts/gatherer_briefs.py, scripts/board_durations.py, scripts/saymargin.py, scripts/canvasempty.py, scripts/wakelook.py, scripts/phone_fit.py, scripts/errline.py
 read_before: changing what opens or closes the canvas, the page's geometry, the orb, the lane strip, the device pickers, the channel controls, barge-in, the repo canvas's layout, the colony tab, the bottom agent-state strip, or how the canvas loads and reconnects
 ---
 
@@ -31,6 +31,31 @@ three cases, a quick check of the header. `--font roboto` draws the page in the 
 fixture under `tests/fixtures/fonts/roboto`, OFL), since this machine's system font is wider and moves where
 the bar overflows. `--port` takes one of Command Bridge's scratch ports, 8810-8819 (default 8810).
 
+## A frame on a phone — `python scripts/phone_fit.py FRAME... [--view 360x740] [--shots DIR]`
+
+For an agent that drew a frame, before anybody sees it. A say is refused over a frame that is too small, too tall or too
+faint on his screen, and until this the first to find out was the agent talking to him. It draws each file with the real
+canvas page, in light and in dark, at a common phone's canvas size, and prints the smallest text, the height in canvas
+heights, the worst contrast and the server's own verdict (`cli._frame_gate`, so the two can't drift apart). Exit 1 when
+one would be refused, or when the page never measured it. It can't see what only his phone does: its fonts, and a canvas
+he has made shorter by typing. It starts no Command Bridge server and touches no lane.
+
+## The text box on a phone — `python scripts/typebox.py [--view 360x740 360x410] [--shots DIR] [--root CHECKOUT]`
+
+For the box behind the keyboard button, or anything at the bottom of the page. Opens the box at a phone's size, with
+the keyboard down and up, over the transcript, the repo graph and an open canvas, and fails on anything that ends under
+it. `--root` serves another checkout's page, which is how a fix is shown red on main. A headless window only stands in for
+a keyboard that resizes the page; that his app's does is checked on his phone.
+`tests/test_page_checks_run.py` runs this one and `transcriptplace.py` with the suite: a check nobody starts was red
+for a while and nobody knew.
+
+## The error line — `python scripts/errline.py [--shots DIR] [--root CHECKOUT]`
+
+For `#err`, the header, or anything drawn near the top of the page. Asks the browser what is on top at the line's own
+place, not whether the words are on the page: for a long time they were there, behind the header's buttons. Phone,
+landscape and desktop, light and dark, over the graph, the tree, an open canvas and a page still loading. Static files,
+no command-bridge server. `--root` serves another checkout's page, which is how a fix is shown red on main.
+
 ## Barge-in and the voiceprint gate — `python scripts/bargein.py`
 
 Drives the real socket with his recorded speech AND the agent's own TTS. Both directions matter: a
@@ -48,12 +73,19 @@ negatives by count, and the lag), on the real turn model. It prints numbers only
 **`tests/test_voicecheck_replay.py` and `tests/test_voicecheck_keeps_his_words.py` need a corpus outside the repo
 and SKIP without one**, so a green run that skipped says nothing about real audio: `python
 scripts/voicecheck_replay.py build --out <dir>`, then `COMMAND_BRIDGE_VOICE_CORPUS=<dir>`; the tests pick their
-turns from whatever that build holds. `--live-wav <copy of main.wav> --t0 <n>` adds his turns on the mic he's on
-today (optional; the copy needs `main.jsonl` beside it). In a worktree, point
+turns from whatever that build holds. It takes the running session's `main.wav`, copied first, and finds where the
+recording sits on the turn log's clock from the sound itself; when the match is weak it builds nothing and says so.
+`--live-wav <wav>` takes another recording (its `.jsonl` beside it) and `--t0 <n>` sets the clock by hand. In a worktree, point
 `COMMAND_BRIDGE_MODELS_DIR` at the main checkout's `models/`: a worktree's is empty, and the turn model silently
-isn't there. Copy `main.wav` before you need it: it's rewritten every time a
-page reconnects, while the turn clock runs on, so its log is only on its clock with `--t0`. The replay
+isn't there. `main.wav` is rewritten every time a page reconnects, while the turn clock runs on, so build after a
+long talk, not after a reconnect. The replay
 measures that drift and excludes a WAV that's off it; `demo.wav` is.
+
+## The transcript keeping his place — `python scripts/transcriptplace.py [--view 360x740] [--shots DIR] [--root CHECKOUT]`
+
+For anything that hides, rebuilds or re-scrolls the transcript's rows. Switches agents, reconnects, opens a canvas,
+folds the log and turns the phone, each from the newest line or from a place higher up, and fails when he isn't where
+he was. `--root` serves another checkout's page, which is how a fix is shown red on main.
 
 ## The orb — `python scripts/orbstate.py` (`--update` to re-bless the snapshot)
 
@@ -259,7 +291,8 @@ in view, a held clip on his switch-back, inline marks, `--verify`, and a clip qu
 asks whether a refused say left the page as it was. **Compare against a clean checkout of main in the same conditions:**
 the margin includes the clip's synthesis, so CPU kokoro reads seconds where the live GPU reads a fraction of one, and
 `--synth-ms 30` (a tone in place of synthesis) is how to see the fast path, where a look and its clip are closest. Starts
-its OWN server (port 8786 or `--port`, scratch session dir, token `probe`), kokoro on CPU from the main checkout's models.
+its OWN server (port 8786 or `--port`, scratch session dir, token `probe`), with kokoro on CPU on Windows and Piper elsewhere
+(`--tts` picks another).
 
 ## The session picker — `python scripts/sessionpicker.py [--shots DIR]`
 

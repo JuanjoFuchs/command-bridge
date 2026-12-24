@@ -278,9 +278,11 @@ def test_no_flag_anywhere_on_say_disables_the_check():
     # `--seen` was given the same look — NOT a bypass of THIS check. It answers a different gate (a turn a background
     # watch took and printed to a file), and only for turns at or before the cursor it names; the unread check above
     # still runs first on every say, and a turn he said after that cursor is refused exactly as before.
+    # `--lang` was given the same look — NOT a bypass. It only picks the voice a clip is spoken in (Spanish: his pick,
+    # em_alex); the refusal never reads it, and a language the server cannot speak is one more refusal, never one less.
     assert flags == {"-h", "--help", "--session", "--voice", "--now", "--lane", "--timings", "--show",
                      "--intent", "--verify", "--notify", "--replaces", "--wait", "--wait-max", "--answers",
-                     "--seen"}, (
+                     "--seen", "--lang"}, (
         "a new flag on `say` needs a deliberate look: is it a way around the refusal?"
     )
     for banned in ("--force", "--anyway", "--no-check", "--skip-unread", "--ignore-unread",

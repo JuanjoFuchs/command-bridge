@@ -1,11 +1,9 @@
 """Nothing he has switched off is heard: a closed channel, a mute mid-sentence, a restart while muted.
 
-2026-10-28 22:17, right after a restart, someone else's words became turns 17063-17066 while his orb was off
-and his mic muted. JJ: "all of those turns was [someone else] talking, and the orb was off and the
-microphone was toggled muted." Three server holes, read off the timing log:
-- audio was never gated on a closed channel (17063-17065 logged with `channel_open` false);
-- mute lived only in memory, so the restart came back unmuted;
-- the mute FLUSHED the utterance in flight into a turn (17066, 1 ms after `mute_changed`).
+Three rules, whatever a client sends:
+- audio on a closed channel is dropped, never logged;
+- the mute is on disk, so a restart comes back muted;
+- a mute DISCARDS the utterance in flight, it never flushes it into a turn.
 
 Each test runs the real `_on_audio` / `_on_control` under the test's own COMMAND_BRIDGE_DIR.
 """

@@ -1,0 +1,24 @@
+# The public scan's allow list: <glob><TAB><check><TAB><reason>. A made-up placeholder a test needs, cleared with its
+# reason; key can't be cleared, session only for the check's own files, and nothing clears a commit message. Addresses are cleared one by one
+# (ip=<one> <another>), never a whole file of them: a new one is looked at before it is added here.
+tests/*	ip=192.168.1.0 192.168.1.5 192.168.1.20 192.168.1.42 192.168.1.43 192.168.1.50 10.0.0.4 10.0.0.5 10.0.0.6 10.0.0.7 172.16.4.4 172.31.9.9	made-up home addresses: the home listener takes private (RFC 1918) ones only, which a documentation range is not
+tests/*	ip=10.20.30.40 169.254.1.1 169.254.10.1 169.254.10.2 169.254.10.3 169.254.10.4 172.18.0.1 172.30.0.5 172.30.0.6	made-up addresses of a laptop's other adapters, which the home-network rule must pass over
+tests/*	ip=100.64.0.7 100.64.0.9 100.64.1.2 100.101.1.2 100.101.102.103	made-up tailnet addresses: a path is told from its range
+tests/*	ip=1.2.3.4 8.8.8.8 10.0.2.2	an internet address nobody here has, a public resolver, and the Android emulator's host
+android/app/src/test/*	ip=192.168.1.20 192.168.1.42 192.168.1.43 192.168.1.44 192.168.01.1 10.0.0.4 172.16.0.1 172.16.5.9 172.31.255.255	made-up home addresses and the ends of a private range: the app takes a home path on a private (RFC 1918) one only
+android/app/src/test/*	ip=8.8.8.8 100.101.1.2 172.32.0.1	a public resolver, a made-up tailnet address and the first one past a private range: no home path
+command_bridge/web/vendor/iconify-*/icons.json	ip	an icon set as published: numbers in its drawings, no address
+# The cases each check must refuse, in the files that test it: made up, and written whole.
+tests/test_public_scan.py	email	the check's own case
+tests/test_public_scan.py	path=C:\\Users\\gardener	the check's own case, a made-up home
+tests/test_public_scan.py	path=/home/gardener	the check's own case, a made-up home
+tests/test_public_scan.py	host	the check's own case, a made-up machine
+tests/test_public_scan.py	ip=2.7.6.1 10.0.0.0 10.20.30.0 100.64.0.0 192.168.0.0	the check's own cases: a drawing's numbers and starts of private blocks
+tests/test_public_scan.py	session	the check's own cases, no real session
+tests/test_public_scan.py	vault	the check's own case, a made-up note
+tests/test_public_scan.py	profile	the check's own case, a made-up profile
+tests/test_public_scan.py	dated	the check's own case, a made-up date
+tests/test_public_scan.py	who	the check's own case
+tests/test_release_copy.py	session	the check's own cases, no real session
+tests/test_release_copy.py	who	the check's own cases
+scripts/release_copy.py	session	the lines the check is proved on, no real session

@@ -50,14 +50,60 @@ early-return. It may be harmless in their deployment; it would be a hole in ours
 **Rule: every WebSocket connection re-checks both the peer CIDR and the token before the first
 audio frame is read.** No exceptions, no "the HTTP layer already did it."
 
+## A request names this server
+
+`_host_gate` runs before every other check and every handler, the voice socket's handshake included. The `Host` must be
+a loopback name, the address the connection came in on, the name `serve --host` was given, or a front that leads here:
+`COMMAND_BRIDGE_PUBLIC_URL`, every `tailscale serve` address and every ngrok tunnel to this port (`hostnames.py`).
+Anything else is a 403 `unknown_host` with its remedy, and a `host_refused` line in the timing log.
+`X-Forwarded-Host` is not read here.
+
+A refusal of his own front would shut his phone out, so the rule leans the other way where it can: a front is learned
+and kept while the process lives, a name nobody knows makes the server look at the tunnels again before it answers (at
+most every 3 s), and the settings file is read again then, so a new tunnel or public URL needs no restart.
+
+The voice socket also needs its `Origin` to be this server's own when there is one. The phone app sends none.
+
+## What tells or changes anything asks for a key
+
+`_key_gate` lets a route answer without a key only to a program or page on this machine (`security.direct_local`: a
+loopback peer, a loopback name, no proxy header). From anywhere else it needs the token, a paired phone's device key, or
+a page's cookie. The exceptions are `KEYLESS`: the bare pages, `/health`, the pages' signatures and pairing, whose
+one-time code is its key. `/vendor/` is libraries, and `/tni/` asks by itself. A route added later asks by default, and
+`tests/test_key_on_every_route.py` walks all of them against a reviewed list.
+
+`cb_page` is the cookie a page gets when it is opened with the token, or when its voice socket connects. It is HttpOnly
+and `SameSite=Strict`, and `Secure` behind https. It is a random value
+of this process, never the token, void when the server stops, and it opens `PAGE_CALLS` only: the canvas and its feed, the transcript page and drawing. Speaking,
+listening, briefing, pairing and stopping ask for the token or a device key themselves.
+
+The home Wi-Fi keeps its stricter rule (`_lan_gate`): there the bare pages need a key too, and the same cookie is one.
+A library under `/vendor/` needs only a device on the Wi-Fi: an animated frame, in its sandbox, has no key to send.
+
 ## The colony tab's proxy is token-gated even on loopback
 
-`/tni/` forwards to Tokens Not Included, which binds 127.0.0.1 because it shows file names from private repos. The
-pages and the canvas are open on the loopback listener; this route is not, because every tunnel arrives on that
-listener and no forwarder's sign-in can be assumed for it. A frame's sub-requests can't carry a token, so the first
+`/tni/` forwards to Tokens Not Included, which binds 127.0.0.1 because it shows file names from private repos. This route asks a local caller too. A frame's sub-requests can't carry a token, so the first
 request's `?token=` becomes the `cb_tni` cookie: HttpOnly, SameSite=Strict, `Path=/tni/`, and read only under that
 prefix, so it opens nothing else. A paired phone's device cookie works as everywhere. The token and `session` are
 stripped before forwarding, and the upstream is a fixed base with the path appended, so no request picks the host.
+
+## A live frame's own files open on the LAN by a key in their path
+
+A live frame runs in an iframe sandboxed to `allow-scripts`, so its document has an opaque origin. Its page load is
+started by the canvas and carries the page's cookie, but its own requests for its sibling files (a `layout.js`) are
+cross-site to the browser, and no `SameSite=Strict` or `Lax` cookie rides on them. So the canvas builds the
+frame's src as `/canvas/live/<lane>/<frame>/@<session>/~<key>/<page>`, and
+relative URLs inherit the session and the key (a `?session=` on the page's src is not inherited by its sibling files).
+`live.frame_key` is an HMAC-SHA256 of the token over the session, lane and frame, each length-prefixed, 32 hex, never
+the token; the session in the path is the one the key is checked against. A server with no token builds the path with
+the session alone.
+
+What it opens, and nothing else: a GET of that one frame folder's web files, from a peer inside the Wi-Fi subnet (the
+same `Gate` as the token), compared in constant time; the handler still serves only web types inside the folder (no
+manifest, data or action script, no traversal) and refuses another frame's key. No key is stored, so a new token voids
+every one. It is never logged (`_refusal_stamp` writes the path with any `~<key>` masked), and every live-frame response
+sends `Referrer-Policy: no-referrer`, so a page that loads an outside URL can't carry its key out. Only the server can
+mint one: it needs the token, which a frame can't read.
 
 ## The gatherer's sunflower is gated like `/fleet/state`
 
@@ -121,10 +167,10 @@ The app is paired ONCE and then handed every address the server can be reached o
 another asserted tunnel, Tailscale Serve), on every connect and whenever they change, so a new tunnel
 URL needs no re-pair. What keeps that safe: the list arrives only over a connection the server already
 authenticated with the phone's device key (the socket, `/paths`, `/notify/wait`) or from a pairing link;
-the app accepts a `lan` path only as `http://<RFC 1918 IPv4>:<port>` and every other path only as
-`https://`; clear text is still limited to the build-time `cb.lanHosts`; and the device key is required
-on every path. The server only DETECTS paths (ngrok's local API, `tailscale serve status`, the asserted
-`COMMAND_BRIDGE_PUBLIC_URL`); it never starts or configures one.
+the app accepts a `lan` path only as `https://<RFC 1918 IPv4>:<port>`, trusted by the pin of the server's own
+certificate it learned at pairing, and every other path only as `https://`; clear text is limited to loopback; and the
+device key is required on every path. The server only DETECTS paths (ngrok's local API, `tailscale serve status`, the
+asserted `COMMAND_BRIDGE_PUBLIC_URL`); it never starts or configures one.
 
 If you do expose it publicly, the shared token is the ONLY thing between the internet and a live
 microphone. Put real authentication in front (ngrok's `--oauth` with an email allowlist, or

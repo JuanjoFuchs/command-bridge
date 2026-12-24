@@ -164,6 +164,8 @@ def test_the_app_and_the_check_hold_the_same_runner_rule():
     from command_bridge import framespec
     assert app.RUNNER.pattern == framespec.RUNNER.pattern
     assert app.LITERAL_FILE.pattern == framespec.LITERAL_FILE.pattern
+    assert app.TAKES_A_TAP.pattern == framespec.TAKES_A_TAP.pattern
+    assert app.POSIX_FILE.pattern == framespec.POSIX_FILE.pattern
     assert app.EXEC_EXT.pattern == framespec.EXEC_EXT.pattern
 
 

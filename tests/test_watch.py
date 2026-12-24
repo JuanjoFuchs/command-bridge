@@ -420,8 +420,9 @@ def test_the_wait_has_no_flag_that_changes_when_it_returns():
     # this lane, so it never touches the stopped-talking decision.
     # `--fleet` (spec 025, 2026-10-08) only decorates a return that already happened with the other
     # lanes' working/idle state; it never decides when the wait returns.
+    # `--json` (spec 072) only chooses how the result is printed, after the wait is over.
     assert flags == {"-h", "--help", "--session", "--since", "--timeout", "--force",
-                     "--all-turns", "--lane", "--reply", "--background", "--context", "--idle",
+                     "--json", "--all-turns", "--lane", "--reply", "--background", "--context", "--idle",
                      "--fleet"}
 
 

@@ -181,3 +181,71 @@ def test_every_hello_names_this_pages_instance():
 def test_the_server_takes_the_silent_reconnect_reason():
     server = (ROOT / "command_bridge" / "server.py").read_text(encoding="utf-8")
     assert '("closed", "resume", "silent")' in server
+
+
+def _refused(answer: str, script: str) -> dict:
+    """The page's own openSocket, retry loop and key check. Every socket is refused; `answer` is what a plain request
+    with the same key gets; `tick()` lets one timer fire."""
+    consts = SHELL[SHELL.index("  const RECONNECT_MIN ="):SHELL.index("  // BACK IN FRONT, A DEAD SOCKET")]
+    prog = "\n".join([r"""
+      const said = [], timers = []; let opens = 0, connects = false;
+      globalThis.setTimeout = (f) => { timers.push(f); return timers.length; };
+      globalThis.clearTimeout = (n) => { if (n) timers[n - 1] = null; };
+      class WebSocket { constructor() { opens++; this.readyState = 0; setImmediate(() => {
+        if (connects) { this.readyState = 1; this.onopen(); } else { this.readyState = 3; this.onerror();
+          setImmediate(() => this.onclose()); } }); }    // (a browser runs the promises between the two)
+        send() {} }
+      WebSocket.OPEN = 1; WebSocket.CONNECTING = 0;
+      const location = { protocol: "http:", host: "x" }, document = { visibilityState: "visible" };
+      const diag = { errors: [] }, token = "old", NATIVE = false, HAS_CAMERA = false, INSTANCE = "i", SPECTATE = false;
+      const running = false, ctx = null, refreshRoute = async () => {}, onServerMessage = () => {}, applyOrb = () => {};
+      const reportClientInfo = () => {}, reportShellReload = () => {}, tellServer = () => {}, restartText = () => "restarting";
+      const setError = (t) => { said.push(t); };
+      const dropHalfReply = () => {}, playingClipId = null, halfClipId = null;     // no reply is playing here
+      let ws = null, readySeen, heardAt, pingSentAt, pingsMissed, clientInfoSent, speakingSignal, restartingSince = 0;
+      let reconnectTimer = null, reconnectDelay = 0, reconnecting = false, closedOnPurpose = false, reconnectWhy = null;
+      const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
+      const tick = async () => { const f = timers.pop(); if (f) f(); await settle(); };
+    """, f"const fetch = async () => {{ {answer} }};", consts, _fn("openSocket"), _fn("reopenIfDead"),
+        _fn("scheduleReconnect"), _fn("reconnect"), "(async () => {", script, "})();"])
+    out = subprocess.run([NODE, "-e", prog], capture_output=True, text=True, encoding="utf-8", timeout=20)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+BAD = 'return { status: 403, json: async () => ({ error: "invalid or missing token" }) };'
+TRIES = """await reconnect(); await settle(); for (let i = 0; i < 5; i++) await tick();
+           const first = opens, last = said[said.length - 1];"""
+
+
+@needs_node
+def test_a_page_whose_key_no_longer_works_says_so_and_stops_trying():
+    got = _refused(BAD, TRIES + """
+      reopenIfDead("resume"); await settle(); for (let i = 0; i < 5; i++) await tick();
+      console.log(JSON.stringify({ first, last, again: opens - first, still: said[said.length - 1] }));""")
+    assert got["first"] == 1 and "open the page again" in got["last"]
+    assert got["again"] == 1 and got["still"] == got["last"], "back in front it tries once more, no loop"
+
+
+@needs_node
+@pytest.mark.parametrize("answer", ['throw new Error("down");', "return { status: 200, json: async () => ({}) };",
+                                    'return { status: 403, json: async () => ({ error: "peer x not in allowlist" }) };',
+                                    'return { status: 403, json: async () => { throw new Error("no json"); } };'])
+def test_a_server_that_is_down_or_refuses_for_another_reason_is_still_tried(answer):
+    got = _refused(answer, TRIES + "console.log(JSON.stringify({ first, last }));")
+    assert got["first"] == 6 and "disconnected" in got["last"]
+
+
+@needs_node
+def test_a_key_that_works_again_brings_the_retries_back():
+    got = _refused(BAD, TRIES + """
+      connects = true; await openSocket(48000); connects = false;
+      ws.readyState = 3; ws.onclose(); await tick();
+      console.log(JSON.stringify({ first, now: opens }));""")
+    assert got["now"] == got["first"] + 2
+
+
+def test_the_page_reads_the_servers_own_words():
+    from command_bridge import security
+    assert f'const BAD_KEY = "{security.BAD_KEY}"' in SHELL
+    assert security.Gate("k").check("127.0.0.1", "old") == (False, security.BAD_KEY)

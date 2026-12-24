@@ -68,9 +68,13 @@ def test_every_extra_the_cli_recommends_actually_exists():
     # package for some other reason. That is precisely the environment this test suite runs in,
     # which is why the gap had to be closed by declaring the pair rather than by noticing it.
     ("kokoro_onnx", "kokoro"),
+    # Phonon's own package: the backend and its extra landed in one commit.
+    ("ptts", "phonon"),
     ("sherpa_onnx", "parakeet"),
     ("onnxruntime", "turn"),
     ("transformers", "turn"),
+    # The home Wi-Fi listener's certificate (`serve --lan`): refused without it, never plain http.
+    ("cryptography", "lan"),
 ])
 def test_each_optional_import_is_covered_by_an_extra(module, extra):
     """Every optional import the package makes has an extra that supplies it.
@@ -156,6 +160,10 @@ def test_every_optional_import_in_the_package_is_in_the_table_above():
     # no extra, and the hand list went stale when a fetch began importing contextlib.
     import sys
     exempt |= set(sys.stdlib_module_names)
+    # A program shipped in the package but run by path in ANOTHER Python (test_declared_deps' OWN_ENVIRONMENT, which
+    # also checks the package never imports it): its imports need no extra, because no install of this package runs
+    # them. The second pass's worker runs in COMMAND_BRIDGE_SECOND_PASS_PYTHON, which has torch; the server must not.
+    own_environment = {("second_pass_worker.py", "torch")}
     offenders = []
     for path in sources():
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -169,7 +177,7 @@ def test_every_optional_import_in_the_package_is_in_the_table_above():
                 elif isinstance(inner, ast.ImportFrom) and inner.level == 0 and inner.module:
                     names = [inner.module.split(".")[0]]
                 for name in names:
-                    if name not in exempt and name not in covered:
+                    if name not in exempt and name not in covered and (path.name, name) not in own_environment:
                         offenders.append(f"{path.name}:{inner.lineno} imports {name!r}")
     assert not offenders, (
         "optional imports with no extra mapped to them — add a row to "
@@ -183,7 +191,7 @@ def test_the_all_extra_is_the_union_of_the_others():
     text = PYPROJECT.read_text(encoding="utf-8")
     block = text.split("[project.optional-dependencies]", 1)[1].split("\n[", 1)[0]
     all_line = next(ln for ln in block.splitlines() if ln.strip().startswith("all"))
-    for dist in ("piper-tts", "kokoro-onnx", "sherpa-onnx", "onnxruntime", "transformers"):
+    for dist in ("piper-tts", "kokoro-onnx", "sherpa-onnx", "onnxruntime", "transformers", "cryptography"):
         assert dist in all_line, f"[all] is missing {dist}"
 
 

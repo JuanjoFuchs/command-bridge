@@ -241,8 +241,8 @@ def test_two_view_less_pages_behind_one_address_never_unland_a_landing(st):
     page's landed replaced by the other tab's other_lane flipped yes to no. A landing in view on a visible page is the
     strongest word a key can hold; a later weaker word never replaces it."""
     canvas.look_reached(st, 900.0, 2)
-    canvas.look_answered(st, 900.0, None, outcome="landed", visible=True, in_view=True, peer="10.0.0.2")
-    canvas.look_answered(st, 900.0, None, outcome="other_lane", visible=True, peer="10.0.0.2")
+    canvas.look_answered(st, 900.0, None, outcome="landed", visible=True, in_view=True, peer="192.0.2.2")
+    canvas.look_answered(st, 900.0, None, outcome="other_lane", visible=True, peer="192.0.2.2")
     assert canvas.look_verdict(st, 900.0)["landed"] == "yes"
 
 
@@ -261,7 +261,7 @@ def test_through_the_route_two_view_less_pages_at_two_addresses_are_two_answers(
         app = web.Application(middlewares=[peer])
         app.router.add_post("/canvas/look-outcome", canvas_aio.handle_look_outcome)
         async with TestClient(TestServer(app)) as c:
-            for addr in ("10.0.0.2", "10.0.0.3"):
+            for addr in ("192.0.2.2", "192.0.2.3"):
                 r = await c.post("/canvas/look-outcome", headers={"X-Test-Peer": addr},
                                  json={"at": 950.0, "kind": "clip", "outcome": "framed", "lane": "magnus",
                                        "visible": False, "shown": True})

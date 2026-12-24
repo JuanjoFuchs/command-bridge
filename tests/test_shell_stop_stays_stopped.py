@@ -73,8 +73,9 @@ const HAS_CAMERA = false, NATIVE = false, SPECTATE = false, INSTANCE = "page-1";
 let ws = null, readySeen = false, running = false, channelOpen = false, speakingSignal = false, clientInfoSent = "";
 let node = null, analyser = null, source = null, micStream = null, wakeLock = null, playingSource = null;
 let ctx = null, playAnalyser = null, phase = "idle", playing = false, restartingSince = 0;
+let playingClipId = null, halfClipId = null;
 function tellServer() {} function reportClientInfo() {} function reportShellReload() {} function applyOrb() {}
-function onServerMessage() {} function ui() {} function devicesChanged() {} function setError() {}
+function onServerMessage() {} function dropHalfReply() {} function ui() {} function devicesChanged() {} function setError() {}
 function restartText() { return ""; } async function refreshRoute() {}
 """
 

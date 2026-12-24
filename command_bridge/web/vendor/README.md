@@ -19,6 +19,11 @@ Each folder is one npm package at a pinned version with its licence beside it. T
 | `iconify-logos-1.2.19` | `@iconify-json/logos` | CC0-1.0 | When a diagram names the pack |
 | `iconify-mdi-1.2.3` | `@iconify-json/mdi` | Apache-2.0 | When a diagram names the pack |
 | `iconify-simple-icons-1.2.101` | `@iconify-json/simple-icons` | CC0-1.0 | When a diagram names the pack |
+| `qrcodegen-9a217d4` | none: `nayuki/QR-Code-generator` at commit `9a217d4` | MIT | The pair page, for the phone app's QR code |
+
+`qrcodegen` is the one file here that is not npm's bytes: upstream ships it only as TypeScript, so
+`qrcodegen.js` is `typescript-javascript/qrcodegen.ts` at that commit compiled with `tsc` 5.6 (`--target es2017`),
+its MIT header kept; `LICENSE` is that header.
 
 Where a licence file came from outside the npm package, which ships none: `vega`'s is `LICENSE` at its `v5.33.1`
 tag; the icon packs' are the upstream repos' (`gilbarbara/logos`, `Templarian/MaterialDesign`,

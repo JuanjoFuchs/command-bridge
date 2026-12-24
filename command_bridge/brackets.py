@@ -9,7 +9,7 @@ picks from context. His ruling, after seeing three of his own turns in this shap
 The rules:
 - the base is the last preview, as he saw it, punctuation and case included;
 - a change is bracketed right after the preview words it changes; a word the final dropped or added is bracketed with
-  its neighbour, so the bracket always has words on both sides ("leave it at [or: it] as that");
+  its neighbour, so the bracket always has words on both sides ("tie the rope up [or: rope] round");
 - words the final heard past where the preview stopped are plain (he never saw another reading of them), and so is
   the final's word where the preview stopped mid-word ("buil" -> "build");
 - inside a bracket the case is the preview's there: a word both heard reads as he saw it ("we [or: we will] ship"),
@@ -125,7 +125,7 @@ def _as_preview_would(word: str, preview_word: str, preview_starts: bool, final_
     """The final's first bracketed word in the case the preview has there.
 
     Only a capital that is about where a sentence starts moves: the final's capital for starting a sentence the preview
-    did not start ("we [or: wii]"), or the preview's capital for one it did ("Post [or: It posed]"). "I", "NASA",
+    did not start ("we [or: wii]"), or the preview's capital for one it did ("Oars [or: The doors]"). "I", "NASA",
     "GitHub" keep their own capitals.
     """
     if not word or not preview_word or not word[0].isalpha():

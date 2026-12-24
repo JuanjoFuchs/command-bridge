@@ -1,0 +1,60 @@
+{
+ "model": "tla/ClipQueue.tla",
+ "functions": {
+  "command_bridge/server.py": {
+   "handle_say": "330d99d072ccac91",
+   "_speak": "2a02c0c0805563ac",
+   "_speak_now": "c2babda456e1df3f",
+   "_send_clip": "c75059f14dcc909d",
+   "_on_air": "302093891b483738",
+   "_dropped_by_page": "02e8ef003ae29ed2",
+   "_hold_in_order": "17f05fdc729896c8",
+   "_clip_played": "e42fae4962b5957d",
+   "_release_next": "eb2d49750c9fa442",
+   "_still_playing": "3ad5e5b49b2f7bc8",
+   "_half_ended": "7da2e5651ee6f629",
+   "_return_inflight": "2ec28d48a9c1b45c",
+   "_return_inflight_on_disconnect": "855fd528173e63a6",
+   "_maybe_barge": "dff0ea95c6a9d76f",
+   "_settle_barge_cut": "3a206e5ea858ea2e",
+   "_return_barge_cut": "515d8844e8dd6507",
+   "_receipt_sweep_loop": "e25c7b94876c495a",
+   "_return_overdue": "535264a871a935e9",
+   "_barged_unheard": "b4672330211726d4",
+   "_barge_holds": "02632035bcb9b462",
+   "_release_live_hold": "e94306095134374c",
+   "_flush_lane_held": "a746028d4328368e",
+   "handle_shutdown": "ab506048a4d36e4b",
+   "_persist_held": "21a3f773e47d410f",
+   "_clip_heard": "70b7620d150b1e7c",
+   "_overtaken": "3f0d49dfb3ce57b6",
+   "_no_receipt": "07d0d82ffdaa4126",
+   "_coming_back": "2df9b078f733c071",
+   "_parking": "a17eea8516b76d49",
+   "_park_handed_back": "e71b6580ab5dca46",
+   "_send_streamed": "27a73b943e35b03a",
+   "_finish_cut": "b8263007424c87ec",
+   "_rest_wanted": "203db2e78a313089",
+   "_player_warming": "c54f25c6136540b6",
+   "_hold_kept": "1779bc413909733a",
+   "_flush_undelivered": "41948c2d87fb08cd",
+   "_release_for_player": "cc1782ad7af549d6",
+   "_undelivered_to_holds": "39cbb40ca53aab5f",
+   "playing_clip": "4f88e9e675b83ef3",
+   "reply_held": "ef89f4333ee9be53"
+  },
+  "command_bridge/web/shell.html": {
+   "rememberHeard": "d95da4adab691c2f",
+   "refuseHeard": "81bb0c13795f96e7",
+   "refuseHeld": "714da80ffedd558c",
+   "dropHalfReply": "228ba85accca77fe",
+   "finishClip": "dc4a6e9c1200c63c",
+   "playStream": "b24fb1d4c2e5c780",
+   "drainClips": "253f751d3ddfc969"
+  }
+ },
+ "left_out": {
+  "command_bridge/web/shell.html:onServerMessage": "the page's handler of every message; the model uses its `audio_header`, `audio_end` and `stop_playback` branches, which call the functions covered here. tests/test_page_lost_connection.py runs the real one.",
+  "command_bridge/server.py:_on_control": "a 460-line handler of every control message; the model uses only its `played` branch, which hands the receipt to _clip_heard (covered). Hashing it whole would name it on every unrelated control change."
+ }
+}

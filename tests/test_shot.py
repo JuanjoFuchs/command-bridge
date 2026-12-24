@@ -38,6 +38,52 @@ def test_shot_without_a_server_returns_a_remedy_not_a_crash():
     assert "error" in out
 
 
+def _no_playwright(monkeypatch):
+    import sys
+    for name in ("playwright", "playwright.sync_api"):
+        monkeypatch.setitem(sys.modules, name, None)       # what an install without it does: the import raises
+
+
+def test_without_playwright_the_remedy_fits_the_install_it_runs_from(monkeypatch, tmp_path):
+    """The installed command has no Playwright, and `pip install -e .[dev]` said nothing about where: an agent pointed
+    PYTHONPATH at another environment's copy instead. Each kind of install gets the one line that fixes itself."""
+    import sys
+    _no_playwright(monkeypatch)
+    python = str(tmp_path / "command-bridge" / "bin" / "python")
+    prefix = tmp_path / "command-bridge"
+    prefix.mkdir()
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    monkeypatch.setattr(sys, "executable", python)
+    browser = f" && {python} -m playwright install chromium"
+
+    def remedy():
+        got = shot.capture("http://127.0.0.1:1/", tmp_path / "x.png")
+        assert got["code"] == "no_playwright" and str(prefix) in got["error"]
+        return got["remedy"]
+
+    assert remedy() == f"{python} -m pip install playwright" + browser
+    (prefix / "uv-receipt.toml").write_text("")
+    assert remedy() == f"uv pip install --python {python} playwright" + browser
+    (prefix / "uv-receipt.toml").unlink()
+    (prefix / "pipx_metadata.json").write_text("{}")
+    assert remedy() == "pipx inject command-bridge playwright" + browser
+
+
+def test_without_a_browser_the_remedy_uses_this_installs_own_playwright(monkeypatch, tmp_path):
+    import sys
+    _fake_playwright(monkeypatch)
+
+    def no_browser(p, **kw):
+        raise RuntimeError("Executable doesn't exist")
+    monkeypatch.setattr(shot.browser_low, "launch", no_browser)
+    # a path with a space is quoted so that cmd takes it too; one without is left bare
+    for python, pasted in ((r"C:\my apps\python.exe", r'"C:\my apps\python.exe"'), (r"C:\cb\python.exe",) * 2):
+        monkeypatch.setattr(sys, "executable", python)
+        got = shot.capture("http://127.0.0.1:1/", tmp_path / "x.png")
+        assert got["code"] == "no_browser"
+        assert got["remedy"] == f"{pasted} -m playwright install chromium"
+
+
 def test_the_page_load_outlasts_the_settle_it_asks_the_page_to_hold():
     """`?shot=<settle>` makes the canvas page hold its load event for up to one settle window, and its
     `?look`/`?point` polls run to two (canvas/page.py, the `/settle` hold). A fixed 8 s goto could never

@@ -379,17 +379,53 @@ VOICED_WINDOW_S = 0.03
 
 
 def scored_slice(samples: np.ndarray, sample_rate: int = config.TARGET_SR) -> np.ndarray:
-    """The part of a turn the voiceprint scores: AT MOST THE MIDDLE N SECONDS when COMMAND_BRIDGE_VOICEPRINT_MAX_S is set
-    (0 = whole). The extractor's memory pool keeps the size of the longest audio it embeds, so one long turn held the
-    server's memory up until a restart (measured). Never under ENROLL_MIN_SECONDS: live turns ENROLL into
-    his gallery, and a shorter cut would teach it from fragments (mizar). One definition, so `capture_facts` describes
-    the audio `embed` actually scored."""
+    """The part of a turn the voiceprint scores: AT MOST N SECONDS when COMMAND_BRIDGE_VOICEPRINT_MAX_S is set (0 =
+    whole), and of a longer turn THE N SECONDS WITH THE MOST VOICED FRAMES (`_loudest_start`: VOICED_WINDOW_S
+    frames over the silence floor, energy only breaking ties), the middle one when none holds more. Not speaker-aware:
+    a TV or other voices through the whole turn are voiced frames too. The extractor's memory pool keeps the size of the longest audio it
+    embeds, so one long turn held the server's memory up until a restart (measured); N bounds that wherever the window
+    sits. Never under ENROLL_MIN_SECONDS: live turns ENROLL into his gallery, and a shorter cut would teach it from
+    fragments. One definition, so `capture_facts` describes the audio `embed` actually scored.
+
+    Why not the middle alone: a long turn is often long because it holds silence, with his words at one end: its
+    middle would score as a stranger's."""
     max_s = config.voiceprint_max_s()
     cap = int(sample_rate * max(max_s, ENROLL_MIN_SECONDS)) if max_s > 0 else 0
-    if 0 < cap < samples.size:
-        start = (samples.size - cap) // 2
-        return samples[start:start + cap]
-    return samples
+    if not 0 < cap < samples.size:
+        return samples
+    start = _loudest_start(samples, cap, max(1, int(sample_rate * VOICED_WINDOW_S)))
+    return samples[start:start + cap]
+
+
+def _loudest_start(samples: np.ndarray, cap: int, frame: int) -> int:
+    """The start (in samples) of the `cap`-sample window holding the MOST VOICED FRAMES (`frame`-sample frames at or
+    over SILENCE_RMS_FLOOR, the rule `capture_facts`' voiced_frac reports), on a grid of `frame` samples; energy only
+    breaks a tie, and of windows tied on both, the one nearest the middle. When the middle holds as many voiced
+    frames and as much energy as the best, the exact middle: audio with nothing standing out is cut where it was.
+
+    Voiced frames first, not energy: a door or a dropped cup is a fraction of a second at a level his voice never
+    reaches, and by energy it would outweigh seconds of his quieter words; by voiced frames it is a few frames."""
+    middle = (samples.size - cap) // 2
+    a = np.asarray(samples, dtype=np.float64)
+    n = a.size // frame
+    k = max(1, cap // frame)
+    if n <= k:
+        return middle
+    energy = np.square(a[:n * frame]).reshape(n, frame).sum(axis=1)
+    voiced = (np.sqrt(energy / frame) >= config.SILENCE_RMS_FLOOR).astype(np.float64)
+    ones = np.ones(k)
+    v_sums = np.convolve(voiced, ones, mode="valid")                # sums[i]: frames i .. i+k-1
+    e_sums = np.convolve(energy, ones, mode="valid")
+    starts = np.minimum(np.arange(v_sums.size) * frame, samples.size - cap)
+    most = float(v_sums.max())
+    tied = np.flatnonzero(v_sums >= most)
+    best_e = float(e_sums[tied].max())
+    m = a[middle:middle + (cap // frame) * frame].reshape(-1, frame)
+    m_voiced = float(np.sum(np.sqrt(np.mean(m * m, axis=1)) >= config.SILENCE_RMS_FLOOR))
+    if m_voiced >= most and float(np.square(m).sum()) >= best_e * (1 - 1e-6):
+        return middle                          # nothing holds more of him than the middle: exactly where it always was
+    near = tied[e_sums[tied] >= best_e * (1 - 1e-6)]
+    return int(starts[near[np.argmin(np.abs(starts[near] - middle))]])
 
 
 def capture_facts(samples, rate: int = 16000) -> dict | None:
@@ -424,6 +460,7 @@ def should_address(
     owner: str = "me",
     grant: str | None = None,
     scored: bool = False,
+    words: int | None = None,
 ) -> tuple[bool, str]:
     """Combine the wake gate and the voice gate. Returns `(addressed, reason)`.
 
@@ -456,4 +493,9 @@ def should_address(
         return True, "wake"
     if speaker == owner and similarity >= AUTO_THRESHOLD:
         return True, f"voice:{similarity:.2f}"
+    # A SHORT ANSWER OF HIS IS HIS at a lower score (config.SHORT_TURN_VOICE_MIN): a word or two gives the embedder
+    # little of his voice. `words` is the turn's word count; None (not known) keeps the full bar.
+    if (scored and speaker == owner and words is not None and 0 < words <= config.SHORT_TURN_WORDS
+            and similarity >= config.short_turn_voice_min()):
+        return True, f"voice-short:{similarity:.2f}"
     return False, "not-addressed"

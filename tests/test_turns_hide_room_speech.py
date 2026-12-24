@@ -1,7 +1,7 @@
-"""`turns` leaves out what the gate judged was not for any agent, unless `--all-turns` (magnus, 2026-11-17 20:14).
+"""`turns` leaves out what the gate judged was not for any agent, unless `--all-turns`.
 
-Other voices on the speakerphone were logged `addressed: false`; a lead reading `turns` took them for his words
-and asked him about them. Agents reground from `turns` after a compaction, so room speech is hidden by default, and
+Other people in the room are logged `addressed: false`; a lead reading `turns` took them for his words and asked him
+about them. Agents reground from `turns` after a compaction, so room speech is hidden by default, and
 the count of what was hidden says it exists. No server: the log is stood in for.
 """
 import types
@@ -11,8 +11,8 @@ import command_bridge.cli as cli
 TURNS = [
     {"id": 1, "lane": "magnus", "text": "hey magnus, status", "addressed": True, "reason": "wake"},
     {"id": 2, "lane": "magnus", "text": "Second one.", "addressed": False, "reason": "not-addressed"},
-    {"id": 3, "lane": "magnus", "text": "It is a colour.", "addressed": False, "reason": "not-addressed"},
-    {"id": 4, "lane": "magnus", "text": "follow the graders", "addressed": True, "reason": "voice:0.67"},
+    {"id": 3, "lane": "magnus", "text": "The left gate is open.", "addressed": False, "reason": "not-addressed"},
+    {"id": 4, "lane": "magnus", "text": "close the blue tin", "addressed": True, "reason": "voice:0.80"},
 ]
 
 

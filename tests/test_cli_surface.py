@@ -198,7 +198,7 @@ def test_config_set_then_get_round_trips(capsys, tmp_path, monkeypatch):
     monkeypatch.delenv("COMMAND_BRIDGE_TTS", raising=False)
     _, got, _ = run(["config", "get", "COMMAND_BRIDGE_TTS"], capsys)
     assert got == {"key": "COMMAND_BRIDGE_TTS", "value": "none", "source": "file",
-                   "what": got["what"]}
+                   "what": got["what"], "now": got["now"]}
 
 
 def test_config_set_warns_when_the_environment_will_shadow_the_write(capsys, tmp_path, monkeypatch):

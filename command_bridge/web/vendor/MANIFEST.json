@@ -82,5 +82,14 @@
    "LICENSE.md": "9046848b63a5c92bff14e4accca80bd987e0623b74adf9226ce5198d312b79d5",
    "icons.json": "b349ae46935e208a8f400a9fb04e9e57f2432cf68bf75454440bf385e5b8755c"
   }
+ },
+ "qrcodegen-9a217d4": {
+  "package": "nayuki/QR-Code-generator typescript-javascript/qrcodegen.ts, compiled by tsc 5.6 (es2017)",
+  "version": "9a217d4",
+  "license": "MIT",
+  "files": {
+   "LICENSE": "013bb580e895ea9ac7c2e56665b3fda772d45cadc36ede41daa369b13b0aa533",
+   "qrcodegen.js": "cdd48fade9db7aa81b08abb214655f0980e9ba59ce531a672282c174b841a49c"
+  }
  }
 }

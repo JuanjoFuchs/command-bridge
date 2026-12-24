@@ -142,7 +142,7 @@
        A fixed height forces the grid to fit, which makes it the LOG's job to scroll (it already
        has overflow-y:auto) instead of the page's. `100dvh` tracks Android Chrome's URL bar as it
        hides and shows; `100vh` first so a browser without dvh still gets something sane. */
-    margin:0; height:100vh; height:100dvh;
+    margin:0; height:calc(100vh - var(--type-h, 0px)); height:calc(100dvh - var(--type-h, 0px));   /* --type-h: the open text box */
     color:var(--fg);
     font:400 16px/1.55 var(--sans);
     -webkit-font-smoothing:antialiased;
@@ -455,7 +455,7 @@
      processes 0.34 to 0.17 of a core, scripts/pagecpu.py, median of 3); the orb level and the CSS animations
      moved nothing. tests/test_no_backdrop_blur.py holds it. ── */
   body.sharing.fleet { --glass:color-mix(in srgb, var(--card) 88%, transparent); padding:0; row-gap:0; }
-  body.sharing.fleet #stage { position:fixed; inset:0; z-index:0; width:auto; height:auto; min-width:0; min-height:0;
+  body.sharing.fleet #stage { position:fixed; inset:0 0 var(--type-h, 0px) 0; z-index:0; width:auto; height:auto; min-width:0; min-height:0;
                               overflow:hidden; }
   body.sharing.fleet #head, body.sharing.fleet #log {
     position:relative; z-index:6; background:var(--glass); }
@@ -762,6 +762,7 @@
      centres the title in whatever is between them — it can never be covered, only truncated. */
   #head {
     display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:.5rem; width:100%;
+    position:relative;   /* #err hangs from its bottom edge */
   }
   #head #headleft { justify-self:start; display:flex; align-items:center; gap:.5rem; min-width:0; }
   #head #headctl { justify-self:end; display:flex; align-items:center; gap:.4rem; min-width:0; }
@@ -1176,27 +1177,34 @@
      emphasis: bright while the transcript is on screen, dimmed once it is folded away. */
   #collapse { touch-action:manipulation; }
   /* --- typing to the agent he is on: a keyboard button opens a one-line box --------------------------------------
-     Behind a button, his call, so the page stays clear for frames. Fixed at the bottom over everything when open, so
-     opening it moves nothing on the page; closed (the default) it takes no space at all. */
+     Behind a button, his call, so the page stays clear for frames; closed (the default) it takes no space at all.
+     OPEN, THE PAGE ENDS ABOVE IT: it is fixed at the bottom, over everything, so the room it takes is measured into
+     --type-h (syncTypeRoom) and the page is that much shorter. It hid the transcript's end, the frame's foot and the
+     view's own controls otherwise, and with a phone's keyboard up that is most of what is left of the screen. */
   #typebtn { touch-action:manipulation; }
   #typebtn[aria-expanded="true"] { color:var(--fg); border-color:var(--fg); }
-  #typebox { position:fixed; left:8px; right:8px; bottom:8px; z-index:60; display:flex; gap:6px; align-items:center;
+  #typebox { position:fixed; left:8px; right:8px; bottom:calc(env(safe-area-inset-bottom,0px) + 8px); z-index:60;
+             display:flex; flex-wrap:wrap; gap:6px; align-items:center;
              padding:6px; border:1px solid var(--edge); border-radius:12px; background:var(--card);
              box-shadow:0 4px 18px rgba(0,0,0,.25); }
   #typebox[hidden] { display:none; }
-  #typein { flex:1 1 auto; min-width:0; font:inherit; font-size:16px; padding:8px 10px; border-radius:8px;
+  /* (a basis of 0: at its own width the input leaves no room for "Sending…" beside it, and Send wraps to a second row) */
+  #typein { flex:1 1 0; min-width:0; font:inherit; font-size:16px; padding:8px 10px; border-radius:8px;
             border:1px solid var(--edge); background:var(--bg); color:var(--fg); }
   #typesend { font:inherit; padding:8px 12px; border-radius:8px; border:1px solid var(--edge); background:var(--bg);
               color:var(--fg); cursor:pointer; }
-  #typestate { position:absolute; left:12px; bottom:calc(100% + 4px); font-size:13px; color:var(--fg);
-               background:var(--card); border:1px solid var(--edge); border-radius:8px; padding:2px 8px; }
+  /* What became of the line, on its own row inside the box, so it covers nothing either. "Sending…" (the button is
+     held) is short and comes on every send, so it sits in the input's row: the page doesn't resize for it. */
+  #typestate { flex:1 0 100%; font-size:13px; color:var(--fg); padding:0 4px; }
+  #typebox:has(#typesend[aria-busy="true"]) #typestate { flex:0 0 auto; order:1; }
+  #typebox:has(#typesend[aria-busy="true"]) #typesend { order:2; }
   #typestate:empty { display:none; }
   /* --- the loading screen (2026-09-29): header only, plus a loader, until the lanes are known --- */
   #bootloader { display:none; }
   body.booting #stage, body.booting #log, body.booting #sharecanvas, body.booting #canvasclose,
   body.booting #heardbubble, body.booting #saidbubble { display:none !important; }
   body.booting #bootloader {
-    display:flex; position:fixed; inset:72px 0 0 0; flex-direction:column; align-items:center;
+    display:flex; position:fixed; inset:72px 0 var(--type-h, 0px) 0; flex-direction:column; align-items:center;
     justify-content:center; gap:14px; color:var(--dim); font-family:var(--mono);
     font-size:.8rem; letter-spacing:.08em; text-transform:uppercase; z-index:1;
   }
@@ -1228,7 +1236,7 @@
      ("the content in my bubbles should be centered"). */
   /* ...ACROSS THE FULL WIDTH (JJ: "I would like the bubbles to use the full available width
      on the screen"), still centred text */
-  #heardbubble { left:16px; right:16px; bottom:64px; max-width:none; pointer-events:none;
+  #heardbubble { left:16px; right:16px; bottom:calc(var(--type-h, 0px) + 64px); max-width:none; pointer-events:none;
                  display:flex; flex-direction:column; align-items:center; gap:6px; }
   /* ...each as wide as its text, the full width the limit (JJ: "expand as necessary") */
   #heardbubble .heardentry { max-width:100%; width:fit-content; }
@@ -1260,12 +1268,21 @@
   #collapse[aria-expanded="false"] { color:var(--faint); opacity:.6; }
 
   /* --- readout ----------------------------------------------------------- */
-  /* Hidden until something is actually wrong, so it occupies no height in the normal case. */
+  /* Hidden until something is actually wrong, so it occupies no height in the normal case.
+     🔴 HUNG FROM THE HEADER, OVER EVERYTHING BELOW IT. On the stage it lay at the top of a view that runs under the
+     header, so the bar covered it and its glass washed it out; over an open canvas, or before the server answers, it
+     was not on screen at all. On its own card, because what it lies on is a graph, a canvas or a transcript.
+     A tap goes through it: an error that stays must not cost him the agent under it. The width it leaves clears the
+     canvas's close button. `scripts/errline.py` holds all of this. */
   #err {
-    font-family:var(--mono); font-size:clamp(.71rem,2.9vw,.78rem);
-    letter-spacing:.05em; line-height:1.5; color:var(--err);
-    text-align:center; text-wrap:balance; max-width:min(100%,36ch);
+    position:absolute; top:calc(100% + 6px); left:50%; transform:translateX(-50%);
+    width:max-content; max-width:min(calc(100% - 120px), 42ch); padding:.45rem .8rem; border-radius:.6rem;
+    border:1px solid color-mix(in srgb, var(--err) 55%, transparent); background:var(--card); pointer-events:none;
+    box-shadow:0 6px 20px rgba(0,0,0,.35);
+    font-family:var(--mono); font-size:clamp(.75rem,3vw,.82rem);
+    letter-spacing:.02em; line-height:1.45; color:var(--err); text-align:center; text-wrap:balance;
   }
+  #err[hidden] { display:none; }
 
   /* WHERE THE AUDIO IS GOING, said only when no control on the page says it already and only when
      the page can actually know (spec 009 FR3). Styled as a readout, not a control — the same
@@ -1723,7 +1740,7 @@
   /* Read: the lane's own hue, so the bar answers WHO read it as well as whether anyone did.
      Falls back to the cool token in a solo session, where there is no lane hue to use. */
   .row .tick[data-state="read"] { background:var(--row-c, var(--cool)); }
-  /* THE SECOND PASS'S OTHER READING of the words just before it ("Post [or: It posed] like that."): an aside, dimmer
+  /* THE SECOND PASS'S OTHER READING of the words just before it ("Oars [or: The doors] go under the bench."): an aside, dimmer
      and slanted, so his own words read first and the alternative is there at a glance. The bubble is a copy of the
      row, so it carries the same look. The stronger grey, --dim (his ruling): about 5:1 on the card in both themes,
      where --faint was under 3:1, and still plainly quieter than his words. */
@@ -1951,8 +1968,8 @@
         <span id="sessname" aria-hidden="true"></span>
         <select id="sess" aria-label="Session" title="Session — which conversation this page shows"></select>
       </label>
-      <!-- A refused switch, said for a moment right under the pill he just used (not in #err, which the
-           fleet layout's cards cover). -->
+      <!-- A refused switch, said for a moment right under the pill he just used (not in #err, which
+           is for what stays wrong). -->
       <div id="sessnote" role="status" aria-live="polite" hidden></div>
     </div>
     <h1><span id="wordmark">command&#8209;bridge</span><span id="appver" hidden></span></h1>
@@ -1973,6 +1990,12 @@
     <!-- THE SECOND ROW, only where one row cannot hold the bar (placeHead): the tabs pill and the app's version move
          here, so nothing in the top bar lies on anything else and the power button is never covered. -->
     <div id="headrow2" hidden><div id="appverline" data-appver hidden></div></div>
+    <!-- ERRORS ONLY, never a permanent status line: one would take three lines of a phone screen to
+         repeat what the orb already says. These messages are the only way to learn why a dead page
+         is dead: a missing token, a changed key, a refused microphone. Hidden until they happen, so
+         they cost nothing until they are the most important thing on screen. In the header, so
+         nothing below it covers them (the #err rule). -->
+    <div id="err" role="status" hidden></div>
   </header>
   <!-- THE LOADING SCREEN (JJ: "a proper loading screen at the beginning that shows nothing
        other than the title, the buttons above, and just a loading screen"). Until the server's `ready`
@@ -2119,16 +2142,6 @@
          `scripts/layout.py` measuring the case almost every session is actually in. -->
     <div id="lanes" role="group" aria-label="Agents in this session" hidden></div>
     <div id="route" role="status" hidden></div>
-    <!-- ERRORS ONLY. There used to be a permanent status line here relaying "say hey claude",
-         "muted — tap the orb to talk" and friends, reserving three lines of a phone screen to
-         repeat what the orb already says. Reported 2026-08-07: "that secondary status section... I
-         think we should remove that to make use of the vertical real estate."
-
-         It is not deleted outright, because two of its messages are the only way to learn why a
-         dead page is dead — a missing token and a refused microphone. Those stay; they are
-         hidden until they happen, so they cost nothing until they are the most important thing
-         on screen. -->
-    <div id="err" role="status" hidden></div>
   </main>
 
   <!-- The transcript toggle USED to be its own centred header row above the log (2026-08-07). It
@@ -2152,9 +2165,11 @@
   <!-- The shared canvas (Command Bridge one-page merge, 2026-09-02): the same working /canvas,
        embedded so an agent's frames appear on THIS page — no second page. Hidden until a canvas is
        shared; on a wide screen the layout then reflows to orbs-top / canvas-centre / transcript-right
-       (the validated meeting wireframe), driven by the /events SSE at the end of the file. -->
+       (the validated meeting wireframe), driven by the /events SSE at the end of the file.
+       `speaker-selection` lets a frame's video play on the speaker he picked (the canvas page's routeMedia);
+       the microphone stays denied. -->
   <iframe id="sharecanvas" src="/canvas?embed=1" title="shared canvas" aria-label="shared canvas"
-          allow="camera 'none'; microphone 'none'; display-capture 'none'"></iframe>
+          allow="camera 'none'; microphone 'none'; display-capture 'none'; speaker-selection"></iframe>
   <!-- Close the on-demand canvas and return to the fleet home (spec 021 FR6). Shown only while the
        canvas is open (body.canvasopen); Escape also closes it. -->
   <button id="canvasclose" type="button" aria-label="Close canvas, back to fleet">&#10005;</button>
@@ -2458,7 +2473,7 @@
   // HIS TURN'S SECOND READING, SHOWN (his ask: "the second transcription pass. When it gives you the edits, I would
   // like to see them as well in the bubbles or in the transcription view"). A turn the bracket build made carries the
   // words he saw with the final decode's other reading after them as "[or: ...]"; each bracket is drawn as a marked
-  // aside, the reading alone in brackets ("Post [It posed] like that."). Drawn here in the row, so his bubble, a copy of the row, shows it too. Parsed only on a row the server
+  // aside, the reading alone in brackets ("Oars [The doors] go under the bench."). Drawn here in the row, so his bubble, a copy of the row, shows it too. Parsed only on a row the server
   // marked (`bracketed`), so every other row is set whole exactly as before and a bracket he typed stays text.
   function bracketParts(text) {
     const parts = [];
@@ -2556,7 +2571,8 @@
     $log.appendChild(d);
     scopeRow(d);   // spec 026: a row for another lane arrives hidden when the scope is "lane"
     if (!restoring) trimLog();
-    if (!insertingOlder) revealRow(d);   // an older row going in above him must not pull the log to its end
+    // Not for an older row going in above him, nor for another agent's line that this view hides: neither is new here.
+    if (!insertingOlder && !d.classList.contains("offscope")) revealRow(d);
     // Persist the rendered row so a reload/refresh/power-toggle can replay it (see restoreLog).
     if (!restoring) { logRows.push({ tag, text, cls, id, lane, ...(bracketed ? { bracketed: true } : {}) }); saveLog(); }
     // HIS words, recognized, go to the bubble while the transcript is folded — agent replies are
@@ -2639,6 +2655,29 @@
     } catch (_) { /* a failed page: the next scroll to the top asks again */ } finally { loadingOlder = false; }
   }
   $log.addEventListener("scroll", () => { if ($log.scrollTop < 60) loadOlder(); }, { passive: true });
+  // HIS PLACE OVER A FULL RELOAD (a pushed shell change, the phone turned, the app's page built again): saved as he stops
+  // scrolling, since a page the phone throws away says no goodbye. Read once, as this page starts and before its own
+  // scrolling can save over it. An old one is dropped: after a while away the newest line is what he opened it for.
+  const LOG_PLACE_KEY = "command-bridge.logplace", LOG_PLACE_MS = 10 * 60 * 1000;
+  let logPlaceT = 0, logPlaceSaved = null;
+  try { logPlaceSaved = JSON.parse(localStorage.getItem(LOG_PLACE_KEY) || "null"); } catch (_) {}
+  function saveLogPlace() {
+    if (!logView || logView.session === undefined) return;   // this page has not shown a conversation yet
+    try {
+      localStorage.setItem(LOG_PLACE_KEY, JSON.stringify({ session: logView.session, key: logView.key,
+                                                           place: logPlaceNow(), at: Date.now() }));
+    } catch (_) {}
+  }
+  function takeSavedLogPlace() {
+    const s = logPlaceSaved;
+    if (!s || s.session !== activeSession) return null;   // not this conversation's: its own may still be named
+    logPlaceSaved = null;
+    const good = Date.now() - s.at < LOG_PLACE_MS && s.place && typeof s.place.id === "string" && Number.isFinite(s.place.off);
+    return good ? s : null;
+  }
+  $log.addEventListener("scroll", () => { clearTimeout(logPlaceT); logPlaceT = setTimeout(saveLogPlace, 300); },
+                        { passive: true });
+  window.addEventListener("pagehide", saveLogPlace);
   let bubblesMuted = false;   // set while loadHistory replays past rows
   diag.addRow = (...a) => addRow(...a);   // a harness adds a turn, to see its bubble (scratch/bubble_shot.py)
 
@@ -2916,6 +2955,36 @@
   // now: whatever changed, show the end.
   const revealRow = () => scrollToEnd();
 
+  // WHERE HE IS IN THE TRANSCRIPT, kept over anything that changes its rows under him: another agent's rows shown, the
+  // whole log rebuilt when the app comes back. Never a scroll number: rows above it come and go, so a place is the row
+  // at the top of the view and how far down it sits, or null for the newest line (nothing to keep but the end).
+  // `var`, because applyLanes can run before this line has.
+  var logView;                                         // { key, places, session }: what is shown, and each one's place
+  function logPlaceNow() {
+    if (!$log.clientHeight || $log.scrollHeight - $log.scrollTop - $log.clientHeight <= NEAR_END_PX) return null;
+    const top = $log.getBoundingClientRect().top;
+    for (const row of $log.querySelectorAll(":scope > .row")) {
+      const b = row.getBoundingClientRect();
+      if (row.dataset.id && b.height && b.bottom > top) return { id: row.dataset.id, off: b.top - top };
+    }
+    return null;
+  }
+  // The place's own row, if it is in the log and shown.
+  function logPlaceRow(place) {
+    return [...$log.querySelectorAll(":scope > .row")].find((r) => r.dataset.id === place.id
+                                                                    && !r.classList.contains("offscope")) || null;
+  }
+  function goToLogPlace(place) {
+    const row = place && logPlaceRow(place);
+    if (row) {
+      $log.scrollTop += row.getBoundingClientRect().top - $log.getBoundingClientRect().top - place.off;
+      return true;
+    }
+    $log.scrollTop = $log.scrollHeight;                // now, so the top is never drawn; then again once it has wrapped
+    scrollToEnd();
+    return !place;
+  }
+
   // --- TRANSCRIPT PERSISTENCE (JJ: "whenever I hard refresh or toggle the power button,
   // the full transcript is lost"). A hard refresh, a pushed reload, or a held reload firing when he
   // toggles power all rebuild this page from nothing, and the transcript went with it. The server
@@ -2988,11 +3057,22 @@
     // browser saved would show him a different session's conversation (2026-10-13).
     if (!Array.isArray(rows)) { stampHistory({ status: r.status, rows: null, error: "no rows array" }); return; }
     stampHistory({ status: r.status, rows: rows.length, error: null });
+    // The same conversation rebuilt (the app came back, the socket reconnected): he keeps his place. Another one: its end.
+    logView = logView || { places: new Map() };
+    const same = logView.session === activeSession;
+    if (!same) {
+      logView.places.clear();                           // its turns are numbered from 0 again
+      const saved = takeSavedLogPlace();                // ...but a page started again has the place the last one left
+      if (saved) logView.places.set(saved.key, saved.place);
+    }
+    const place = same ? logPlaceNow() : logView.places.get(logView.key) || null;
+    logView.session = activeSession;
     $log.querySelectorAll(".row").forEach(n => n.remove());
     logRows = [];
     // HISTORY IS NOT NEWS: replayed rows must not pop bubbles (JJ: "whenever I reload …
     // my bubbles appear, like all of them, for a moment and then they disappear").
     bubblesMuted = true;
+    insertingOlder = true;                              // nor may each row pull the log to its end: the place is set once, below
     try {
     for (const h of rows) {
       if (h.from === "agent") {
@@ -3004,9 +3084,19 @@
                h.text, h.addressed ? "addressed" : "", h.id, h.lane || defaultLane, undefined, h.bracketed);
       }
     }
-    } finally { bubblesMuted = false; }
+    } finally { bubblesMuted = false; insertingOlder = false; }
     recolorRows();
-    placeDivider();
+    paintReceipts();
+    if (!place) { goToLogPlace(null); return; }
+    // The row he was reading can be older than what was just sent: the older pages he had loaded come back first.
+    const asked = activeSession;
+    while (!logPlaceRow(place)) {
+      const n = $log.querySelectorAll(":scope > .row").length;
+      await loadOlder();
+      if (activeSession !== asked) return;
+      if ($log.querySelectorAll(":scope > .row").length <= n) break;   // no more of them, or the fetch failed
+    }
+    goToLogPlace(place);
   }
 
   // ── SESSIONS (spec 059 FR4) ──────────────────────────────────────────────────────────────────────
@@ -3255,9 +3345,12 @@
   // thing per turn, and says it for whichever lane the turn belongs to.
   //
   // The name is kept because three call sites read better with it; all it does now is repaint.
+  // It follows the end only for someone already there: the server sends this on every reconnect and every time any agent
+  // reads a turn, and neither is a new line for him to see.
   function placeDivider() {
+    const atEnd = !logPlaceNow();
     paintReceipts();
-    scrollToEnd();
+    if (atEnd) scrollToEnd();
   }
 
   // --- the two toggles -------------------------------------------------------
@@ -4633,9 +4726,14 @@
       return n;
     } catch (_) { return ++viewSeqLocal; }
   }
+  // The canvas's word on its media's speaker (`cb-sound`): null when every video and song plays where he picked, else
+  // why not. On every report, because the server keeps a report whole and one without it would read "fine".
+  var canvasSound = null, canvasSoundError = null;   // and the browser's name for why, when it refused
   function viewPost(body) {
     return fetch(withSession("/page/view"), { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
-                                              body: JSON.stringify({ id: viewId, load: viewLoad, seq: viewSeq(), ...body }) });
+                                              body: JSON.stringify({ id: viewId, load: viewLoad, seq: viewSeq(),
+                                                                     sound: canvasSound, sound_error: canvasSoundError,
+                                                                     ...body }) });
   }
   // His close, on the server's clock (`canvasClosedAt`). `closed` is also what he did with this report, so it
   // goes at once, before the layout has told the ResizeObserver.
@@ -4658,7 +4756,7 @@
     const open = Boolean(sc && sc.offsetWidth > 40 && sc.offsetHeight > 40);
     const view = { visible: !document.hidden, open, lane: liveLane || null,
                    frame: open && viewFrame.lane === liveLane ? viewFrame.frame : null };
-    const key = JSON.stringify(view) + (activeSession || "");
+    const key = JSON.stringify(view) + (activeSession || "") + (canvasSound || "") + (canvasSoundError || "");
     if (key === viewSent && !extra) return;
     viewSent = key;
     viewPost({ ...view, ...extra }).catch(() => {});
@@ -4722,11 +4820,16 @@
     if (sc) {
       new ResizeObserver(() => sendPageView()).observe(sc);   // every way it opens, closes or changes layout
       // The canvas document went away (a pushed reload, a server restart): its word went with it.
-      sc.addEventListener("load", () => { viewFrame = { lane: null, frame: null }; sendPageView(); });
+      sc.addEventListener("load", () => { viewFrame = { lane: null, frame: null }; canvasSound = null; canvasSoundError = null; sendPageView(); });
     }
     window.addEventListener("message", (e) => {
       if (!isCanvasWindow(e)) return;   // the canvas's word, not any same-origin window's
       if (e.data.type === "cb-view") { viewFrame = { lane: e.data.lane, frame: e.data.frame }; sendPageView(); }
+      else if (e.data.type === "cb-sound") {
+        canvasSound = typeof e.data.sound === "string" ? e.data.sound : null;
+        canvasSoundError = canvasSound && typeof e.data.error === "string" ? e.data.error : null;
+        sendPageView();
+      }
       else if (e.data.type === "cb-view-touch") touchPageView("hand");
     });
     document.addEventListener("pointerdown", () => touchPageView("hand"), true);
@@ -4907,7 +5010,16 @@
     const scope = getLogScope();
     if (pick) pick.hidden = lanes.length < 2;
     if (sel && sel.value !== scope) sel.value = scope;
+    // ANOTHER AGENT'S ROWS, ANOTHER PLACE: each view of the log (one agent's, or all) keeps its own, and one not seen yet
+    // opens at its newest line. Without this a short transcript clamped the scroll to its few rows, and coming back to a
+    // long one showed its top.
+    logView = logView || { places: new Map() };
+    const key = scope === "all" ? "" : liveLane || "";
+    const moved = logView.key !== undefined && logView.key !== key;
+    if (moved && $log) logView.places.set(logView.key, logPlaceNow());
     if ($log) $log.querySelectorAll(".row").forEach(scopeRow);
+    logView.key = key;
+    if (moved && $log) goToLogPlace(logView.places.get(key) || null);
     diag.logScope = scope;
   }
   document.getElementById("logscope").addEventListener("change", (e) => {
@@ -4926,6 +5038,10 @@
   const $typein = document.getElementById("typein");
   const $typestate = document.getElementById("typestate");
   const $typesend = document.getElementById("typesend");
+  // A line's ref is this page's own, never 1, 2, 3 again: a reload of this page leaves the shell, and the id the server
+  // knows it by, in place, and the server takes a ref it has seen from it for the same line sent twice. Its answer said
+  // sent, the box emptied, and the line went nowhere.
+  const TYPED_PAGE = Math.random().toString(36).slice(2, 8) + "-";
   let typedRef = 0, typedWaiting = null, typedClear = null, typedTimer = 0, typedHeld = false, typedText = "";
   // How long "Sending…" waits for the server's answer before it says so: the line may have gone or not, and his text
   // stays in the box to send again. A late answer still lands.
@@ -4939,6 +5055,7 @@
       bad_text: "Not sent: that couldn't be read as text.",
       read_only_page: "Not sent: this page only watches.",
       ambiguous_lane: "Not sent: which agent did you mean?",
+      unknown_lane: "Not sent: that agent isn't here.",
     };
     return words[code] || "Not sent.";
   }
@@ -4947,10 +5064,54 @@
     $typestate.textContent = text || "";
     if (text && fadeMs) typedClear = setTimeout(() => { $typestate.textContent = ""; }, fadeMs);
   }
+  // THE ROOM THE OPEN BOX TAKES (--type-h): the page ends above it. From its top edge down to the window's bottom, plus
+  // the same gap above it as below. The `resize` is the page's own word for "measure again": the fleet view, the top
+  // bar and the glass over the view all listen for it, and a shorter page is a resize to them.
+  const TYPE_GAP = 6;
+  let typeRoomPx = 0;
+  function typeRoom(hidden, top, winH) { return hidden ? 0 : Math.max(0, Math.ceil(winH - top) + TYPE_GAP); }
+  function syncTypeRoom() {
+    const px = typeRoom($typebox.hidden, $typebox.getBoundingClientRect().top, window.innerHeight);
+    if (px === typeRoomPx) return;
+    typeRoomPx = px;
+    document.documentElement.style.setProperty("--type-h", px + "px");
+    window.dispatchEvent(new Event("resize"));
+  }
+  window.addEventListener("resize", syncTypeRoom);
+  if (typeof ResizeObserver === "function") new ResizeObserver(syncTypeRoom).observe($typebox);
+  // THE TRANSCRIPT'S END STAYS ITS END when the log gets shorter (the box opening, a keyboard coming up): a scroller
+  // that shrinks keeps its top, so the newest row went under the fold. Only if he was at the end; a place he scrolled
+  // up to is left alone.
+  let logAtEnd = true;
+  const nearEnd = (el) => el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_END_PX;
+  function keepLogEnd() { if (logAtEnd && !$log.hidden) $log.scrollTop = $log.scrollHeight; }
+  $log.addEventListener("scroll", () => { logAtEnd = nearEnd($log); }, { passive: true });
+  if (typeof ResizeObserver === "function") new ResizeObserver(keepLogEnd).observe($log);
   function setTypeOpen(open) {
     $typebox.hidden = !open;
+    syncTypeRoom();
     $typebtn.setAttribute("aria-expanded", open ? "true" : "false");
     if (open) $typein.focus(); else { setTypeState(""); $typebtn.focus(); }
+  }
+  // A LINE HE HAS NOT SENT OUTLIVES THE PAGE (a pushed change reloads it while he types): every letter is kept until the
+  // line goes, and the next page opens the box with it. A send still waiting for its answer keeps its ref too, so
+  // sending it again after the reload is the same send, and the server makes one turn of it. Not for a day-old line: he
+  // is done with that one. Per tab (sessionStorage), so two pages never swap words.
+  const TYPED_KEPT_KEY = "command-bridge.typed", TYPED_KEPT_MS = 12 * 60 * 60 * 1000;
+  function keepTyped() {
+    try {
+      if (!$typein.value) { sessionStorage.removeItem(TYPED_KEPT_KEY); return; }
+      sessionStorage.setItem(TYPED_KEPT_KEY, JSON.stringify({ text: $typein.value, ref: typedWaiting, sent: typedText,
+                                                              at: Date.now() }));
+    } catch (_) {}
+  }
+  function restoreTyped() {
+    let k = null;
+    try { k = JSON.parse(sessionStorage.getItem(TYPED_KEPT_KEY) || "null"); } catch (_) {}
+    if (!k || typeof k.text !== "string" || !k.text || !(Date.now() - k.at < TYPED_KEPT_MS)) return false;
+    $typein.value = k.text;
+    if (typeof k.ref === "string") { typedWaiting = k.ref; typedText = String(k.sent || ""); }
+    return true;
   }
   // THE SEND BUTTON IS HELD WHILE "Sending…": over a slow path the answer was late, his words still sat in the box,
   // and one line went out four times. Released on the answer or when the wait runs out, so his text is never stuck.
@@ -4965,7 +5126,8 @@
     clearTimeout(typedTimer);
     holdTypedSend(false);
     if (msg.type === "typed_ack") {
-      $typein.value = "";
+      if ($typein.value.trim() === typedText) $typein.value = "";   // words he typed while it went are not that line
+      keepTyped();
       // NO "SENT" TOAST: his bubble in the transcript is the confirmation, and the box already names the lane in its
       // colour (JJ: "redundant with the bubble that appeared and the color of the agent"). Only "Sending…" is cleared.
       setTypeState("", 0);
@@ -4980,10 +5142,11 @@
     if (typedHeld) return;
     // SENT AGAIN UNCONFIRMED, THE SAME SEND: the same ref while the line is unchanged and its answer never came, so the
     // server answers it with the first turn if the first did arrive (a dropped path ate the answer, not the line).
-    const ref = typedWaiting !== null && text === typedText ? typedWaiting : String(++typedRef);
+    const ref = typedWaiting !== null && text === typedText ? typedWaiting : TYPED_PAGE + (++typedRef);
     typedText = text;
     if (!SH || !SH.sendTyped || !SH.sendTyped(text, ref)) { setTypeState("Not sent: not connected.", 0); return; }
     typedWaiting = ref;
+    keepTyped();
     holdTypedSend(true);
     setTypeState("Sending…", 0);
     clearTimeout(typedTimer);
@@ -4992,6 +5155,9 @@
       if (typedWaiting === ref) setTypeState("Not confirmed. Send again?", 0);
     }, TYPED_CONFIRM_MS);
   }
+  $typein.addEventListener("input", keepTyped);
+  // Open, but not focused: a phone's keyboard must not jump up by itself.
+  if (restoreTyped()) { $typebox.hidden = false; $typebtn.setAttribute("aria-expanded", "true"); }
   $typebox.addEventListener("submit", (e) => { e.preventDefault(); sendTypedLine(); });
   $typein.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); setTypeOpen(false); } });
   // <<< typing
@@ -7103,7 +7269,9 @@
   diag.glassInsets = glassInsets;
   // What covers the view right now. 0 everywhere off the fleet page, where the stage is still a grid cell.
   function glassParts() {
-    const W = window.innerWidth, H = window.innerHeight, b = document.body;
+    // The view's own bottom, not the window's: an open text box ends it higher (--type-h).
+    const stage = document.getElementById("stage");
+    const W = window.innerWidth, H = stage ? stage.getBoundingClientRect().bottom : window.innerHeight, b = document.body;
     if (!b.classList.contains("fleet") || !b.classList.contains("sharing")) return { head: 0, band: 0, strip: 0, logRight: 0, logBottom: 0 };
     const head = document.getElementById("head");
     const hb = head ? head.getBoundingClientRect().bottom : 0;
@@ -8748,22 +8916,22 @@
       sharing: true, lanes: ["magnus", "atlas"], live: "magnus", default: "magnus",
       states: {}, watching: ["magnus", "atlas"],
       turns: [
-        { id: 1, lane: "magnus", text: "Post [or: It posed] like that and skip [or: escape] number two.",
-          addressed: true, readings: { preview: "Post like that and skip number two.",
-                                       final: "It posed like that and escape number two." } },
-        { id: 2, lane: "magnus", text: "Why is number four necessary?", addressed: true },
-        { id: 3, lane: "magnus", text: "No, let's leave it at [or: it] as that.", addressed: true,
-          readings: { preview: "No, let's leave it at as that.", final: "No, let's leave it as that." } },
+        { id: 1, lane: "magnus", text: "Oars [or: The doors] go under the bench and the lid [or: lead] is loose.",
+          addressed: true, readings: { preview: "Oars go under the bench and the lid is loose.",
+                                       final: "The doors go under the bench and the lead is loose." } },
+        { id: 2, lane: "magnus", text: "How deep is the pond?", addressed: true },
+        { id: 3, lane: "magnus", text: "Tie the rope up [or: rope] round the post.", addressed: true,
+          readings: { preview: "Tie the rope up round the post.", final: "Tie the rope round the post." } },
       ],
     },
     brackets_folded: {
       collapsed: true, lanes: ["magnus", "atlas"], live: "magnus", default: "magnus",
       states: {}, watching: ["magnus", "atlas"],
       turns: [
-        { id: 1, lane: "magnus", text: "Post [or: It posed] like that and skip [or: escape] number two.",
-          addressed: true, readings: { preview: "Post like that and skip number two.",
-                                       final: "It posed like that and escape number two." } },
-        { id: 2, lane: "magnus", text: "Why is number four necessary?", addressed: true },
+        { id: 1, lane: "magnus", text: "Oars [or: The doors] go under the bench and the lid [or: lead] is loose.",
+          addressed: true, readings: { preview: "Oars go under the bench and the lid is loose.",
+                                       final: "The doors go under the bench and the lead is loose." } },
+        { id: 2, lane: "magnus", text: "How deep is the pond?", addressed: true },
       ],
     },
     // TWO SESSIONS ON ONE SERVER (spec 059 FR4): the header's session pill, on `main` with a demo
@@ -9145,7 +9313,9 @@
   // version"): this page reports the signature it runs, now and every minute, and `status.pages` lists
   // each open page with `current`. A mock or spectate page doesn't count, so it doesn't report.
   if (!/[?&](mock|spectate)=/.test(location.search)) {
-    const seen = () => fetch("/page/seen", { method: "POST", headers: { "Content-Type": "application/json" },
+    // with its key, so `status` can tell a page left open over a key change (refused) from one that works
+    const token = new URLSearchParams(location.search).get("token") || "";   // (the page script's own is out of reach here)
+    const seen = () => fetch("/page/seen" + (token ? "?token=" + encodeURIComponent(token) : ""), { method: "POST", headers: { "Content-Type": "application/json" },
                                              body: JSON.stringify({ ui_sig: UI_SIG }) }).catch(() => {});
     seen(); setInterval(seen, 60000);
   }
@@ -9179,7 +9349,12 @@
       es = new EventSource("/events" + (q.length ? "?" + q.join("&") : ""));
     } catch (x) { es = null; return; }
     for (var i = 0; i < handlers.length; i++) es.addEventListener(handlers[i][0], handlers[i][1]);
-    es.onerror = onDown;
+    var feed = es;
+    es.onerror = function () {
+      onDown();
+      // a refused feed is closed for good, and only the page can ask again; one it has moved on from stays closed
+      if (feed.readyState === 2) setTimeout(function () { if (es === feed) open(); }, 3000);
+    };
     es.onopen = onUp;
   }
   open();

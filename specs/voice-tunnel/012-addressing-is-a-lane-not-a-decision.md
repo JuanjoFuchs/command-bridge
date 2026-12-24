@@ -187,8 +187,8 @@ switches a lane.
 
 > **Amended in Command Bridge, 2026-10-28: the last row refuses only a BARE call** (greeting + the token,
 > nothing after). With words after the token the utterance is a sentence, and refusing it delivered it to
-> nobody: the cost the table assumed was "one repeat", and in use it was the sentence. 18 turns were
-> logged `ambiguous`, 9 of them sentences, among them a 54 s reply opening "Hi Roger" (turn 14917; JJ:
+> nobody: the cost the table assumed was "one repeat", and in use it was the sentence, among them a long
+> reply that opened on a name close to the name of a lane (JJ:
 > *"I replied and for some reason it didn't recognize it. Check the turns."*). A sentence now stays on
 > `current`, addressed, and the turn carries `near: [<candidates>]` so that agent can see he may have
 > meant someone else. The switch rule is unchanged: still exact names only.

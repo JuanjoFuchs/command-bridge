@@ -128,11 +128,10 @@ def test_a_held_reply_delivers_in_full_when_its_lane_becomes_live(state, sock):
 
 
 def test_a_held_reply_still_delivers_after_a_barge_in(_his_voice, state, sock):
-    """**THE SPECIFIC REGRESSION THIS FILE EXISTS FOR.** Barge-in clears `undelivered` wholesale,
-    and that is right for the lane he is ON: playing the next clip at a man who just interrupted
-    is the same interruption wearing a different hat. It is wrong for a lane he is NOT on — he has
-    not interrupted an agent he cannot hear, and discarding its speech would be the tool deciding
-    on his behalf that an answer he never received is no longer wanted."""
+    """**THE SPECIFIC REGRESSION THIS FILE EXISTS FOR.** Playing the next clip at a man who just interrupted is the
+    same interruption wearing a different hat, so a barge empties `undelivered`. But nothing he has not heard is lost
+    (rules 1, 2 and 7 of his clip-queue rules): what was there goes on its lane's hold, and another lane's hold stays
+    as it was."""
     state.lanes.switch("claude")
     say(state, "codex here", lane="codex")
 
@@ -147,11 +146,12 @@ def test_a_held_reply_still_delivers_after_a_barge_in(_his_voice, state, sock):
     # same-lane — he is on claude and claude is the one speaking.
     state.speaking_lane = "claude"
     state.user_speaking = True
-    state.undelivered.append({"header": {"type": "audio_header"}, "pcm": b"x", "at": 0.0})
+    state.undelivered.append({"header": {"type": "audio_header", "id": "u"}, "pcm": b"x", "at": 0.0, "lane": "claude"})
     asyncio.run(server._maybe_barge(state, _loud()))
 
     assert state.barges == 1, "the barge must actually have fired, or this proves nothing"
-    assert state.undelivered == [], "and it must still drop the LIVE lane's queue"
+    assert state.undelivered == [], "nothing of it plays at him now"
+    assert [c["header"]["id"] for c in state.lane_held["claude"]] == ["u"], "it waits on its hold instead"
 
     asyncio.run(server._set_lane(state, "codex", why="wake"))
 
@@ -172,8 +172,7 @@ def test_the_barge_in_path_never_DISCARDS_a_lane_hold(state):
     import inspect
     body = inspect.getsource(server._maybe_barge)
 
-    assert "undelivered.clear()" in body, "the live lane's queue is still dropped"
-    for destructive in ("lane_held.clear()", "lane_held.pop(", "lane_held = {}"):
+    for destructive in ("undelivered.clear()", "lane_held.clear()", "lane_held.pop(", "lane_held = {}"):
         assert destructive not in body, (
             f"barge-in must never {destructive} — he interrupted the lane he is ON, "
             f"not an agent he cannot hear"

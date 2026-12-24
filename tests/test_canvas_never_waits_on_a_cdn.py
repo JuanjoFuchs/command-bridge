@@ -59,7 +59,7 @@ def test_every_library_the_page_names_is_in_the_repo():
 
 def test_each_vendored_file_is_upstreams_and_has_its_licence_beside_it():
     manifest = _manifest()
-    assert len(manifest) == 9
+    assert len(manifest) == 10
     for folder, entry in manifest.items():
         assert entry["version"] in folder and entry["license"]
         for name, sha in entry["files"].items():
@@ -110,6 +110,7 @@ def test_every_placeholder_was_filled():
 
 class _Req:
     remote = "127.0.0.1"
+    method = "POST"
     query: dict = {}
 
     def __init__(self, body):

@@ -155,45 +155,23 @@ def test_a_laneless_reply_waits_behind_its_unheard_clip_too(state, sock):
     assert sock.clips()[-1] == first, "the older one goes first"
 
 
-def _stale_on_hold(state, text="old news"):
-    """A clip said long ago with no page: the reconnect flush holds it for the agent's review (his rule)."""
+def test_a_new_reply_waits_behind_clips_however_old_that_are_about_to_play(state, sock):
+    """He is back and hours-old clips are playing to him: the agent's next reply comes after them, not between."""
     import time
-    state.undelivered.append({"header": {"type": "audio_header", "id": "S", "lane": "magnus", "text": text,
-                                         "sample_rate": 22050, "bytes": 2},
-                              "pcm": b"\x00\x00", "at": time.time() - 10_000, "lane": "magnus",
-                              "session": state.session})
-    asyncio.run(server._flush_undelivered(state))
-    assert [c["header"]["id"] for c in state.lane_held["magnus"]][-1] == "S"
-
-
-def test_a_new_reply_does_not_wait_behind_a_stale_clip_held_for_review(state, sock):
-    """Ruling 3: his rule stands, a stale clip never starts
-    unchecked, so gap D waits only behind clips that may play. The reply goes now; the stale one stays for review."""
-    _stale_on_hold(state)
+    for n in (1, 2):
+        state.undelivered.append({"header": {"type": "audio_header", "id": f"S{n}", "lane": "magnus", "text": f"old {n}",
+                                             "sample_rate": 22050, "bytes": 2},
+                                  "pcm": b"\x00\x00", "at": time.time() - 10_000 + n, "lane": "magnus",
+                                  "session": state.session})
+    asyncio.run(server._flush_undelivered(state, orb_on=True))
     out = _say(state, "the news")
-    assert out["delivered"] is True and out.get("reason") is None
-    assert sock.clips()[-1] == out["id"]
-    assert [c["header"]["id"] for c in state.lane_held["magnus"]] == ["S"]
-    assert not state.lane_held["magnus"][0].get("chain"), "never marked to play by a say"
-
-
-def test_a_reply_behind_an_unheard_clip_releases_neither_the_stale_clip_nor_passes_its_turn(state, sock):
-    """Behind a clip that may play, the say's release sends that one, then the reply; the stale one is passed over,
-    unmarked, and still waits for the agent's review."""
-    first = _unheard_on_hold(state, sock)
-    _stale_on_hold(state)
-    out = _say(state, "the second")
     assert out["reason"] == "behind_unheard"
-    assert sock.clips()[-1] == first
-    assert not any(c.get("chain") for c in state.lane_held["magnus"] if c["header"]["id"] == "S")
-    _receipt(state, sock, first)
-    assert sock.clips()[-1] == out["id"], "the reply follows; the stale clip does not start unchecked"
-    assert [c["header"]["id"] for c in state.lane_held["magnus"]] == ["S"]
+    _receipt(state, sock, "S1")
+    _receipt(state, sock, "S2")
+    assert sock.clips() == ["S1", "S2", out["id"]]
 
 
-def test_a_reply_does_not_wait_behind_clips_restored_from_a_stale_file(state, sock, monkeypatch):
-    """The other way a clip is held for review: a held file older than the restart mark is restored unmarked
-    (by ruling). The agent's first reply after it goes now, not behind them."""
+def test_a_reply_waits_behind_clips_restored_from_an_old_file(state, sock, monkeypatch):
     state.lane_held["magnus"] = [_clip("A", 100.0)]
     server._persist_held(state)
     monkeypatch.setattr(server, "_held_stale_s", lambda: -1.0)
@@ -204,8 +182,8 @@ def test_a_reply_does_not_wait_behind_clips_restored_from_a_stale_file(state, so
     fresh.clients.add(sock)
     monkeypatch.setattr(fresh, "reply_held", lambda: False)
     out = asyncio.run(server._speak(fresh, "the news", None, lane="magnus"))
-    assert out["delivered"] is True, "rule 5 waits only behind clips that may play"
-    assert [c["header"]["id"] for c in fresh.lane_held["magnus"]] == ["A"]
+    assert out["reason"] == "behind_unheard"
+    assert sock.clips() == ["A"] and [c["header"]["id"] for c in fresh.lane_held["magnus"]] == [out["id"]]
 
 
 def test_when_nothing_blocks_both_go_now_in_order(state, sock):
@@ -250,6 +228,91 @@ def test_a_disconnected_clip_comes_back_in_said_order_too(state, sock):
     state.lane_held["magnus"] = [b]
     asyncio.run(server._return_overdue(state, now=2.0))
     assert [c["header"]["id"] for c in state.lane_held["magnus"]] == ["A", "B"]
+
+
+# ---- rule 5, a clip its page skipped ---------------------------------------------------------------------------------
+
+def _skipped(state, sock):
+    """magnus says two while he is quiet, so both are with the page; it drops the first with no receipt and plays the
+    second through. Returns their ids and the first one's deadline."""
+    first, second = _say(state, "the first")["id"], _say(state, "the second")["id"]
+    assert sock.clips() == [first, second], "the precondition: the second goes out while the first is on the air"
+    _receipt(state, sock, second)
+    return first, second, state.lane_inflight["magnus"][0]["due"]
+
+
+def test_a_clip_the_page_skipped_never_plays_after_a_newer_one_he_heard(state, sock):
+    first, second, due = _skipped(state, sock)
+    asyncio.run(server._return_overdue(state, now=due + 1))
+    asyncio.run(server._release_live_hold(state, "turn_end"))
+    assert sock.clips() == [first, second], "rule 5: the older clip must not follow the newer one he already heard"
+    asyncio.run(server._return_overdue(state, now=due + 9))
+    told = [p for p in state.lane_played["magnus"] if p["clip"] == first]
+    assert [(p["cut"], p["text"]) for p in told] == [("no_receipt", "the first")], "its agent is told, once, with its text"
+    assert "heard_s" not in told[0], "nobody knows how much he heard: a lost receipt looks the same"
+
+
+def test_a_long_newer_clip_still_playing_when_the_older_ones_deadline_passes_keeps_the_order_too(state, sock):
+    """The older one is back on its hold before the newer one's receipt says he heard that."""
+    first, second = _say(state, "the first")["id"], _say(state, "the second")["id"]
+    asyncio.run(server._return_overdue(state, now=state.lane_inflight["magnus"][0]["due"] + 0.01))
+    assert [c["header"]["id"] for c in state.lane_held["magnus"]] == [first], "the newer one may never play either"
+    _receipt(state, sock, second)
+    asyncio.run(server._release_live_hold(state, "turn_end"))
+    assert sock.clips() == [first, second]
+    assert [p["cut"] for p in state.lane_played["magnus"] if p["clip"] == first] == ["no_receipt"]
+
+
+def test_a_skipped_clip_whose_page_then_dropped_keeps_the_order_too(state, sock):
+    first, second, _due = _skipped(state, sock)
+    asyncio.run(server._drop_client(state, sock))
+    page = _Sock()
+    state.clients.add(page)
+    asyncio.run(server._on_control(state, json.dumps({"type": "hello", "sample_rate": 16000}), page))
+    _sweep_past(state, first)
+    asyncio.run(server._release_live_hold(state, "turn_end"))
+    assert page.clips() == []
+    assert [p["cut"] for p in state.lane_played["magnus"] if p["clip"] == first] == ["no_receipt"]
+
+
+def test_the_queue_goes_on_past_a_skipped_clip(state, sock):
+    first, second, due = _skipped(state, sock)
+    state.lane_held["magnus"] = [{**_clip("C", 9e12), "chain": True}]
+    asyncio.run(server._return_overdue(state, now=due + 1))
+    assert sock.clips() == [first, second, "C"]
+
+
+def test_a_skipped_clip_whose_receipt_was_only_late_is_heard_and_nothing_else(state, sock):
+    first, _second, due = _skipped(state, sock)
+    asyncio.run(server._return_overdue(state, now=due - 1))
+    _receipt(state, sock, first)
+    asyncio.run(server._return_overdue(state, now=due + 1))
+    assert [p.get("cut") for p in state.lane_played["magnus"]] == [None, None]
+
+
+def test_a_receipt_that_lands_after_its_agent_was_told_says_he_heard_it(state, sock):
+    first, _second, due = _skipped(state, sock)
+    asyncio.run(server._return_overdue(state, now=due + 1))
+    _receipt(state, sock, first)
+    last = state.lane_played["magnus"][-1]
+    assert (last["clip"], last["text"], last.get("cut")) == (first, "the first", None)
+
+
+def test_another_agents_clip_is_no_newer_clip_of_this_one(state, sock):
+    """Rule 5 is per agent: he hears AN AGENT'S clips in the order it said them."""
+    first = _say(state, "the first")["id"]
+    state.lane_inflight["atlas"] = [{**_clip("X", 9e12), "sent": True}]
+    _receipt(state, sock, "X")
+    asyncio.run(server._return_overdue(state, now=state.lane_inflight["magnus"][0]["due"] + 1))
+    assert [c["header"]["id"] for c in state.lane_held["magnus"]] == [first]
+
+
+def test_an_unheard_clip_with_nothing_newer_heard_still_comes_back(state, sock):
+    """The second was cut, not heard: the first is still the oldest thing he has not heard, so it waits for him."""
+    first, second = _say(state, "the first")["id"], _say(state, "the second")["id"]
+    _receipt(state, sock, second, cut="barge_in", heard_s=0.4)
+    asyncio.run(server._return_overdue(state, now=state.lane_inflight["magnus"][0]["due"] + 1))
+    assert [c["header"]["id"] for c in state.lane_held["magnus"]] == [first]
 
 
 # ---- gap F, rule 2 (a restart loses no unheard clip; lyra 990d8d7) ---------------------------------------------------
@@ -301,6 +364,64 @@ def test_a_barged_clip_awaiting_its_receipt_takes_its_cut_fate_at_a_restart(stat
     assert not fresh.lane_held.get("magnus"), "not saved for replay"
     told = [p for p in fresh.lane_played.get("magnus", []) if p["clip"] == "A"]
     assert len(told) == 1 and told[0]["cut"] == "barge_in" and told[0]["heard_s"] == 0.0 and told[0]["text"] == "A"
+
+
+def test_a_skipped_clip_does_not_come_back_through_a_restart(state, sock):
+    first, _second, _due = _skipped(state, sock)
+    server._persist_held(state)
+    fresh = _restored_state(state)
+    assert not fresh.lane_held.get("magnus"), "rule 5: he already heard a newer one"
+    told = [p for p in fresh.lane_played["magnus"] if p["clip"] == first]
+    assert [(p["cut"], p["text"]) for p in told] == [("no_receipt", "the first")]
+
+
+def test_a_released_clip_taken_back_before_it_was_sent_survives_a_restart(state, sock):
+    """Released from its hold, it waits for the clip lock behind another clip; a barge takes it back, and the server
+    restarts before its sender has put it on the hold. On no list meanwhile, and its `say` returned long ago."""
+    async def run():
+        state.lane_held["magnus"] = [_clip("A", 100.0)]
+        async with state._clip_lock:
+            flush = asyncio.create_task(server._flush_lane_held(state, "magnus"))
+            while not state.lane_inflight.get("magnus"):
+                await asyncio.sleep(0)
+            await server._return_inflight(state, track="barge")
+            assert not state.lane_inflight and not state.lane_held.get("magnus"), "the precondition: on no list"
+            server._persist_held(state)
+            restored = _restored(state)
+        await flush
+        return restored
+    assert asyncio.run(run()) == [("magnus", "A")]
+    assert sock.clips() == ["A"], "and with no restart it plays, once"
+
+
+def test_a_reply_taken_back_before_it_was_sent_is_not_saved_as_its_say_fails(state, sock):
+    """Its agent is still waiting on that `say`, which fails with the restart: saved too, he would hear it twice."""
+    async def run():
+        async with state._clip_lock:
+            say = asyncio.create_task(server._speak(state, "the first", None, lane="magnus"))
+            while not state.lane_inflight.get("magnus"):
+                await asyncio.sleep(0.001)
+            await server._return_inflight(state, track="barge")
+            server._persist_held(state)
+            restored = _restored(state)
+        await say
+        return restored
+    assert asyncio.run(run()) == []
+
+
+@pytest.mark.parametrize("why", ["disconnect", "in flight"])
+def test_a_clip_never_sent_is_not_told_as_no_receipt(state, why):
+    """He heard a newer one, but this one never left: there was no receipt to wait for, so it goes back on its hold."""
+    a = {**_clip("A", 100.0), "sent": False, "due": 1.0}
+    state.lane_heard_at["magnus"] = 200.0
+    if why == "disconnect":
+        state.barged_inflight["A"] = {"lane": "magnus", "clip": a, "why": why}
+    else:
+        state.lane_inflight["magnus"] = [a]
+    state.talking_now = True                             # so nothing is released meanwhile
+    asyncio.run(server._return_overdue(state, now=2.0))
+    assert [c["header"]["id"] for c in state.lane_held["magnus"]] == ["A"]
+    assert not state.lane_played.get("magnus")
 
 
 def test_with_the_return_fate_a_barged_clip_is_saved_for_its_hold(state, sock, monkeypatch):
@@ -457,7 +578,7 @@ def _block(src, marker):
 
 
 def _page(script):
-    js = ("let playing = true, ctx = {}, streamingClip = null, pendingClip = null; const sent = [];\n"
+    js = ("let playing = true, ctx = {}, streamingClip = null, pendingClip = null, halfClipId = null; const sent = [];\n"
           "const diag = { played: [] }; const ws = { readyState: 1, send: (s) => sent.push(JSON.parse(s)) };\n"
           "const WebSocket = { OPEN: 1 }; function applyOrb() {} function ui() {}\n"
           "const heardIds = new Set();\n" + _block(SHELL, "function rememberHeard(") + "\n" +

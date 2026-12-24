@@ -13,14 +13,18 @@ object Primitives {
     /** The primitive protocol this app speaks. Bump only when an op's meaning changes. */
     const val PROTOCOL = 1
 
-    /** The ops this app can carry out. The server never sends one that is not listed. */
-    val OPS = listOf("audio", "notify", "notify_cancel", "awake", "unread", "paths")
+    /**
+     * The ops this app can carry out. The server never sends one that is not listed. `reply` is no directive: it says a
+     * `notify` may name the agent it is from (`lane`), and he can answer that agent from it.
+     */
+    val OPS = listOf("audio", "notify", "notify_cancel", "awake", "unread", "paths", "reply")
 
     sealed class Directive {
         /** Hold the mic or not, call mode or not, on this output type (null = leave the route). */
         data class Audio(val mic: Boolean, val call: Boolean, val device: Int?) : Directive()
         /** One notification per key; `quiet` peeks without sound, `alert` rings. */
-        data class Notify(val key: String, val quiet: Boolean, val title: String, val text: String) : Directive()
+        data class Notify(val key: String, val quiet: Boolean, val title: String, val text: String,
+                          val lane: String = "") : Directive()
         data class NotifyCancel(val key: String) : Directive()
         /** Keep the screen on while the app is in front. */
         data class Awake(val on: Boolean) : Directive()
@@ -52,7 +56,7 @@ object Primitives {
                 val key = msg.optString("key")
                 if (key.isEmpty()) null
                 else Directive.Notify(key, msg.optString("style") == "quiet",
-                    msg.optString("title"), msg.optString("text"))
+                    msg.optString("title"), msg.optString("text"), msg.optString("lane"))
             }
             "notify_cancel" -> msg.optString("key").takeIf { it.isNotEmpty() }?.let { Directive.NotifyCancel(it) }
             "awake" -> Directive.Awake(msg.optBoolean("on"))
@@ -74,6 +78,9 @@ object Primitives {
      * lane can ever collide with another lane or with any other notification's numeric id.
      */
     const val UNREAD_ID = 5
+    /** An agent's own notification, the same way: no two agents share one, so a reply can't reach the wrong agent. */
+    const val SPOKEN_ID = 6
+    fun spokenTag(lane: String): String = "spoken:$lane"
     fun unreadTag(lane: String): String = "unread:$lane"
 
     /**

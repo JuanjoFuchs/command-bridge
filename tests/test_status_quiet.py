@@ -84,7 +84,8 @@ def test_news_still_moves_it(monkeypatch, tmp_path):
 NEWS = ("active_session", "ambiguous", "capturing", "channel_open", "clients", "code", "consumed_cursor",
         "default_lane", "guest_lanes", "lane", "lane_alerts_pending", "lane_alerts_urgent", "lane_briefs_pending",
         "lane_holds_turns", "lane_idle_fired", "lane_last_played", "lane_say_failed", "lane_states", "lane_waiting",
-        "lane_watch_ids", "lanes", "last_ambiguous", "liaison", "liaisons", "muted", "noise_only", "reply_held",
+        "lane_watch_ids", "lanes", "last_ambiguous", "liaison", "liaisons", "mic_held_by", "muted", "noise_only",
+        "reply_held",
         "session_active", "speech_pending", "teams", "voice_engine", "wake", "wake_phrases",
         "user_speaking", "speech_active", "utterance_open", "last_turn_id",
         # (found on 5f5a5bb: seven more the CLI reads were missed by hand. heard_via rides the watch result; the six
@@ -93,7 +94,7 @@ NEWS = ("active_session", "ambiguous", "capturing", "channel_open", "clients", "
         "heard_via", "watching_lanes", "agent_holds_turns", "watch_open", "session", "purpose",
         # NOT READ BY THE CLI, AND NEWS ALL THE SAME: each changes only when something happens (a turn, a clip, a
         # setting, an engine, an error), so a change is worth one push; none moves on its own (the clock test above).
-        "agent_state", "asr_model", "asr_stall", "barges", "client_mic", "engines_degraded", "errors", "gpu",
+        "agent_state", "asr_final", "asr_model", "asr_stall", "barges", "client_mic", "engines_degraded", "errors", "gpu",
         "gpu_lent_until", "lane_consumed", "lane_held_ids", "lane_read_through", "lane_waiting_split",
         "last_barge_score", "last_end_reason", "last_error", "last_played", "native_clients", "native_route_pick",
         "paths", "pending_turns", "sentence_pause", "server_id", "session_switch", "speech_speed", "tts_backend",

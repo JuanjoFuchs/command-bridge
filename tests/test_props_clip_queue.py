@@ -107,6 +107,7 @@ class ClipQueue(RuleBasedStateMachine):
         self.held_before: set[str] = set()
         self.out_of_order: list = []
         self.known_overtaken: set[str] = set()
+        self.swept: set[str] = set()                           # put back on a hold by the receipt sweep
         self.n = 0
 
     def teardown(self):
@@ -182,9 +183,23 @@ class ClipQueue(RuleBasedStateMachine):
             self.played_upto = len(self._sent_now())          # a barge empties the page's queue behind the clip
         if msg is not None:
             self.receipted.add(cid)
-            if how == "full":
-                self.heard_full.setdefault(cid, self._sent_now().count(cid))
-            self.run(server._on_control(self.state, json.dumps(msg), self.page))
+            played_at = self._sent_now().count(cid)
+
+            async def receipt():
+                # COUNTED WHEN THE SERVER READS THE RECEIPT, not before this step: a task already waiting (a say that
+                # flushes the hold the moment he stops talking) runs first in the same turn of the loop, and can re-send
+                # a copy the receipt sweep put back, while this receipt is still on its way. That is gap B (a receipt
+                # landing after a re-send, as late_receipt_lands models), which no server can avoid; a re-send AFTER
+                # the server has read a full receipt is still rule 3's failure.
+                if how == "full":
+                    now = self._sent_now().count(cid)
+                    if now > played_at and cid in self.swept:     # only a copy the sweep put back
+                        self.known_replay.add(cid)
+                        self.heard_full.setdefault(cid, now)
+                    else:                                         # any other re-send in this turn is rule 3's
+                        self.heard_full.setdefault(cid, played_at)
+                await server._on_control(self.state, json.dumps(msg), self.page)
+            self.run(receipt())
         self._collect()
         self._note_sends(before)
 
@@ -212,11 +227,16 @@ class ClipQueue(RuleBasedStateMachine):
         cid = self.late.pop(0)
         before = len(self._sent_now())
         self.receipted.add(cid)
-        now = self._sent_now().count(cid)
-        if now > self.sent_when_heard[cid]:
-            self.known_replay.add(cid)                         # gap B: re-sent before this receipt landed
-        self.heard_full.setdefault(cid, now)
-        self.run(server._on_control(self.state, json.dumps({"type": "played", "id": cid}), self.page))
+
+        async def receipt():
+            # (counted when the server reads it, as in `page_plays_next`: a task already waiting runs first in this turn
+            # of the loop and can send the clip again while this receipt is still on its way)
+            now = self._sent_now().count(cid)
+            if now > self.sent_when_heard[cid]:
+                self.known_replay.add(cid)                     # gap B: re-sent before this receipt landed
+            self.heard_full.setdefault(cid, now)
+            await server._on_control(self.state, json.dumps({"type": "played", "id": cid}), self.page)
+        self.run(receipt())
         self._collect()
         self._note_sends(before)
 
@@ -232,7 +252,7 @@ class ClipQueue(RuleBasedStateMachine):
     @rule()
     def receipt_sweep(self):
         before = len(self._sent_now())
-        self.run(server._return_overdue(self.state, now=time.time() + 3600))
+        self.swept.update(self.run(server._return_overdue(self.state, now=time.time() + 3600)) or [])
         self._collect()
         self._note_sends(before)
 
@@ -265,6 +285,9 @@ class ClipQueue(RuleBasedStateMachine):
             ids |= {str((c.get("header") or {}).get("id")) for c in clips}
         return ids
 
+    def _told_no_receipt(self) -> set[str]:
+        return {r["clip"] for told in self.state.lane_played.values() for r in told if r.get("cut") == "no_receipt"}
+
     @invariant()
     def rule_7_heard_only_on_a_receipt(self):
         if self.tasks:
@@ -274,6 +297,8 @@ class ClipQueue(RuleBasedStateMachine):
             res = self.results[cid]
             if res.get("queued") is False or cid in self.known_gap:      # dropped with its reason reported
                 continue
+            if cid in self._told_no_receipt():
+                continue                 # he heard a newer one first: not played late, and its agent told (_no_receipt)
             assert cid in stored or cid in self.receipted, (
                 f"rule 7: {cid} left every store with no receipt from the page: counted heard without being heard")
 
@@ -456,6 +481,70 @@ def test_gap_b_a_late_receipt_means_the_server_sends_it_twice():
     rig, cid = _gap_b()
     assert rig.page.clip_sends().count(cid) == 2
     assert not rig.stored(cid), "the late receipt then retires the replay"
+
+
+def test_a_full_receipt_racing_the_flush_after_a_sweep_is_gap_b_not_a_resend():
+    """The suite's falsifying history: say; the sweep puts it back unheard; he talks and a second clip waits; he stops,
+    and the page plays the first copy through. The waiting say flushes the hold (the returned copy, then its own) in
+    the same turn of the loop, just before the server reads the receipt: a re-send before the receipt landed, gap B,
+    which the page absorbs. The model counted the receipt from before the step and read it as rule 3."""
+    m = ClipQueue()
+    try:
+        m.say()
+        m.receipt_sweep()
+        m.he_talks(on=True)
+        m.say()
+        m.he_talks(on=False)
+        cid = m._sent_now()[0]
+        m.page_plays_next(how="full")
+        m.rule_3_never_sent_again_after_a_full_receipt()
+        if m._sent_now().count(cid) > 1:
+            assert cid in m.known_replay, "a re-send before the receipt was read is the known gap B"
+    finally:
+        m.teardown()
+
+
+def test_a_resend_in_the_same_turn_that_the_sweep_did_not_cause_is_still_rule_3():
+    """The gap is narrow: only a copy the receipt sweep put back may race the receipt. A clip sent again in that same
+    turn of the loop for any other reason (a stand-in for a server fault here) is still a send after a full receipt."""
+    m = ClipQueue()
+    try:
+        m.say()
+        m.tick(steps=3)
+        cid = m._sent_now()[0]
+
+        async def wrong_resend():
+            m.page.sent.append(("json", {"type": "audio_header", "id": cid}))
+        m.loop.create_task(wrong_resend())             # ready before the receipt's step runs
+        m.page_plays_next(how="full")
+        with pytest.raises(AssertionError, match="rule 3"):
+            m.rule_3_never_sent_again_after_a_full_receipt()
+        assert cid not in m.known_replay
+    finally:
+        m.teardown()
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_a_clip_overtaken_with_its_receipt_late_is_let_go_only_if_its_agent_is_told(monkeypatch, told):
+    """A history the search found: two replies; the sweep runs; the first plays, its receipt late; the second's lands.
+    The first is not played after the second, and its agent is told `no_receipt`. Untold, it is still rule 7's failure."""
+    if not told:
+        monkeypatch.setattr(server, "_no_receipt", lambda *a: None)
+    m = ClipQueue()
+    try:
+        m.say()
+        m.say()
+        m.receipt_sweep()
+        m.page_plays_next(how="late")
+        m.page_plays_next(how="full")
+        assert m._sent_now()[0] not in m._stored(), "precondition: the server let the first go"
+        if told:
+            m.rule_7_heard_only_on_a_receipt()
+        else:
+            with pytest.raises(AssertionError, match="rule 7"):
+                m.rule_7_heard_only_on_a_receipt()
+    finally:
+        m.teardown()
 
 
 def _gap_c():

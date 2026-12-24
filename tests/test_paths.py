@@ -17,6 +17,17 @@ import pytest
 from command_bridge import config
 
 
+def _inside(path: str, folder: str) -> bool:
+    """Is `path` the folder or under it, compared folder by folder? A string prefix reads a sibling
+    (`…/w313h/sessions` beside `…/w313`) as inside, and misses a real path inside when the two spell
+    the drive or a folder in another case (Windows)."""
+    p, f = (os.path.normcase(os.path.abspath(x)) for x in (path, folder))
+    try:
+        return os.path.commonpath([p, f]) == f
+    except ValueError:          # two drives: never inside
+        return False
+
+
 @pytest.fixture
 def installed(monkeypatch):
     """Pretend this is an installed package rather than a checkout."""
@@ -46,12 +57,35 @@ def test_a_checkout_keeps_its_state_local(checkout):
 
 def test_an_installed_package_never_writes_next_to_its_own_code(installed):
     """THE regression. site-packages is not a data directory."""
+    _never_inside_the_package()
+
+
+def _never_inside_the_package():
     for path in (config.session_dir(), config.models_dir(), config.env_file_path()):
-        assert not path.startswith(config.ROOT), (
+        assert not _inside(path, config.ROOT), (
             f"{path} is inside the package directory; an upgrade would delete it and a "
             f"read-only install would refuse to write it"
         )
         assert "command-bridge" in path, f"{path} should be namespaced to this tool"
+
+
+def test_inside_is_judged_folder_by_folder(tmp_path):
+    root = tmp_path / "w313"
+    assert not _inside(str(tmp_path / "w313h" / "sessions"), str(root)), "a sibling with the same prefix is outside"
+    assert _inside(str(root / "sessions"), str(root)) and _inside(str(root), str(root))
+    if os.name == "nt":
+        assert _inside(str(root / "sessions").upper(), str(root)), "Windows paths are not case-sensitive"
+
+
+def test_a_data_folder_beside_the_package_is_not_inside_it(installed, monkeypatch, tmp_path):
+    """The regression check itself, on a sibling whose name starts with the package folder's: it is
+    outside, and the old string prefix failed it as inside."""
+    monkeypatch.setattr(config, "ROOT", str(tmp_path / "w313"))
+    beside = tmp_path / "w313h" / "command-bridge"
+    monkeypatch.setattr(config, "session_dir", lambda: str(beside / "sessions"))
+    monkeypatch.setattr(config, "models_dir", lambda: str(beside / "models"))
+    monkeypatch.setattr(config, "env_file_path", lambda: str(beside / ".env"))
+    _never_inside_the_package()
 
 
 def test_installed_paths_are_under_one_user_directory(installed):
@@ -93,15 +127,15 @@ def test_macos_uses_application_support_and_ignores_xdg(installed, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", "/tmp/xdg-data")
 
     assert "Library/Application Support/command-bridge" in config.session_dir()
-    assert not config.session_dir().startswith("/tmp/xdg-data")
+    assert not _inside(config.session_dir(), "/tmp/xdg-data")
 
 
 @pytest.mark.skipif(os.name == "nt" or sys.platform == "darwin", reason="XDG is a Linux/BSD convention")
 def test_xdg_variables_are_honoured(installed, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", "/tmp/xdg-data")
     monkeypatch.setenv("XDG_CONFIG_HOME", "/tmp/xdg-config")
-    assert config.session_dir().startswith("/tmp/xdg-data")
-    assert config.env_file_path().startswith("/tmp/xdg-config")
+    assert _inside(config.session_dir(), "/tmp/xdg-data")
+    assert _inside(config.env_file_path(), "/tmp/xdg-config")
 
 
 def test_pyproject_marks_a_checkout(monkeypatch, tmp_path):

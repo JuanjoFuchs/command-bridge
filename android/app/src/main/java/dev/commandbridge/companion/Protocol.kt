@@ -1,5 +1,6 @@
 package dev.commandbridge.companion
 
+import org.json.JSONObject
 import java.net.URI
 import kotlin.math.sqrt
 
@@ -36,18 +37,33 @@ object Protocol {
 
     const val DEVICE_HEADER = "X-CB-Device"
 
-    /** `base` is the https tunnel, `lan` the home-Wi-Fi address (spec 034); at least one is set. */
-    data class PairLink(val base: String?, val lan: String?, val code: String) {
+    /**
+     * The hello the service sends on every connect. `instance` is the service's own id, the same on every socket it
+     * opens: the server closes this service's older socket when it comes back on a new one after a dropped path, and
+     * never the app's WebView page or a laptop tab, which send their own. `native` is spec 044's primitives list.
+     */
+    fun hello(instance: String, native: JSONObject): JSONObject =
+        JSONObject().put("type", "hello").put("sample_rate", SAMPLE_RATE)
+            .put("streams", true).put("instance", instance)
+            .put("mic", JSONObject().put("device", "android-companion").put("echoCancellation", true))
+            .put("native", native)
+
+    /**
+     * `base` is the https tunnel, `lan` the home-Wi-Fi address (spec 034) with `pin`, its certificate's SHA-256;
+     * at least one of the two is set.
+     */
+    data class PairLink(val base: String?, val lan: String?, val code: String, val pin: String? = null) {
         /** Where the one-time code is traded: the LAN when the link has one (it works with the tunnel down). */
         val exchangeBase: String get() = lan ?: base!!
     }
 
     /**
-     * `commandbridge://pair?base=<https origin>&lan=<http://private-ip:port>&code=<code>` → where to
-     * exchange and the one-time code. A `base` must be https: the code and the key it buys never cross
-     * the internet in clear text. A `lan` must be http to a PRIVATE IPv4 address with a port: the only
-     * clear text the app ever sends, and only on his own network (spec 034 FR4/FR6). A link is the one
-     * input an attacker could hand him, so anything else is refused.
+     * `commandbridge://pair?base=<https origin>&lan=<https://private-ip:port>&pin=<sha256>&code=<code>` → where
+     * to exchange and the one-time code. A `base` must be https: the code and the key it buys never cross
+     * the internet in clear text. A `lan` must be https to a PRIVATE IPv4 address with a port, and comes with the
+     * pin of the certificate it answers with: the app sends nothing in clear text, and trusts the home listener by
+     * its pin, never by its address ([Net]). A link is the one input an attacker could hand him, so anything else
+     * is refused.
      */
     fun parsePairLink(link: String): PairLink? {
         val uri = try { URI(link.trim()) } catch (e: Exception) { return null }
@@ -58,8 +74,10 @@ object Protocol {
         if (code.isEmpty()) return null
         val base = param("base")?.let { httpsOrigin(it) ?: return null }
         val lan = param("lan")?.let { lanOrigin(it) ?: return null }
+        val pin = param("pin")
+        if (lan != null && !Net.validPin(pin)) return null
         if (base == null && lan == null) return null
-        return PairLink(base, lan, code)
+        return PairLink(base, lan, code, if (lan != null) pin else null)
     }
 
     /** `https://host[:port]` and nothing else: every path but the home Wi-Fi (spec 049 FR4). */
@@ -98,13 +116,13 @@ object Protocol {
         companion object { const val MAX_MS = 20_000L }       // the server waits 15 s; a little more for the prompt
     }
 
-    /** `http://<RFC 1918 IPv4>:<port>` and nothing else (spec 034 FR6). */
+    /** `https://<RFC 1918 IPv4>:<port>` and nothing else: the home listener, trusted by its pin ([Net]). */
     fun lanOrigin(s: String): String? {
         val b = try { URI(s.trim()) } catch (e: Exception) { return null }
-        if (b.scheme?.lowercase() != "http") return null
+        if (b.scheme?.lowercase() != "https") return null
         val host = b.host ?: return null
         if (b.port <= 0 || !isPrivateV4(host)) return null
-        return "http://$host:${b.port}"
+        return "https://$host:${b.port}"
     }
 
     /** RFC 1918 only, as a dotted-quad literal (no names: a name could resolve anywhere). */

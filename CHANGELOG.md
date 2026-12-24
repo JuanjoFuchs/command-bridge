@@ -1,5 +1,93 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **What waited while the orb was off plays when it comes back on.** Every clip held for the agent in front plays
+  right away, oldest first, one after another. A clip older than two minutes used to wait for its agent to check it. Now the
+  agent is reminded while you are away, so it can edit or drop what went old before you are back.
+  `COMMAND_BRIDGE_CLIP_STALE_S` is gone.
+- **Every result says what time it is, and each turn of his says when he spoke (spec 073).** `now` is on every
+  command's result, so an agent can tell how long its work took. A spoken turn carries `spoken`: when he began, for how
+  long, and how long ago he stopped. `at` stays the time the turn was logged, a few seconds after his last word.
+- **`watch` prints plain lines (spec 072).** One line per turn, brief, alert and clip, then every other field by
+  name, because printing marks them all read. A script that parses the result now passes `--json`, which prints the
+  same one JSON line as before. A `--background` watch opens its output with `watch running …`.
+
+### Fixed
+
+- **An animated frame can load a library from `/vendor/` on the home Wi-Fi**, as it already could elsewhere.
+- **The server answers only to its own names.** An address `command-bridge status` lists works as before, and a tunnel
+  you start later is found on its first request. **When you upgrade:** a tunnel the server can't detect (cloudflared, a
+  reverse proxy, a domain of your own) or a `.local` name needs `COMMAND_BRIDGE_PUBLIC_URL` set to its address. Until
+  then it gets a 403 that says so. No restart is needed.
+- **From another device, every route asks for the token or a paired phone.** What answers without one holds
+  nothing of yours: the bare pages and their signatures, `/health`, the pages' libraries under `/vendor/`, and pairing,
+  whose one-time code is its key. On the home Wi-Fi only `/vendor/` and pairing do. Open the page once with its
+  `?token=` address, and that browser keeps a cookie until the server restarts, on the home Wi-Fi too. On the computer the server runs on, nothing changes.
+- **Reading a folder's git state fetches nothing.**
+- **The server's request log names no key.** An address is written with the values known to be harmless, such as the
+  session and the lane; any other value reads `…`. Under systemd the line `serve` starts with leaves the key out too:
+  `command-bridge status` gives the whole address, as `url`.
+- **`status` and `doctor` say who your phone's address lets in.** `reach` is `tailnet` when Tailscale says it serves that
+  address with no funnel, `public` for a funnel or a public tunnel, and `unknown`, to be treated as public, when it can't
+  be told. Every address used to be called public.
+- **A frame's button hands a tap's value only to a script, run by an interpreter such as `python`, `node` or `bash`.**
+  `frame check` and the app it builds hold this rule. An app keeps the code it was built with: after an upgrade, build
+  each one again with `frame ship --replace`.
+- **`capturing` in `status` goes off when the last microphone does, and `mic_held_by` says whose is on.** Each connected
+  page or app answers for itself, and its answer leaves with it. `mic_held_by` lists the kind of each one with its
+  microphone on, and `seconds_since_audio` says how long ago the last audio arrived.
+- **A page sends no audio while the conversation is closed, muted or not**, also when it was closed from another device.
+  `frames_refused_closed` in `status` counts any that a client still sends; the server drops them unread.
+- **When one device drops off, a sentence you are saying into another one stays whole.** It used to be cut there and logged
+  as two turns, and the session's recording started again from nothing.
+- **Each session's recording holds what was said in it.** After a switch the audio went on into the file of the session
+  you had left.
+- **A page left open while the server's key changed says so.** It tells you to open it again and stops retrying, where it
+  used to say "still retrying" for ever. `status` lists it as `refused`, no longer as an open page.
+- **A frame can name its script by its full path on Linux and macOS.** Only a bare name or a Windows path was taken.
+- **Switching to an agent while another one is talking plays what it had waiting, also with your microphone muted.**
+  With the mute on, the waiting clip stayed in the queue until you unmuted. With nobody talking at that moment it played.
+- **After a switch to another session, what you say is logged there.** Every turn went to the session of the first one,
+  until the server restarted, so an agent waiting in the new session heard nothing. With one session nothing changes.
+- **A reply said after you interrupt no longer plays ahead of an older one that was still waiting to be sent.** The newer
+  reply waits behind it, and both play in the order they were said.
+- **A new reply no longer jumps an older clip that is about to play.** For a moment after leaving the queue the older
+  clip was counted nowhere, so a reply ready just then played first. If sending it hangs, it goes back in the queue
+  after a few seconds and the rest carries on.
+- **The fleet board no longer takes a word of a quoted text for a command.** A word from a commit message or a quoted prompt
+  could show there as if it were a program. Where the quotes of a command are unclear, the rest of it is not counted. The
+  first word of a prompt given to `claude` or `codex` without quotes shows only if it is also one of their own commands,
+  such as `update`. A few rare ways to write a PowerShell setting can still show a word.
+- **An agent knows which of its clips you had heard when you answered.** What `watch` hands it says, for every clip, that
+  you heard it to the end and when, or that you have not yet; and each thing you say names the last clip that had ended
+  when you began. A clip that ended while the agent waited used to be told one result late, after your answer to it, so
+  the agent could ask you the same thing twice.
+- **When the page loses its connection in the middle of a reply, you hear that reply whole, once, and in its turn.** The
+  page plays what it has. If the connection cut the reply in half, it comes again from the start, before the agent's next
+  one. A reply the page already has is not played a second time, and your voice still stops the one that is playing.
+- **A reply you have moved past does not come back late.** When the page never confirmed a clip and you have since heard a
+  newer one from the same agent, the older one is not played after it. Its agent is told, and can say it again if it
+  still matters.
+- **A noise that stops a reply for a moment no longer brings it back out of order, or twice.**
+- **A restart never plays you half a reply as if it were all of it.** One still being made when the server goes down is
+  not kept. Its agent is told so and can say it again; it used to hear that the server was gone.
+- **An error at the top of the page can be read.** It hangs below the top bar as a card, over whatever is under it, in
+  every view and at phone width. It used to lie behind the other parts of the page.
+- **A restart with the colony tab open no longer hangs.** The colony's event stream never ended by itself, so the old
+  server stayed up until systemd killed it, 90 seconds later. A stop now ends that stream and the phone's waiting
+  request, and waits a few seconds at most for any other.
+- **The canvas opens on the newest of two frames saved together.** Changed files are taken in oldest first. Linux
+  lists a folder in no fixed order, so the older frame could be stamped last and be the one he landed on.
+- **The home Wi-Fi is https now, with a certificate the phone app learns when you pair it (app 0.9.7).** No address is
+  built into the app, so it works at whatever address your computer gets. **When you upgrade:** `serve --lan` needs the
+  `lan` extra (`pip install "command-bridge[lan]"`) and refuses without it. The app from 0.4.0 (0.9.3) speaks only plain
+  http at home, so build and install the new one, then pair it again. A tunnel needs no change.
+- **His words no longer wait for a reply to finish rendering.** The cue that marks the start of transcription waited
+  for the clip lock, which a streamed reply holds to its last sentence. A cue for a moment now plays then or not at all.
+
 ## 0.4.0
 
 Everything built since 0.3.0, grouped by what you notice. The entries after this summary give the

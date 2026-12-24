@@ -161,7 +161,7 @@ def _added_now(path: str) -> set[str] | None:
         tracked = gitruns.run(["git", "-C", d, "ls-files", "--error-unmatch", "--", path],
                               capture_output=True, timeout=10).returncode == 0
         if tracked:
-            r = gitruns.run(["git", "-C", d, "diff", "HEAD", "--no-color", "--no-ext-diff", "-U0", "--", path],
+            r = gitruns.run(["git", "-C", d, "diff", "HEAD", "--no-color", "-U0", "--", path],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
             if r.returncode != 0:
                 return None

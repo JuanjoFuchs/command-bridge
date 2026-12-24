@@ -17,7 +17,15 @@ class PrimitivesTest {
         assertEquals("0.8.0", h.getString("app"))
         val ops = (0 until h.getJSONArray("ops").length()).map { h.getJSONArray("ops").getString(it) }
         // Spec 047 `unread`, spec 049 `paths`: an older server never sends either.
-        assertEquals(listOf("audio", "notify", "notify_cancel", "awake", "unread", "paths"), ops)
+        assertEquals(listOf("audio", "notify", "notify_cancel", "awake", "unread", "paths", "reply"), ops)
+    }
+
+    @Test fun aNotificationNamesItsAgentOnlyWhenTheServerSays() {
+        assertEquals(Primitives.Directive.Notify("speak:vela", false, "Vela", "done", "vela"), Primitives.parse(
+            j("""{"type":"native","op":"notify","key":"speak:vela","style":"alert","title":"Vela","text":"done","lane":"vela"}""")))
+        assertEquals("", (Primitives.parse(j("""{"type":"native","op":"notify","key":"speak","title":"Vela","text":"done"}"""))
+            as Primitives.Directive.Notify).lane)
+        assertTrue(Primitives.spokenTag("vela") != Primitives.spokenTag("magnus"))
     }
 
     @Test fun anUnreadCountParses() {                                       // spec 047 AC3
@@ -37,12 +45,14 @@ class PrimitivesTest {
     }
 
     @Test fun thePathsDirectiveKeepsOnlyValidPaths() {                      // spec 049 AC3
+        val pin = "ab".repeat(32)
         val d = Primitives.parse(j("""{"type":"native","op":"paths","paths":[
             {"kind":"tailscale","url":"https://pc.tail1.ts.net"},
-            {"kind":"lan","url":"http://192.168.1.42:8765"},
+            {"kind":"lan","url":"https://192.168.1.42:8765","pin":"$pin"},
             {"kind":"ngrok","url":"http://evil.example"},
-            {"kind":"lan","url":"http://8.8.8.8:8765"}]}""")) as Primitives.Directive.PathsUpdate
-        assertEquals(listOf(AppPath("lan", "http://192.168.1.42:8765"), AppPath("tailscale", "https://pc.tail1.ts.net")),
+            {"kind":"lan","url":"http://192.168.1.42:8765"},
+            {"kind":"lan","url":"https://8.8.8.8:8765","pin":"$pin"}]}""")) as Primitives.Directive.PathsUpdate
+        assertEquals(listOf(AppPath("lan", "https://192.168.1.42:8765", pin), AppPath("tailscale", "https://pc.tail1.ts.net")),
             d.paths)
     }
 

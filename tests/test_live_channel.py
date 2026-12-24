@@ -176,3 +176,40 @@ def test_a_new_version_reuses_the_iframe_and_only_a_new_page_reloads_it():
 
 def test_the_page_listens_for_the_channel_once():
     assert CANVAS.count("liveMessage(e, ") == 1
+
+
+_RESEND = r"""
+let rect = { width: 0, height: 0 };
+const view = { getBoundingClientRect: () => rect };
+const sent = [];
+const mk = (name) => ({ _live: { data: {}, version: 1 }, dataset: {},
+                        contentWindow: { postMessage: (m) => sent.push([name, m.viewport]) } });
+const fa = mk("a"), fb = mk("b"), plain = { dataset: {}, contentWindow: { postMessage: () => sent.push(["plain"]) } };
+const document = { querySelectorAll: () => [fa, fb, plain] };
+"""
+
+
+@needs_node
+def test_a_live_frame_loaded_while_the_canvas_was_hidden_hears_the_real_viewport_when_it_opens():
+    """A frame that loads with the canvas hidden is told 0x0; told nothing more, it keeps its declared size and draws
+    at a fifth on a phone. Opening the canvas (the #view ResizeObserver) resends the real viewport."""
+    out = _node(_RESEND + _fn("liveSend") + "\n" + _fn("liveResend") + r"""
+liveSend(fa); liveSend(fb);                        // loaded hidden: told 0x0
+rect = { width: 412, height: 820 }; liveResend();  // the canvas opens
+const opened = sent.slice(2);
+liveResend();                                      // nothing changed: no second resend
+const again = sent.length - 2 - opened.length;
+rect = { width: 1280, height: 860 }; liveResend(); // the viewport changes
+process.stdout.write(JSON.stringify({ first: sent.slice(0, 2), opened, again, changed: sent.slice(-2) }));
+""")
+    assert out["first"] == [["a", {"width": 0, "height": 0}], ["b", {"width": 0, "height": 0}]]
+    assert out["opened"] == [["a", {"width": 412, "height": 820}], ["b", {"width": 412, "height": 820}]], \
+        "each live frame hears the real viewport; a frame with no channel is left alone"
+    assert out["again"] == 0, "the same viewport is not sent twice"
+    assert out["changed"] == [["a", {"width": 1280, "height": 860}], ["b", {"width": 1280, "height": 860}]]
+
+
+def test_opening_the_canvas_resends_the_viewport_to_live_frames():
+    start = CANVAS.index("new ResizeObserver(() => {\n    if (!portReady()) repackUnseen();")
+    assert "liveResend()" in CANVAS[start:CANVAS.index("}).observe(view);", start)], \
+        "the #view observer (canvas shown or resized) must resend the viewport to live frames"

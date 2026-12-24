@@ -276,7 +276,10 @@ def digest(lanes: list, inputs: dict, tracker: alerts_mod.Tracker, asks: list[di
         counts = {k: (before.get(k) or 0) + 1 for k in carried}
         new_prev[lead] = counts
         # (a pair's first digest, n = 1, and every renag_n-th after it: 1, 3, 5... at the default 2)
-        wake = any((n - 1) % max(1, th["renag_n"]) == 0 for n in counts.values())
+        # ONE WAKE PER REASON: with the heartbeat on, it carries an idle lane, so this flag alone wakes
+        # nobody here.
+        wake = any((n - 1) % max(1, th["renag_n"]) == 0 for (_ln, f), n in counts.items()
+                   if not (f == "idle_with_work" and th.get("heartbeat")))
         flagged = [r for r in mine if r["flags"]]
         bits = [_say(r) for r in flagged]
         if top and orphans:
@@ -301,4 +304,4 @@ def thresholds() -> dict:
     """The digest's thresholds from config: 058's idle, blocked and stall limits, and 068's own two."""
     return {"idle_s": config.liaison_idle_s(), "blocked_s": config.liaison_blocked_s(),
             "stall_s": config.liaison_stall_s(), "unasked_s": config.fleet_unasked_s(),
-            "renag_n": config.fleet_renag_n()}
+            "renag_n": config.fleet_renag_n(), "heartbeat": config.heartbeat_s() > 0}

@@ -75,6 +75,6 @@ def test_a_bare_loop_stop_leaves_it_behind(clean_subscribers):
     # collector on whatever thread runs it later. That is how this test hung the next module's test_anim_highlight
     # one full run in two, before a stream's end stopped taking canvas._lock (test_stream_end_never_takes_the_lock).
     from tests.aio_loop import _cancel_all
-    loop.run_until_complete(_cancel_all())
+    loop.run_until_complete(_cancel_all(asyncio.all_tasks(loop)))
     loop.close()
     assert canvas.subscriber_count() == clean_subscribers

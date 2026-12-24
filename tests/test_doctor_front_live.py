@@ -11,7 +11,7 @@ Calls `_exposure_check` directly: no doctor run, no model, no network (both prob
 """
 import pytest
 
-from command_bridge import cli
+from command_bridge import cli, paths
 
 TS = "https://box.tail1234.ts.net"
 REAL_RESOLVES = cli._front_resolves
@@ -25,6 +25,7 @@ def asserted(monkeypatch, tmp_sessions):
     monkeypatch.setenv("COMMAND_BRIDGE_TOKEN", "chosen")
     cli.write_runtime("main", "127.0.0.1", 8765, "chosen")
     monkeypatch.setattr(cli, "_live_server_on", lambda c: c[0])
+    monkeypatch.setattr(paths, "front_audience", lambda url, port: "public")      # (who it lets in: test_reach_audience)
 
 
 def _probes(monkeypatch, *, resolves, answers):
@@ -147,16 +148,16 @@ def test_a_ts_net_front_the_system_cannot_resolve_but_tailscale_can_is_up(assert
     resolver read a live front as DOWN: the mirror of the morning's false up."""
     pinned = []
     monkeypatch.setattr(cli, "_front_resolves", lambda url: False)          # the system resolver fails
-    monkeypatch.setattr(cli, "_tailscale_ips", lambda host: ["100.64.0.7"])
+    monkeypatch.setattr(cli, "_tailscale_ips", lambda host: ["192.0.2.7"])
     monkeypatch.setattr(cli, "_pinned_health", lambda host, ip, port: pinned.append((host, ip, port)) or True)
     exposure, front = _lines()
     assert front is not None and front["status"] == "info", "up, not a false down"
     assert exposure["detail"].startswith(cli.PUBLIC_EXPOSURE_PREFIX)
-    assert pinned == [("box.tail1234.ts.net", "100.64.0.7", 443)], "probed at the tailnet IP, under its real name"
+    assert pinned == [("box.tail1234.ts.net", "192.0.2.7", 443)], "probed at the tailnet IP, under its real name"
 
 
 def test_a_ts_net_front_tailscale_knows_but_that_does_not_answer_is_down_on_health(asserted, monkeypatch):
-    monkeypatch.setattr(cli, "_tailscale_ips", lambda host: ["100.64.0.7"])
+    monkeypatch.setattr(cli, "_tailscale_ips", lambda host: ["192.0.2.7"])
     monkeypatch.setattr(cli, "_pinned_health", lambda host, ip, port: False)
     _, front = _lines()
     assert front is not None and front["status"] == "degraded" and "/health" in front["detail"]
@@ -174,7 +175,7 @@ def test_another_front_never_asks_tailscale(monkeypatch, tmp_sessions):
     cli.write_runtime("main", "127.0.0.1", 8765, "t")
     monkeypatch.setattr(cli, "_live_server_on", lambda c: c[0])
     asked = []
-    monkeypatch.setattr(cli, "_tailscale_ips", lambda host: asked.append(host) or ["1.2.3.4"])
+    monkeypatch.setattr(cli, "_tailscale_ips", lambda host: asked.append(host) or ["192.0.2.44"])
     _probes(monkeypatch, resolves=True, answers=True)
     cli._exposure_checks()
     assert asked == []
@@ -184,12 +185,12 @@ def test_tailscale_status_is_read_for_self_and_peers(monkeypatch):
     import json as _json
     import shutil as _shutil
     import subprocess as _sp
-    status = {"Self": {"DNSName": "box.tail1234.ts.net.", "TailscaleIPs": ["100.64.0.7", "fd7a::7"]},
-              "Peer": {"k": {"DNSName": "phone.tail1234.ts.net.", "TailscaleIPs": ["100.64.0.9"]}}}
+    status = {"Self": {"DNSName": "box.tail1234.ts.net.", "TailscaleIPs": ["192.0.2.7", "fd7a::7"]},
+              "Peer": {"k": {"DNSName": "phone.tail1234.ts.net.", "TailscaleIPs": ["192.0.2.9"]}}}
     monkeypatch.setattr(_shutil, "which", lambda name: "tailscale")
     monkeypatch.setattr(_sp, "run", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": _json.dumps(status)})())
-    assert REAL_TAILSCALE_IPS("box.tail1234.ts.net") == ["100.64.0.7", "fd7a::7"]
-    assert REAL_TAILSCALE_IPS("PHONE.tail1234.ts.net") == ["100.64.0.9"]
+    assert REAL_TAILSCALE_IPS("box.tail1234.ts.net") == ["192.0.2.7", "fd7a::7"]
+    assert REAL_TAILSCALE_IPS("PHONE.tail1234.ts.net") == ["192.0.2.9"]
     assert REAL_TAILSCALE_IPS("other.tail1234.ts.net") == []
     monkeypatch.setattr(_shutil, "which", lambda name: None)
     assert REAL_TAILSCALE_IPS("box.tail1234.ts.net") is None

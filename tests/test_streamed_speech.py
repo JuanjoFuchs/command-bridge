@@ -148,8 +148,8 @@ def test_a_stream_handed_back_while_waiting_for_the_lock_is_parked_whole_and_nev
     async def _run():
         await state._clip_lock.acquire()
         task = asyncio.create_task(server.handle_say(_Req(state, {"text": "Queued behind.", "lane": "magnus"})))
-        for _ in range(200):
-            await asyncio.sleep(0)
+        for _ in range(1000):
+            await asyncio.sleep(0.005)   # real time: it renders on another thread
             if state.lane_inflight.get("magnus"):
                 break
         else:
@@ -168,10 +168,144 @@ def test_a_stream_handed_back_while_waiting_for_the_lock_is_parked_whole_and_nev
     assert not state.lane_held.get("magnus")
 
 
+def _in_the_gap(state, monkeypatch, during):
+    """Flush one held clip, and run `during()` where the flush first awaits: the clip is off its hold, not yet sent."""
+    say(state, "magnus", "The older one.")
+    asyncio.run(server._return_inflight(state, keep_playing=False))
+    [older] = [c["header"]["id"] for c in state.lane_held["magnus"]]
+    state.sock.frames.clear()
+    real, ran = server._set_agent_state, []
+
+    async def paused(st, value, lane):
+        if value == "speaking" and not ran:
+            ran.append(True)
+            await during()
+        await real(st, value, lane)
+
+    monkeypatch.setattr(server, "_set_agent_state", paused)
+    asyncio.run(server._flush_lane_held(state, "magnus"))
+    assert ran, "precondition: the flush reached its first await"
+    return older
+
+
+def _headers(state):
+    return [p["text"] for k, p in _audio_frames(state.sock) if k == "json" and p["type"] == "audio_header"]
+
+
+def test_a_clip_off_its_hold_is_on_the_air_before_the_flush_awaits_anything(state, monkeypatch):
+    """Mutation: put it in flight after the agent state and the cue, and this goes red."""
+    seen = []
+
+    async def during():
+        seen.append((server._on_air(state), await server._flush_lane_held(state, "magnus")))
+
+    _in_the_gap(state, monkeypatch, during)
+    assert seen == [(True, 0)] and _headers(state) == ["The older one."]
+
+
+def test_a_reply_ready_while_a_held_clip_is_going_out_waits_behind_it(state, monkeypatch):
+    """It took the clip lock first: it played ahead of the older clip, which waited for its whole render. Mutation: let
+    `behind` read only the hold, and this goes red."""
+    async def during():
+        await server._speak(state, "The newer one.", None, lane="magnus")
+
+    older = _in_the_gap(state, monkeypatch, during)
+    assert _headers(state) == ["The older one."]
+    asyncio.run(server._on_control(state, json.dumps({"type": "played", "id": older}), state.sock))
+    assert _headers(state) == ["The older one.", "The newer one."], "and the first one's receipt sends it"
+
+
+def test_a_barge_while_a_held_clip_is_going_out_puts_it_back_unsent(state, monkeypatch):
+    """Mutation: put it in flight after the agent state, and the barge finds nothing to hand back."""
+    state.talking = False
+    monkeypatch.setattr(state, "reply_held", lambda: state.talking)
+
+    async def during():
+        state.talking = True
+        await server._return_inflight(state)
+
+    older = _in_the_gap(state, monkeypatch, during)
+    assert _headers(state) == [] and [c["header"]["id"] for c in state.lane_held["magnus"]] == [older]
+
+
+@pytest.mark.parametrize("newer", [True, False])
+@pytest.mark.parametrize("muted", [False, True])
+def test_a_held_clip_whose_send_hangs_never_silences_the_lane(state, monkeypatch, newer, muted):
+    """Its send never gets as far as the page. Past its deadline it goes back, both play in order, and the send that
+    wakes late adds nothing. Mutation: give a released clip no deadline, and nothing is ever heard again."""
+    say(state, "magnus", "The older one.")
+    asyncio.run(server._return_inflight(state, keep_playing=False))
+    state.lane_held["magnus"][0].pop("due", None)       # as a clip held from the start, never sent before
+    state.sock.frames.clear()
+    real, hung = server._set_agent_state, []
+
+    async def _run():
+        wake = asyncio.Event()
+
+        async def hangs_once(st, value, lane):
+            if value == "speaking" and not hung:
+                hung.append(True)
+                await wake.wait()
+            await real(st, value, lane)
+
+        monkeypatch.setattr(server, "_set_agent_state", hangs_once)
+        stuck = asyncio.create_task(server._flush_lane_held(state, "magnus"))
+        while not hung:
+            await asyncio.sleep(0)
+        [clip] = state.lane_inflight["magnus"]
+        if newer:
+            await server._speak(state, "The newer one.", None, lane="magnus")
+        state.muted = muted                             # his microphone: it holds no clip that was on its way
+        await server._return_overdue(state, now=clip["due"] - 1)
+        assert _headers(state) == [], "inside its deadline the older one keeps its place"
+        await server._return_overdue(state, now=clip["due"] + 1)
+        assert _headers(state) == ["The older one."]
+        await server._on_control(state, json.dumps({"type": "played", "id": clip["header"]["id"]}), state.sock)
+        wake.set()
+        await stuck
+
+    asyncio.run(asyncio.wait_for(_run(), 20))
+    assert _headers(state) == ["The older one.", "The newer one."][:1 + newer] and not state.lane_held.get("magnus")
+
+
+def test_a_clip_put_back_by_a_barge_is_not_overdue_the_moment_it_goes_out_again(state, monkeypatch):
+    """It still carries the deadline of its first play. Mutation: keep that one, and the sweep takes it back at once."""
+    say(state, "magnus", "The older one.")
+    asyncio.run(server._return_inflight(state, keep_playing=False))
+    state.lane_held["magnus"][0]["due"] = 1.0
+    real, seen = server._set_agent_state, []
+
+    async def swept(st, value, lane):
+        if value == "speaking" and not seen:
+            seen.append(await server._return_overdue(st))
+        await real(st, value, lane)
+
+    monkeypatch.setattr(server, "_set_agent_state", swept)
+    asyncio.run(server._flush_lane_held(state, "magnus"))
+    assert seen == [[]]
+
+
+def test_a_send_that_has_started_is_not_taken_back_for_being_slow(state, monkeypatch):
+    """A long clip on a slow phone link outlasts the time it had to start. Mutation: leave that deadline on, and the
+    sweep puts back a clip that is on its way, to go out twice."""
+    say(state, "magnus", "The older one.")
+    asyncio.run(server._return_inflight(state, keep_playing=False))
+    state.sock.frames.clear()
+    real, swept = state.sock.send_bytes, []
+
+    async def slow(data):
+        swept.append(await server._return_overdue(state, now=server.time.time() + 3600))
+        await real(data)
+
+    monkeypatch.setattr(state.sock, "send_bytes", slow)
+    asyncio.run(server._flush_lane_held(state, "magnus"))
+    assert swept == [[]] and _headers(state) == ["The older one."]
+
+
 def test_an_off_lane_reply_is_held_whole_and_never_streamed(state):
     out = say(state, "kepler")
     assert out["held_off_lane"] is True
-    assert state.stream_calls == [], "a reply he will not hear now gains nothing from streaming"
+    assert _audio_frames(state.sock) == [], "nothing of it goes out while he is on another lane"
     held = state.lane_held["kepler"][-1]
     assert held["pcm"] == b"".join(PIECES)
     assert not held["header"].get("streamed")

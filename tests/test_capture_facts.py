@@ -116,7 +116,7 @@ def test_a_flush_with_nothing_open_does_not_mark_the_next_clean_turn(state, monk
 
 
 def test_the_facts_describe_the_slice_the_voiceprint_scored_and_the_whole_turn_beside_it(state, monkeypatch, stamps):
-    """With COMMAND_BRIDGE_VOICEPRINT_MAX_S set, embed scores only the middle window, so facts of the
+    """With COMMAND_BRIDGE_VOICEPRINT_MAX_S set, embed scores only one window, so facts of the
     whole turn could call a clean scored slice degraded, or the other way round."""
     monkeypatch.setenv("COMMAND_BRIDGE_VOICEPRINT_MAX_S", "2")
     t = np.arange(RATE * 2) / RATE
@@ -133,7 +133,7 @@ def test_embed_scores_the_same_slice_the_facts_describe(monkeypatch):
     monkeypatch.setenv("COMMAND_BRIDGE_VOICEPRINT_MAX_S", "2")
     x = np.arange(RATE * 6, dtype=np.float32)
     s = voiceprint.scored_slice(x)
-    assert s.size == RATE * 2 and s[0] == RATE * 2, "the middle 2 s"
+    assert s.size == RATE * 2 and s[0] == RATE * 4, "the loudest 2 s: a rising ramp's end"
     monkeypatch.setenv("COMMAND_BRIDGE_VOICEPRINT_MAX_S", "0")
     assert voiceprint.scored_slice(x).size == x.size
 

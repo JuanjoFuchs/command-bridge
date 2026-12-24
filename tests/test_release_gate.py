@@ -9,6 +9,8 @@ PyPI has no unpublish. That makes this the one gate in the project where "we wil
 an acceptable control, so it is asserted here rather than trusted to a convention.
 """
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -95,3 +97,47 @@ def test_the_windows_bundle_takes_the_files_our_page_and_its_engines_open(workfl
 def test_the_windows_bundle_is_made_to_speak_with_each_voice_it_holds(workflow):
     said = next(str(s["run"]) for s in workflow["jobs"]["build-windows-bundle"]["steps"] if "bundle_smoke.py" in str(s.get("run")))
     assert "--speak kokoro" in said and "--speak piper" in said
+
+
+def test_only_the_publishing_job_may_ask_for_the_publishing_identity(workflow):
+    """`id-token: write` is what PyPI trusts. No other job has it, nor the whole workflow, nor by `write-all`."""
+    may = {name for name, job in workflow["jobs"].items()
+           if job.get("permissions") == "write-all" or (job.get("permissions") or {}).get("id-token") == "write"}
+    assert may == set(_publishing_jobs(workflow)) == {"publish"}
+    assert workflow["permissions"] == {"contents": "read"}, "what a job that names no permissions of its own gets"
+
+
+def _step(workflow, job, has):
+    (step,) = [s for s in workflow["jobs"][job]["steps"] if has in str(s.get("run"))]
+    return step
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the two steps run on ubuntu, with its sha256sum")
+@pytest.mark.parametrize("change, passes", [
+    (None, True), ("replaced", False), ("added", False), ("missing", False), ("no sums", False)])
+def test_what_is_published_is_what_was_built(workflow, tmp_path, change, passes):
+    """The workflow's own two steps: the sums written by the build, then checked on what the publishing job was handed."""
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    for name in ("a-1.0.tar.gz", "a-1.0-py3-none-any.whl"):
+        (dist / name).write_bytes(name.encode())
+    out = tmp_path / "out"
+
+    def sh(step, **env):
+        return subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, capture_output=True, text=True,
+                              env={"PATH": os.environ["PATH"], **env}).returncode
+    assert sh(_step(workflow, "build-packages", "sha256sum"), GITHUB_OUTPUT=str(out)) == 0
+    assert workflow["jobs"]["build-packages"]["outputs"]["sums"] == "${{ steps.sums.outputs.sums }}"
+    first, *sums, last = out.read_text(encoding="utf-8").splitlines()
+    assert first == f"sums<<{last}" and len(sums) == 2
+    if change == "replaced":
+        (dist / "a-1.0.tar.gz").write_bytes(b"other")
+    elif change == "added":
+        (dist / "b-1.0.tar.gz").write_bytes(b"other")
+    elif change == "missing":
+        (dist / "a-1.0.tar.gz").unlink()
+    check = _step(workflow, "publish", "sha256sum")
+    assert check["env"]["SUMS"] == "${{ needs.build-packages.outputs.sums }}"
+    assert (sh(check, SUMS="" if change == "no sums" else "\n".join(sums)) == 0) is passes
+    steps = [str(s.get("run") or s.get("uses")) for s in workflow["jobs"]["publish"]["steps"]]
+    assert steps.index(check["run"]) < next(i for i, s in enumerate(steps) if "gh-action-pypi-publish" in s)

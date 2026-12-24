@@ -1,9 +1,9 @@
-"""His voiceprint learns only from turns that stayed his (procyon's speech-drops read, vela 2026-11-18 14:46).
+"""His voiceprint learns only from turns that stayed his.
 
 `_emit` enrolled a turn's embedding into his gallery as soon as the wake gate said yes, and the wake gate's yes
-includes the conversation WINDOW. The stranger veto (a654de2, 11-06: a window turn at or below 0.20 ends) runs
-after, so every vetoed turn had already been learned as him: 17 since 11-06, 12 into the phone profile (other voices
-on the speakerphone, room sound). Same for a clip the echo guard drops (an agent's own voice) and a guest's turn.
+includes the conversation WINDOW. The stranger veto (a window turn at or below 0.20 ends) runs after, so every vetoed
+turn had already been learned as him, somebody else in the room among them. Same for a clip the echo guard drops (an
+agent's own voice) and a guest's turn.
 
 Now enrolment waits for the turn's final verdict: addressed, not echo, not a guest, and not a stranger's score.
 Drives the real `_emit`; the recognizer, the embedder and the gallery's matcher are stood in for, as in
@@ -54,11 +54,11 @@ def test_his_wake_phrase_turn_is_learned(state, monkeypatch, learned):
 
 
 def test_a_window_turn_vetoed_as_a_stranger_is_not_learned(state, monkeypatch, learned):
-    """The 11-17 20:05 case: other voices on the speakerphone inside his conversation window, scoring 0.04."""
+    """Somebody else in the room speaks inside his conversation window and scores low."""
     state.voice_profile = "phone"
     _speak(state, monkeypatch, "hey magnus are you there", 0.8, 0.0, 2.0)
     learned.clear()
-    _speak(state, monkeypatch, "it is a colour", 0.04, 3.0, 5.0)
+    _speak(state, monkeypatch, "the left gate is open", 0.1, 3.0, 5.0)
     assert learned == [], "a turn the voiceprint vetoed was learned as him"
 
 
@@ -161,6 +161,23 @@ def test_a_print_younger_than_profile_min_still_bootstraps(state, monkeypatch, l
     state.voice_profile = "phone"
     _wake_turn(state, monkeypatch, np.ones(192, dtype=np.float32))
     assert learned == [(config.owner_name(), "phone")]
+
+
+def test_a_window_turn_is_not_vetoed_while_his_print_is_younger_than_profile_min(state, monkeypatch, learned):
+    """A young profile, under profile_min samples, so match_profile matched nobody (None, 0.0). That 0.0
+    was passed on as a real score, and every window turn of his was vetoed `not-owner:0.00` until the tenth sample.
+    With no print to score against there is no stranger evidence: the window turn stays his and keeps teaching."""
+    young = np.ones(192, dtype=np.float32).tolist()
+    voiceprint._save({"speakers": {config.owner_name(): {"profiles": {"phone": {"centroid": young, "count": 6}}}}})
+    state.voice_profile = "phone"
+    _wake_turn(state, monkeypatch, np.ones(192, dtype=np.float32))
+    learned.clear()
+    state.recognizer.transcribe = lambda _samples: "stir the rice slowly now"
+
+    async def go():
+        await server._emit(state, (np.zeros(16000, dtype=np.float32), 3.0, 5.0), asyncio.get_running_loop())
+    asyncio.run(go())
+    assert learned == [(config.owner_name(), "phone")], "his window turn was vetoed as a stranger with no print to judge by"
 
 
 def test_an_unscored_turn_learns_nothing():

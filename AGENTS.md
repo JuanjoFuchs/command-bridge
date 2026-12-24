@@ -61,18 +61,20 @@ judgment in the agent is what makes the assistant *yours* rather than a generic 
 | What an agent/lane actually RAN (flags and all), or a lane's turns after a compaction | Run `command-bridge audit` / `command-bridge turns --lane <l>` | Read from disk, no server needed. `turns` needs `--lane` on a multi-lane session |
 | Verifying a UI or canvas change — what a point selector hits, or how the page looks | Run `command-bridge inspect <selector>`, then `command-bridge shot` | inspect first (~50 tokens vs ~1500). OPEN the PNG — an unviewed shot verifies nothing |
 | Why did it SAY that — a mispronounced term, version number or dotted identifier | Run `command-bridge pronounce "<text>"` | The exact string the engine gets; server-free. For a clip already spoken: `timing`'s `normalized` |
+| Drawing a frame somebody will see on a phone — will it be refused as too small, too tall or too faint? | Run `python scripts/phone_fit.py <frame file>` | Before it is shown: the server's own verdict at 360x740, light and dark; exit 1 = refused. Needs Playwright |
 | A canvas lane folder out of step with its `index.json` — orphans, dangling or duplicate ids | Run `command-bridge canvas-doctor` | Zero findings = consistent; `--fix` repairs. No server needed |
 | Speaker identity — who the voiceprint gallery knows, learning or forgetting a voice | Run `command-bridge voiceprint` | Additive only: a match can grant attention, never withhold it |
 | A codebase-wide RENAME, codemod, or structural search — "find every call missing X", moving a symbol | `ast-grep run -p '<pattern>' -l python`; Conventions #9 | A wrong pattern matches ZERO and reads as clean — check the hit count, `--debug-query=ast` |
+| After a change to `shell.html` or `index.html` | `pytest -m page_script` | Every test that runs pieces of the page under node, each with its own stand-in for the rest. One that lacks a name the page now uses fails with all of them listed (tests/page_standin.py) |
 | Type-checking after any Python edit | `pyright` (1.1.410) | Run it on the files you touched before trusting a change |
 
 ## Testing in layers
 
-The full suite is over 6,000 tests (`pytest tests --collect-only -q | tail -1` gives today's count) and takes 30 to 45 minutes at below-normal priority, so it isn't the working loop: the tests run in layers.
+The full suite is over 6,000 tests (`pytest tests --collect-only -q | tail -1` gives today's count) and takes minutes of every core, so it isn't the working loop: the tests run in layers.
 
-1. **While working:** only the tests touching what you changed (`pytest tests/test_x.py`), with a time limit.
+1. **While working:** only the tests touching what you changed, `python scripts/suite.py --out <folder> tests/test_x.py`: it counts what was skipped apart from what passed.
 2. **A page change:** add its harness from `ai-docs/reference/page-harnesses.md`, or `scripts/tnitab.py` for the colony tab, on an isolated server.
-3. **Once, before deploying to the live server:** the full suite, in the background at below-normal priority.
+3. **Once, before deploying to the live server:** the full suite, `python scripts/suite.py --out <folder>`, in the background. It stops when the running server can hear somebody (muted is quiet); the same command goes on where it stopped. Read `not_proven` before you call it green: those files ran nothing, for the reason beside each.
 
 ## Conventions
 
@@ -112,6 +114,10 @@ The full suite is over 6,000 tests (`pytest tests --collect-only -q | tail -1` g
     freely — but never publish on your own judgment, not even a finished, tested slice. *Why:* the
     repo is public and JJ decides what the world sees and when; an unprompted push can expose
     work-in-progress or ship a decision he has not made yet.
+11. **Real personal data never goes in tests or fixtures.** A tax ID, an account number, a phone
+    number, an address: a test gets a made-up value of the same shape, never the real one, not even
+    in a file that only runs locally. Real values live only in the owner's private notes. *Why:* a
+    value committed once stays in the history.
 
 ## Layout
 

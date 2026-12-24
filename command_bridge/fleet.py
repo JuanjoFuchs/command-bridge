@@ -35,7 +35,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import config, gitruns, loopcost
+from . import config, declared, gitruns, loopcost
 
 # File-touching tools -> the action they represent. Everything else (Bash, Glob, Grep, Task, ...)
 # is counted separately, not as a file touch.
@@ -228,6 +228,15 @@ def _result_len(content) -> int:
 _SUBCOMMAND_TOOLS = {"git", "command-bridge", "herdr", "gh", "az", "npm", "pip", "uv", "docker",
                      "kubectl", "wacli", "jira", "mcporter", "agent-mail", "obsidian", "claude",
                      "codex", "winget", "choco", "ngrok", "tailscale", "cargo", "go", "dotnet"}
+# (the tools that take a prompt as a bare word: `claude -p fix`. Only a real subcommand of theirs is one; the list is TNI's)
+_PROMPTED = {
+    "claude": set((
+        "accept-program agents attach auth auto-mode config doctor gateway import install kill logs mcp "
+        "plugin plugins purge remote-control respawn rm setup-token stop ultrareview update upgrade ").split()),
+    "codex": set((
+        "agents app app-server apply archive cloud completion debug delete doctor e exec exec-server features "
+        "fork login logout mcp mcp-server plugin queue remote-control resume review sandbox unarchive update ").split()),
+}
 # Plain utilities are how an agent LOOKS at things, not a command it runs; charting every `cat` and
 # `ls` would bury the tools that matter under the noise of inspection.
 _TRIVIAL = {"cd", "echo", "sleep", "set-location", "write-host", "write-output", "cat", "ls", "dir",
@@ -244,22 +253,38 @@ _CMDNAME = re.compile(r"^[a-z0-9][a-z0-9._+-]*$")
 _ENVSET = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=\S*$")
 
 
-def normalize_command(line: str) -> list[tuple[str, str | None]]:
+_SCRIPT = re.compile(r"\.(py|ps1|js|sh)$", re.I)
+
+
+def normalize_command(line: str, cwd: str | None = None) -> list[tuple[str, str | None]]:
     """A shell command line -> the (command, subcommand) pairs it invokes, noise dropped.
 
     Chained segments (`&&`, `||`, `;`, newlines) each count; an inline code body (`python -c "…"`,
-    a heredoc, `pwsh -Command …`) is cut off first, since its `;` and newlines are code, not command
-    boundaries. An interpreter running a script is charted as the SCRIPT (`fleet.py register`), and
-    `python -c` as `python` / `-c (inline)`. A subcommand is only kept for tools that have them."""
+    `pwsh -Command …`) is cut off first, since its `;` and newlines are code, not command boundaries; a
+    heredoc's text is taken out and what follows it read (`_past_texts`). A function the line defines is no command. An interpreter running a script is charted as the SCRIPT (`fleet.py register`), and
+    `python -c` as `python` / `-c (inline)`. A subcommand is only kept for tools that have them.
+
+    A SCRIPT'S SUBCOMMAND is only the word right after it, and only a verb the script declares (declared.py) or a
+    script the tools table names: any other word there is left out of the command boxes.
+    The script is found from `cwd`, the folder the call ran in, through a `cd` earlier on the line, as the gatherer
+    finds it; with no folder a relative script declares nothing."""
     out: list[tuple[str, str | None]] = []
+    line = _past_texts(line)
+    defined = _own_functions(line)
     inline = bool(re.search(r"\b(python3?|py)\s+-c\s", line))
     head_part = re.split(r"\s-c\s|<<|\s-Command\s", line, maxsplit=1)[0]
+    folder = cwd
     for seg in re.split(r"&&|\|\||;|\n|\|", head_part):
         toks = [t for t in seg.replace('"', " ").replace("'", " ").split() if t not in ("&",)]
         while toks and (_ENVSET.match(toks[0]) or toks[0].startswith("$env:")):
             toks.pop(0)
         if not toks:
             continue
+        if toks[0].lower() in _CD:
+            to = next((t for t in toks[1:] if not t.startswith("-")), None)
+            folder = (to if os.path.isabs(to) else os.path.join(folder, to) if folder else None) if to else folder
+            continue
+        typed = toks[0] if _SCRIPT.search(toks[0]) else None     # a script run by its own name
         head = os.path.basename(toks[0].replace("\\", "/")).lower()
         for suf in (".exe", ".cmd", ".bat"):
             if head.endswith(suf):
@@ -271,6 +296,7 @@ def normalize_command(line: str) -> list[tuple[str, str | None]]:
             if script:
                 head = os.path.basename(script.replace("\\", "/")).lower()
                 rest = rest[rest.index(script) + 1:]
+                typed = script
             elif inline and head in ("python", "python3", "py"):
                 out.append((head, "-c (inline)"))
                 continue
@@ -281,15 +307,18 @@ def normalize_command(line: str) -> list[tuple[str, str | None]]:
         stem = re.sub(r"\.(py|ps1|js|sh)$", "", head, flags=re.I)
         if stem != head and stem in _SUBCOMMAND_TOOLS:
             head = stem
-        if head in _KEYWORDS or head in _TRIVIAL or not _CMDNAME.match(head):
+        if head in _KEYWORDS or head in _TRIVIAL or head in defined or not _CMDNAME.match(head):
             continue
         sub = None
-        if head in _SUBCOMMAND_TOOLS or re.search(r"\.(py|ps1|js|sh)$", head):
+        if head in _SUBCOMMAND_TOOLS:
             for t in rest:
                 if t.startswith(("-", "$")) or any(ch in t for ch in "/\\:>&=") or not _CMDNAME.match(t.lower()):
                     continue
-                sub = t.lower()
+                sub = t.lower() if head not in _PROMPTED or t.lower() in _PROMPTED[head] else None
                 break
+        elif _SCRIPT.search(head) and typed and rest:
+            # only the word right after the script, never a flag's value, and only a verb it declares
+            sub = rest[0] if declared.declares(typed, rest[0], folder) else None
         out.append((head, sub))
     return out
 
@@ -323,7 +352,7 @@ def strip_quoted(line: str) -> str:
     """A command line with its quoted text removed, as the gatherer reads it (TNI spec 005, the second intended
     difference, FR7): quoted text goes before the split, a quoted path with no separator in it stays (spaces closed
     up, since it can be the program itself), a quote left open cuts the rest, an escaped separator is text.
-    Used only by the stage-2 comparison (`spec005=True`); the board's own parser still splits inside quotes."""
+    Used only by the stage-2 comparison (`spec005=True`); the board's own parser drops quoted text in `_past_texts`."""
     def one(m: re.Match) -> str:
         inner, at = m.group(0)[1:-1], m.start()
         # only a word of its own: a path glued to an assignment (`$v='C:\...\folder'`) is a value, not a program
@@ -445,9 +474,9 @@ def _ingest_line(line: str, st: dict, since_utc: dt.datetime, spec005: bool = Fa
                         rec["t"] = max(rec["t"], ts.timestamp())
             # Each command/subcommand it ran, for the fleet's command boxes (JJ), with the
             # tokens IN (the invocation's text) now and the tokens OUT (its result) when that lands.
-            pairs = normalize_command(cmd)
+            pairs = normalize_command(cmd, cwd)
             if spec005:
-                kept = normalize_command(strip_quoted(resolve_called(cmd)))
+                kept = normalize_command(strip_quoted(resolve_called(cmd)), cwd)
                 if kept != pairs:
                     st.setdefault("spec005", {"copies": 0, "quoted": 0})["quoted"] += 1
                 pairs = kept
@@ -546,6 +575,172 @@ def _subst_end(cmd: str, i: int) -> int:
                 return j
         j += 1
     return len(cmd)
+
+
+def _sure_text(q: str, inner: str) -> bool:
+    """A quoted text both bash and PowerShell end at the same place, as `sureText` in TNI's src/server/shell.ts has it."""
+    if q == "'":
+        return not re.search(r"[‘’‚‛]", inner)
+    if re.search(r"[“”„]|[\\`]\Z|<<", inner) or inner.count("`") % 2:
+        return False
+    opens = re.search(r"\$[({]", inner)
+    if (opens or "`" in inner) and re.search(r"['\\#]|\bcase\b", inner):
+        return False
+    if not opens:
+        return True
+    stack = []
+    for i, c in enumerate(inner):
+        if c == "`" or (stack and c in ")}" and stack.pop() != c):
+            return False
+        if c in "({" and (stack or inner[max(i - 1, 0):i] == "$"):
+            stack.append(")" if c == "(" else "}")
+    return not stack
+
+
+def _runs_path(before: str, inner: str) -> bool:
+    """Whether a quoted path where a command begins is the program it runs, as `runsPath` there has it."""
+    lead = before.rstrip(" \t")
+    given = re.search(r"[\"']", inner) or re.search(r"\s(/[ck]|sudo)\Z", " " + lead[-8:], re.I)
+    if re.search(r"(^|[^&])&\Z", lead[-2:]) or (not given and lead and lead[-1] not in ";|&\n({=,+"):
+        return True
+    return _full_path(inner, False)
+
+
+def _full_path(inner: str, called) -> bool:
+    """A path written whole or from `./`, as `fullPath` there has it."""
+    whole = re.match(r"(?:[A-Za-z]:|~|\.{1,2}|\$[\w{}:]+)?[\\/]", inner, re.A)
+    return bool(whole and not re.search(r"[;|&\n]", inner) and (called or not re.search(r"[\s\"'][^\\/]*\Z", inner)))
+
+
+# (what stands in front of a command's program, a wrapper, and what may follow a text in a program's place: as there)
+_IN_FRONT = re.compile(r"""(?:[\s&!]+|\\\r?\n|(?:do|then|else|elif|if|while|until|coproc)(?=\s)|\$\w+[ \t]*=[ \t]*(?=[A-Za-z&])|[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*(?=\s))*""", re.A)
+_WRAPPER = re.compile(r"(?:\S*[\\/])?(?:time|timeout|nice|nohup|setsid|sudo|env|cmd)(?:\.exe)?", re.I)
+_FIRST_WORD = re.compile(r"""(?:"([^"]*[\\/][^"]*)"|'([^']*[\\/][^']*)'|([^\s"'`(){}]+))(?=\s)""")
+_VALUE_OF, _WORD_NEXT, _SET_NEXT = re.compile(r"\s*\$\w+\s*=", re.A), re.compile(r"[ \t]*[\w\"'\\/]", re.A), re.compile(r"[ \t]*=")
+_IN_SETTING = re.compile(r"(?:^|\s)(?:\$\{?(?:\w+:)?)?[A-Za-z_]\w*(?:\[[^\]\s]*\]|\})?\+?=\S*\Z", re.A)    # (`X=`, and PowerShell's `$env:X=`)
+_COMMAND_ENDS = re.compile(r"(?:[ \t]|\\\r?\n)*(?:\Z|[;|\r\n)]|&(?!>))")
+
+
+_SHELL_GIVEN = re.compile(r"(?:^|[\s\\/])(?:ba)?sh(?:\.exe)?[ \t]+-[a-z]*c[ \t]+\Z")
+
+
+def _is_argument(front: str, before: str, inner: str) -> bool:
+    """Whether a text is an argument, as `isArgument` there: its command begins with a program that is read, and no wrapper."""
+    if before and not re.search(r"[\s;|&({]\Z", before):
+        return True
+    if _SHELL_GIVEN.search(before):              # (its commands, behind a wrapper too)
+        return True
+    front = front[:400]
+    first = _FIRST_WORD.match(front[_IN_FRONT.match(front).end():])
+    if not first or (re.search(r"(?:^|[\\/])py(?:thon[\d.]*)?(?:\.exe)?\Z", first.group(3) or "", re.I) and re.search(r"\s-m[ \t]*\Z", before)):
+        return False
+    return not _WRAPPER.fullmatch(next(g for g in first.groups() if g is not None)) or bool(
+        re.search(r"[\\/]", inner) and re.search(r"\s(-C|--chdir)[ \t]*\Z", before))
+
+
+_MESSAGE = re.compile(r"""\"\$\(cat <<(-?)[ \t]*(["']?)(\w+)\2[ \t]*\r?\n""", re.A)
+
+
+def _past_message(line: str, i: int) -> int:
+    """The index past a message typed as `"$(cat <<'EOF' … EOF )"` at `i`, as `pastMessage` there; 0 if none."""
+    m = _MESSAGE.match(line, i)
+    end = m and re.search(r"(?:\A|\n)" + ("\t*" if m.group(1) else "") + m.group(3) + r"\r?\n", line[m.end():])
+    close = m and end and re.match(r"\s*\)\"", line[m.end() + end.end():])
+    return m.end() + end.end() + close.end() if m and end and close else 0
+
+
+def _past_texts(line: str) -> str:
+    """The line with each heredoc's text out, so what runs after it is read, as the gatherer reads it (TNI `pastTexts`):
+    `cat > a.py <<'EOF'`, the text, then `python a.py` counted no a.py. A text ends only at a line that is its marker and
+    nothing else (tabs before it for `<<-` alone); one that ends nowhere leaves the line cut at its `<<`.
+    AND THE LINE IS READ ONLY AS FAR AS ITS QUOTES ARE SURE. The split below reads inside quotes, so `git commit -m "x;
+    private words"` counted `private`. Rather than know every form of quoting, this fails closed: the line is cut at the
+    first quote, comment or escape that bash and PowerShell could read apart, or that never closes. A quoted text is one
+    `-`, no command and no subcommand (`claude -p "one"`); a path, a script's name and a `cd`'s folder stay."""
+    out, i, pending, front, around = "", 0, [], "", []
+
+    def put(text: str) -> None:                   # (`front`: the command being read, its first characters alone)
+        nonlocal out, front
+        out += text
+        front += text if len(front) < 400 else ""
+    while i < len(line):
+        before = line[max(i - 200, 0):i]          # (what stands just before it: a long line is read in one pass)
+        c, last, after = line[i], line[i - 1] if i else "\n", line[i + 1:i + 2]
+        if c == '"' and (past := _past_message(line, i)):
+            put('"-"')
+            i = past
+        elif c in "'\"":
+            j = line.find(c, i + 1)
+            inner = line[i + 1:j]
+            here = last == "@" and re.fullmatch(r"[ \t]*\r?\n([\s\S]*\n)?", inner) and line[j + 1:j + 2] == "@"
+            if j < 0 or last == "$" or (last == "@" and not here) or not _sure_text(c, inner):
+                return out
+            if last.strip() and _IN_SETTING.search(front):          # (part of a setting's value, whatever it is joined to: `X=$HOME"/my notes/a.py"`)
+                put('""')
+                i = j + 1
+                continue
+            if re.search(r"[\s;|&]", inner) and not _is_argument(front, before[-40:], inner) and not _full_path(inner, re.search(r"(^|[^&])&[ \t]*\Z", before)):
+                if not _COMMAND_ENDS.match(line, j + 1):
+                    return out
+                put('"-"')
+                i = j + 1
+                continue
+            follows = _WORD_NEXT if _VALUE_OF.match(front) else _SET_NEXT if re.match(r"[\s&]*\$", front) else None
+            if follows and follows.match(line, j + 1):
+                return out
+            word = not re.search(r"\s", inner) and (_SCRIPT.search(inner) or re.search(r"(^|[\s;&|])(cd|pushd|sl|set-location)\s+\Z", before[-40:], re.I))
+            if re.search(r"[;|&\n]", inner) or not (word or (re.search(r"[\\/]", inner) and _runs_path(before, inner))):
+                put('""' if out[-1:].strip() else '"-"')
+            else:
+                put('"' + re.sub(r"[\s\"']", "_", inner) + '"')
+            i = j + 1
+        elif c == "#" and re.match(r"[\s;&|()]", last):
+            end = line.find("\n", i)
+            i = len(line) if end < 0 else end
+        elif (c == "#" and last in "{}<>,=`" and line[max(i - 2, 0):i - 1] != "$") or (c in "\\`" and after and after in "\"'`#") \
+                or c in "“”„‘’‚‛" or (c == "(" and last == "=" and re.search(r"(^|[\s;&|])\w+\+?=\Z", before[-80:], re.A)):
+            return out
+        elif c in "\\`" and after and after in ";&|":
+            put("  ")
+            i += 2
+        elif after == "\n" and (c == "\\" or (c == "`" and last in " \t")):
+            put("  ")
+            i += 2
+        elif line.startswith("<<<", i):
+            put("<<<")
+            i += 3
+        elif c == "<" and (m := _HEREDOC.match(line, i)):
+            pending.append((next(g for g in m.groups() if g is not None), m.group(0).startswith("<<-"), len(out)))
+            put(" ")
+            i = m.end()
+        elif c == "\n" and pending:
+            at = i + 1
+            for delim, dash, cut in pending:
+                while True:
+                    if at >= len(line):
+                        return out[:cut] + "<<"
+                    end = line.find("\n", at)
+                    end = len(line) if end < 0 else end
+                    row, at = line[at:end].removesuffix("\r"), end + 1
+                    if (row.lstrip("\t") if dash else row) == delim:
+                        break
+            pending, out, front, i = [], out + "\n", "", at
+        else:
+            put(c)
+            i += 1
+            if c in "({":                         # (a bracket opens a command of its own; the one around it goes on after)
+                around.append(front)
+                front = ""
+            elif c in ")}":
+                front = around.pop() + c if around else c
+            elif c in ";|&\n":
+                front = ""
+    return out[: pending[0][2]] + "<<" if pending else out
+
+
+def _own_functions(line: str) -> set[str]:
+    """The shell functions a line defines, by name: no program, as the gatherer has it (TNI `ownFunctions`)."""
+    return {m.lower() for m in re.findall(r"(?:^|[\s;&|{(])([A-Za-z_][\w.-]*)[ \t]*\([ \t]*\)\s*[{(]", line)}
 
 
 def _parse_shell(cmd: str) -> list[list[list[str]]]:
@@ -2198,7 +2393,7 @@ def cached_board(hours: int = 24, ttl: float = 1.0, wait: bool = True, period_s:
 
 
 def board_markdown(result: dict, top: int = 3) -> str:
-    """The board as a compact table — what `command-bridge fleet --markdown` prints."""
+    """The board as a compact table, in Markdown (no command prints it: `fleet` has no Markdown flag)."""
     out = ["# Agent Fleet — objective activity", "",
            f"*From the session logs + git. No self-reporting. "
            f"Last {result['window_hours']}h · {result['generated'][:16].replace('T', ' ')}*", "",

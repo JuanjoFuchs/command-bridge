@@ -34,8 +34,10 @@ writes. So an action runs only if all four hold:
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -512,6 +514,99 @@ with focus inside the frame, Left / Right still step the canvas. Only those two 
 modifier or held; the canvas page takes them only from that frame's own window (page.py liveMessage)."""
 
 
+# --- the frame's key: its own files on his phone over the home Wi-Fi ----------------------------------------------
+# A live frame runs in an iframe sandboxed to scripts, so its document has an opaque origin, and its own requests for its
+# sibling files carry no cookie: to a browser they are cross-site, and the page's cookie is SameSite=Strict. From
+# another device they would be refused with no credential, by the home Wi-Fi's gate and by the key gate alike. So the
+# canvas builds the frame's src with a key in its PATH, which every relative URL inherits.
+
+KEY_RE = re.compile(r"^/canvas/live/([^/]+)/([^/]+)/(?:@([^/]+)/)?~([0-9a-f]{32})/")
+"""A keyed live-frame path: /canvas/live/<lane>/<frame>/@<session>/~<key>/<file>. The session and the key sit right
+under their frame, so a key opens that frame's folder in that session and no other. Every relative URL the frame's page
+loads inherits both, which is how its sibling files reach the right session's canvas: a `?session=` on the page's own
+src is not inherited by them. (`@<session>/` may be absent on an older src: the request's own session then counts.)"""
+
+_ANY_KEY = re.compile(r"/~[^/]*")
+
+
+def frame_key(secret: str | None, session: str, lane: str, frame: str) -> str | None:
+    """The key in one live frame's path: an HMAC-SHA256 of the token over its session, lane and frame, 32 hex, never
+    the token itself. Each part is length-prefixed, so lane "ab" with frame "c" can never sign as lane "a" with frame
+    "bc". It opens only GETs of that frame's own web files (server._lan_gate, canvas.aio.handle_live_file)."""
+    if not secret:
+        return None
+    msg = "live-frame\n" + "".join(f"{len(p)}:{p}" for p in (session, lane, frame))
+    return hmac.new(secret.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
+def _session_name(name: str) -> str | None:
+    """A session named in a path, as the canvas keys it, or None when it cannot be one (store.resolve_session)."""
+    from . import store
+    if not name:
+        return None        # (an empty name is no session: resolve_session would read it as the default)
+    try:
+        return store.resolve_session(name)
+    except ValueError:
+        return None
+
+
+def keyed_frame(payload: dict, secret: str | None, session: str) -> dict:
+    """A frame as it goes out to ONE page: a live frame's src gains its session (`@<session>/`) and, on a server with a
+    token, its key for that token in that session. Anything else goes out as it is. The frame record itself holds the
+    plain path (`frame_record`), so no key is stored, logged in a record, or read back by an agent, and each server in a
+    process keys with its own token (the canvas's records are shared by the process)."""
+    if payload.get("kind") != "live":
+        return payload
+    try:
+        c = json.loads(str(payload.get("content") or ""))
+    except ValueError:
+        return payload
+    src = c.get("src") if isinstance(c, dict) else None
+    lane, fid = str(payload.get("lane") or ""), str(payload.get("id") or "")
+    plain = f"/canvas/live/{lane}/{fid}/"
+    if not isinstance(src, str) or not src.startswith(plain) or src[len(plain):len(plain) + 1] in ("~", "@"):
+        return payload
+    key = frame_key(secret, session, lane, fid)
+    route = f"@{session}/" + (f"~{key}/" if key else "")
+    return {**payload, "content": json.dumps({**c, "src": f"{plain}{route}{src[len(plain):]}"}, sort_keys=True)}
+
+
+def key_opens(path: str, secret: str | None, session: str) -> bool:
+    """Whether a request path carries the right key for the frame it names, in the session the path names (else
+    `session`, the request's own). Constant-time compare."""
+    m = KEY_RE.match(path)
+    if not m:
+        return False
+    sess = _session_name(m.group(3)) if m.group(3) is not None else session
+    want = frame_key(secret, sess, m.group(1), m.group(2)) if sess else None
+    return bool(want and hmac.compare_digest(m.group(4), want))
+
+
+def route_of(rel: str, secret: str | None, session: str, lane: str, frame: str) -> tuple[str, str] | None:
+    """A served path's session and file: a leading `@<session>/` names the session (else `session`, the request's own),
+    and a `~<key>/` after it is taken off once it proves to be this frame's key in that session. None for a session
+    name that cannot be one or a key that is not this frame's. A path with no key passes: the gates asked
+    any caller from another device for one before here."""
+    sess = session
+    if rel.startswith("@"):
+        name, _, rel = rel.partition("/")
+        sess = _session_name(name[1:]) or ""
+        if not sess or not rel:
+            return None
+    if not rel.startswith("~"):
+        return sess, rel
+    key, _, rest = rel.partition("/")
+    want = frame_key(secret, sess, lane, frame)
+    if not rest or not want or not hmac.compare_digest(key[1:], want):
+        return None
+    return sess, rest
+
+
+def mask_key(path: str) -> str:
+    """A path with any `~<key>` segment masked, for a log line: a key is a credential and is never written down."""
+    return _ANY_KEY.sub("/~…", path)
+
+
 def served_bytes(folder: Path, path: Path) -> bytes:
     """A served file's bytes: the frame's page with LIVE_KIT appended, anything else as it is on disk."""
     data = path.read_bytes()
@@ -583,6 +678,7 @@ def frame_record(folder: Path, lane: str) -> tuple[dict, str] | None:
     fid = folder.name[:-len(FOLDER_SUFFIX)]
     rel = page.relative_to(folder.resolve()).as_posix()
     v = hashlib.sha256(page_bytes).hexdigest()[:10]
+    # The plain path: the key goes in as the frame goes out to a page (`keyed_frame`), with that server's token.
     content = json.dumps({"src": f"/canvas/live/{lane}/{fid}/{rel}?v={v}", "data": doc.get("data") or {},
                           "version": doc.get("version") or 0, "size": size}, sort_keys=True)
     sig = signature(folder) or (0, 0)

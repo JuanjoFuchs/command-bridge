@@ -1,6 +1,5 @@
-"""A turn a background watch took and nobody read is never lost (his 28389, "I want you to increase your effort to
-high": a background watch printed it to a file nobody read, the foreground watch two seconds later found it consumed
-and returned quiet, and he was never answered).
+"""A turn a background watch took and nobody read is never lost. (One was: a background watch printed it to a file
+nobody read, the foreground watch soon after found it consumed and returned quiet, and he was never answered.)
 
 The rule: nothing changes for background watches. A FOREGROUND watch also returns, marked `redelivered`, every turn a
 background watch of the lane took that has not been seen; and `say` refuses with their full text (which counts as
@@ -46,7 +45,7 @@ class Fake:
 
     def watch(self, session, cursor, timeout=0.0, addressed_only=True, lane=None, default_lane=None):
         self.cursors.append(cursor)
-        got = [t for t in (_turn(5, "I want you to increase your effort to high."), _turn(6)) if t["id"] > cursor]
+        got = [t for t in (_turn(5, "The soup needs salt."), _turn(6)) if t["id"] > cursor]
         return (got, got[-1]["id"]) if got else ([], cursor)
 
     def install(self, monkeypatch):
@@ -120,10 +119,10 @@ def test_say_sends_seen(monkeypatch):
         return {}
     monkeypatch.setattr(cli, "_request", req)
     monkeypatch.setattr(cli, "_brief_failed_refusal", lambda args: None)
-    args = cli.build_parser().parse_args(["say", "--lane", "magnus", "--seen", "28389", "--now", "Done."])
+    args = cli.build_parser().parse_args(["say", "--lane", "magnus", "--seen", "12", "--now", "Done."])
     cli._resolve_message(args)
     cli._say(args)
-    assert sent.get("seen") == 28389
+    assert sent.get("seen") == 12
 
 
 # ---- the server: what is unseen, and the say gate -------------------------------------------------------------------

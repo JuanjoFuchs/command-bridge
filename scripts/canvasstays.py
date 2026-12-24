@@ -56,6 +56,7 @@ import urllib.request
 from typing import Any
 
 import browser_low
+import harness_voice
 
 ROOT =os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = os.path.join(ROOT, "bin", "command-bridge-run.py")
@@ -84,7 +85,7 @@ class Rig:
         self.run = run
         self.port, self.base = port, f"http://127.0.0.1:{port}"
         self.dir = tempfile.mkdtemp(prefix="cb-canvasstays-")
-        self.env = dict(os.environ, COMMAND_BRIDGE_DIR=self.dir, COMMAND_BRIDGE_TTS="sapi",
+        self.env = dict(os.environ, COMMAND_BRIDGE_DIR=self.dir, **harness_voice.env(),
                         COMMAND_BRIDGE_ENV_FILE=os.path.join(self.dir, "no-such.env"))
         self.server: subprocess.Popen | None = None
         self.start()
@@ -1196,7 +1197,7 @@ def scenario_v(rig: Rig, p: His, browser, rest_s: int) -> None:
     out = rig.cli("say", "--lane", LANE, "--show", "fa", "This one is refused.")
     check(out.get("code") == "unread_turns" and out.get("canvas_view") == v, "V6 a refused `say` carries it",
           {k: out.get(k) for k in ("code", "canvas_view")})
-    out = rig.cli("watch", "--lane", LANE, "--since", "-1")   # that turn is what it comes back with
+    out = rig.cli("watch", "--json", "--lane", LANE, "--since", "-1")   # that turn is what it comes back with
     check(out.get("canvas_view") == v and bool(out.get("turns")), "V4 `watch` carries it",
           {k: out.get(k) for k in ("canvas_view", "reason", "code")})
 

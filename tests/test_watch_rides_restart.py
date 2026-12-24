@@ -94,7 +94,7 @@ def _lane() -> str:
 
 def _watch_proc(lane: str, since: int) -> subprocess.Popen:
     return subprocess.Popen(
-        [sys.executable, "-m", "command_bridge", "watch", "--lane", lane, "--since", str(since),
+        [sys.executable, "-m", "command_bridge", "watch", "--json", "--lane", lane, "--since", str(since),
          "--background"], cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 

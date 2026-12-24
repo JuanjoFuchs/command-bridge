@@ -57,10 +57,14 @@ class Watcher:
                  on_delete: Callable[[str, str, str], None],
                  on_shrunk: Callable[[str], object] | None = None,
                  on_touched: Callable[[str, str, float], object] | None = None,
-                 on_tick: Callable[[], object] | None = None) -> None:
+                 on_tick: Callable[[], object] | None = None,
+                 on_sidecar: Callable[[str, str, str], object] | None = None) -> None:
         self.store = store
         self.on_upsert = on_upsert
         self.on_delete = on_delete
+        # A picture or video a frame draws, not a frame itself (`folder.sidecar`), settled after a change: (lane, name,
+        # version). Its frames' elements still hold the old pixels, so the page is told the new version to ask for.
+        self.on_sidecar = on_sidecar
         # A settled file whose bytes are what is on screen, with its mtime: nothing to render, but what
         # the frame's age goes by has moved (`touch`, a backdate, the tool's own write).
         self.on_touched = on_touched
@@ -99,6 +103,14 @@ class Watcher:
             except OSError:
                 continue
             for e in entries:
+                if fs.sidecar(e.name):
+                    try:
+                        if e.is_file():
+                            st = e.stat()
+                            out[(lane, e.name)] = (st.st_mtime_ns, st.st_size)
+                    except OSError:
+                        pass
+                    continue
                 if fs.ignored(e.name) or fs.bookkeeping(e.name) or not fs.kind_of(e.name):
                     continue
                 try:
@@ -146,10 +158,18 @@ class Watcher:
             del self._removed_at[lane]
             if self.on_shrunk:
                 self.on_shrunk(lane)
-        # Ingest every changed path that has held still long enough.
-        for key in [k for k, t in self._changed.items() if now - t >= SETTLE]:
+        # Ingest every changed path that has held still long enough, the oldest save first: the server stamps each as it
+        # arrives and the canvas opens on the latest stamp. Linux lists a folder in no useful order, so two frames
+        # saved together could open on the one he drew first.
+        due = [k for k, t in self._changed.items() if now - t >= SETTLE]
+        for key in sorted(due, key=lambda k: cur[k][0]):
             self._changed.pop(key, None)
             lane, name = key
+            if fs.sidecar(name):
+                sig = cur.get(key)
+                if sig and self.on_sidecar:
+                    self.on_sidecar(lane, name, sidecar_version(sig))
+                continue
             self._ingest(lane, self.store.lane_dir(lane) / name)
 
     def _ingest(self, lane: str, path: Path) -> None:
@@ -275,9 +295,18 @@ def _wakes_one(root: str, kind: str, path: str) -> bool:
         # A lane folder's own "modified" is its listing changing, and the file that changed has an event of its own.
         return kind != "modified"
     name = parts[1]
+    if len(parts) == 2 and fs.sidecar(name):
+        return True
     if fs.ignored(name) or fs.bookkeeping(name) or not fs.kind_of(name):
         return False
     return len(parts) == 2 or name.endswith(fs.LIVE_SUFFIX)
+
+
+def sidecar_version(sig: tuple[int, int]) -> str:
+    """A sidecar's version for its URL (`?v=`), from the stat the scan already has: its mtime and size, never its bytes.
+    A video can be hundreds of MB, and hashing it on every save would stall the watcher thread. The server keeps a `v`
+    URL for good (`CANVAS_FILE_HASHED_CACHE`), so a new mtime or size has to mean a new URL, and it does."""
+    return "%x-%x" % (sig[0], sig[1])
 
 
 def _touched_at(path: Path) -> float:

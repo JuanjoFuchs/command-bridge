@@ -637,6 +637,11 @@ loop that runs late by less than that still closes first. Before this, `watch --
 COMMAND_BRIDGE_STALE_CLOSE_TICK_MS is for the tests of the backstops (the mute, switch and stop closes):
 set to hours, the loop never runs, and the handler is the one that closes and names what it flushed."""
 
+STOP_REQUEST_WAIT_S = 5.0
+"""How long a stop waits on requests still open once everything known to be long has been ended. aiohttp waits it twice
+(once for the handler to finish, once more after cancelling it), and its own default is 60 s: one endless request held a
+restart for 90 s, until systemd killed the server. What must not be lost was already waited for before this point."""
+
 SHUTDOWN_QUIET_S = 1.5
 SHUTDOWN_SPEECH_WAIT_S = 120.0
 """A shutdown or restart WAITS FOR HIM TO FINISH: until the segmenter has heard no speech and no
@@ -746,6 +751,13 @@ essentially every session is Bluetooth."""
 
 CHIME_TRAILING_SILENCE_S = 0.2
 """Pad the tail for the same reason — without it the sink cuts the final syllable."""
+
+PHONON_FIRST_CHUNK_S = 0.7
+"""The least audio a streamed Phonon clip starts playing with, the pause after a sentence included; a shorter opening
+joins the next piece. Phonon renders a second of speech in about 0.26 s on the CPU, so a one-word opener ("Yes.") would
+finish playing before a long second sentence is ready, and he would hear a hole. In simulation
+this floor leaves a hole only when the CPU is nearly full. First words come at about 0.4 s
+(median), against 3.0 s for the whole clip."""
 
 SENTENCE_SILENCE_S = 0.5
 """Default silence between sentences. Overridable live and persisted — see `sentence_pause`.
@@ -958,6 +970,16 @@ for nothing)."""
 ASKS_TIMEOUT_S_DEFAULT = 20.0
 """Spec 068 FR4: how long the digest waits on COMMAND_BRIDGE_ASKS_CMD (one such command took ~5 s)."""
 
+HEARTBEAT_S_DEFAULT = 300.0
+"""How often a lead is woken with the evidence on its quiet lanes. JJ: "it should always tell you". 0 = off."""
+
+HEARTBEAT_QUIET_S_DEFAULT = 300.0
+"""A lane working with no session-log progress this long counts as quiet."""
+
+WAIT_TTL_S_DEFAULT = 3600.0
+"""A stated wait older than this reads as none (a `ruling` has no limit), so one nobody took back can't
+hide a stuck lane for good."""
+
 JOB_IDLE_CPU_S = 5.0
 """...unless every job of the lane's is found (jobcpu.py) and its process tree used less CPU than this over the
 whole of LIAISON_HANG_S: then it is a hang at the normal 15 minutes, not an hour. A test run or a render burns far more;
@@ -1109,6 +1131,24 @@ def asks_argv() -> list[str]:
     return _argv_of(_live_setting("COMMAND_BRIDGE_ASKS_CMD").strip())
 
 
+def heartbeat_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_HEARTBEAT_S", HEARTBEAT_S_DEFAULT)
+
+
+def heartbeat_quiet_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_HEARTBEAT_QUIET_S", HEARTBEAT_QUIET_S_DEFAULT)
+
+
+def wait_ttl_s() -> float:
+    return _env_seconds("COMMAND_BRIDGE_WAIT_TTL_S", WAIT_TTL_S_DEFAULT)
+
+
+def slot_argv() -> list[str]:
+    """COMMAND_BRIDGE_SLOT_CMD as argv: the command that prints the run-slot queue. Live data, as
+    `asks_argv`."""
+    return _argv_of(_live_setting("COMMAND_BRIDGE_SLOT_CMD").strip())
+
+
 def liaison_quiet_s() -> float:
     return _env_seconds("COMMAND_BRIDGE_LIAISON_QUIET_S", LIAISON_QUIET_S_DEFAULT)
 
@@ -1117,6 +1157,11 @@ RECEIPT_MARGIN_S = 8.0
 have finished (its length, after whatever was on the air before it) plus this margin with no receipt, it goes back
 on its lane's hold as unheard (server._return_overdue; mizar's G2, JJ "I didn't hear this last
 turn"). Generous on purpose: returning a clip he DID hear makes him hear it twice."""
+
+PARK_MAX_S = 60.0
+"""How long a clip handed back before it was sent may take to reach its hold (`server._parking`): the wait for the clip
+lock, and the rest of a stream rendered. Its lane's newer clips wait behind it meanwhile. Longer than any render seen, it
+only ends the wait for a sender that died."""
 RECEIPT_SWEEP_S = 2.0
 """How often the serve looks for clips past their receipt deadline."""
 BARGE_UNHEARD_FATE = "cut"
@@ -1127,12 +1172,23 @@ matters; a barge usually means he is redirecting."""
 LIVE_SCHEDULE_TICK_S = 30.0
 """How often the serve looks for a live frame action that is due on its schedule (a manifest's `every_s`, never under
 live.EVERY_MIN_S). A run waits at most this long past its due time; each look lists the lane folders, nothing more."""
+LIVE_UNSEEN_EVERY_S = 600.0
+"""While no page of his is on screen, a live frame runs on its schedule at most this often: a 60 s board run every
+minute with nobody able to see it cost about 0.9 s of CPU a minute at rest.
+It still keeps itself current while hidden, ten minutes old at most, far inside the canvas's 24 h; and the
+moment a page comes on screen, every frame older than its own `every_s` runs at once."""
 HELLO_FLUSH_BOUND_S = 3.0
 """A new socket gets what was said while nobody listened on its `hello`, after the `hello_ack` that carries the
 channel (server._connect_flush; vela 2026-11-18 10:04): an app adopts the channel from that ack, and one still reading
 closed drops audio with no receipt. A client that never sends `hello` (an older app) gets the flush after this long
 instead, stamped `undelivered_flush_no_hello`. Both shipped clients send it the moment the socket opens, so this is
 only the bound for one that doesn't; short, because until it fires his replies wait."""
+NATIVE_READY_BOUND_S = 3.0
+"""How long his replies wait for a driven phone app to report its call route held on the output the policy wants
+(native.player_ready) before they go anyway, stamped `native_ready_bound`. Until that report a clip plays to no
+route, or the earpiece, and still receipts `played`; the wait is normally one report round trip. The bound is only
+for an app whose report never matches (an output it cannot take), so a stuck report delays his replies and never
+holds them for good. Short for the same reason as HELLO_FLUSH_BOUND_S: until it fires, nothing plays."""
 UNDELIVERED_MAX = 8
 """How many clips a lane may have waiting before its reminder calls the queue long and asks the agent to thin it
 (`alerts.clips_waiting`), and how many notices each per-lane record keeps. It no longer drops a clip.
@@ -1140,9 +1196,9 @@ UNDELIVERED_MAX = 8
 🔴 **NO CLIP EXPIRES ANY MORE, BY AGE OR BY COUNT** (JJ: *"I don't want a expiration. I want you
 To you know get a reminder and have the ability to edit the queueed up turns"*). The age bounds `LANE_HELD_MAX_AGE_S`
 and `UNDELIVERED_MAX_AGE_S` (10 min, then 30, then 8 h) and this count cap all dropped clips,
-the undelivered queue silently. What replaced them: a clip that waited COMMAND_BRIDGE_CLIP_STALE_S holds for review when
-he is back instead of starting into him, and a reminder every COMMAND_BRIDGE_CLIP_REMIND_S (`clip_stale_s`,
-`clip_remind_s`). Their history is in git and in specs/voice-tunnel/021."""
+the undelivered queue silently. What replaced them: a reminder every COMMAND_BRIDGE_CLIP_REMIND_S (`clip_remind_s`), so
+the agent rewrites or drops what went old while he was away, and every clip plays the moment he is back
+(`server._flush_undelivered`). Their history is in git and in specs/voice-tunnel/021."""
 
 PEAK_CEILING = 0.89
 """Synthesized audio is scaled to this peak before it is sent.
@@ -1611,6 +1667,28 @@ def keep_turn_audio() -> bool:
     return (_env_live("COMMAND_BRIDGE_KEEP_TURN_AUDIO", "1") or "1") not in ("0", "false", "no", "off")
 
 
+TURN_JOIN_MAX_S = 30.0
+"""The longest a turn is held for the rest of what he is saying (turn_join.py). Past it the part goes out alone, so a
+long stretch of talking still reaches the agent in parts. Most joins are done well before it; a shorter
+limit only holds more parts for nothing, since a part held to the limit still goes out cut."""
+
+TURN_JOIN_LOOK_S = 0.1
+TURN_JOIN_GRACE_S = 0.5
+"""How often a held turn is looked at again, and how long after it is held a sound that has not yet been heard to be a
+voice still counts: a word needs that long to be told from a click."""
+
+
+TURN_JOIN_VOICE_S = 3.0
+"""What is being said is checked to be in his voice once this much of it is in: a television or a child never keeps a
+turn held longer. At 2 s a voice is often still unsure."""
+
+
+def turn_join() -> bool:
+    """Join what he says next to a turn that closed while he was still talking. ON by default, his trial. Read LIVE
+    (`_env_live`): `config set COMMAND_BRIDGE_TURN_JOIN 0` stops it on a running server, no restart."""
+    return (_env_live("COMMAND_BRIDGE_TURN_JOIN", "1") or "1") not in ("0", "false", "no", "off")
+
+
 def _env_live(name: str, default: str = "") -> str:
     """A setting as the settings file says NOW, for a running server, with load_env_file's precedence kept: a value
     the process itself was given (not applied from the file at start) still wins. Every other setting is read once,
@@ -1810,6 +1888,11 @@ def parakeet_dir() -> str:
     explicit = _env("COMMAND_BRIDGE_PARAKEET_DIR")
     if explicit:
         return explicit
+    if cohere_final():
+        # BEHIND COHERE, THE PREVIEW'S CPU MODEL (preview_asr; `none` keeps v2's for a turn that falls back), never the GPU's
+        pick = os.path.join(models_dir(), PREVIEW_DIRS.get(preview_asr(), PREVIEW_DIRS["v2-cpu"]))
+        if os.path.isdir(pick):
+            return pick
     # ON THE GPU, THE FP32 BUILD (spec 041). The CUDA provider runs no int8 integer matmuls, so
     # the int8 model on CUDA hands those nodes back to the CPU and is barely faster (measured p50
     # 487 vs 469 ms); the published fp16 export computes in fp16 on CUDA and returned 20 of 21 of
@@ -1935,28 +2018,28 @@ def asr_stall_s() -> float:
         return 30.0
 
 
-def clip_stale_s() -> float:
-    """``COMMAND_BRIDGE_CLIP_STALE_S``, default 120: a clip said while he was away (no page, or the orb off) that has
-    waited at least this long does NOT play the moment he is back. It goes to its lane's hold, and the lane is woken
-    with a reminder to edit, retract or release it; unreleased it plays after his next turn (server._flush_undelivered).
-    Younger ones play at once, one at a time. JJ: *"I don't want a expiration. I want you To you
-    know get a reminder and have the ability to edit the queueed up turns"*; the 2 min is vela's, a setting
-    so he can change it."""
-    try:
-        return max(0.0, float(_env("COMMAND_BRIDGE_CLIP_STALE_S", "120")))
-    except ValueError:
-        return 120.0
-
-
 def clip_remind_s() -> float:
     """``COMMAND_BRIDGE_CLIP_REMIND_S``, default 600: while a lane has clips waiting for him (held off-lane, or
-    undelivered), it is reminded this often with each one's id, age and first words (`clips_waiting`), so the agent
+    undelivered), it is reminded this often with each one's id, age and full text (`clips_waiting`), so the agent
     can edit or retract what no longer makes sense. Nothing is ever dropped by age (JJ)."""
     try:
         return max(30.0, float(_env("COMMAND_BRIDGE_CLIP_REMIND_S", "600")))
     except ValueError:
         return 600.0
 
+
+def clip_remind_late_s() -> float:
+    """``COMMAND_BRIDGE_CLIP_REMIND_LATE_S``, default 3600: while he is away the reminder repeats, every
+    ``clip_remind_s`` for the first hour after the newest clip began to wait and then this often, so a night costs an
+    agent about a dozen wakes and not fifty."""
+    try:
+        return max(clip_remind_s(), float(_env("COMMAND_BRIDGE_CLIP_REMIND_LATE_S", "3600")))
+    except ValueError:
+        return 3600.0
+
+
+CLIP_REMIND_OFTEN_S = 3600.0
+"""How long after its newest clip a lane is reminded every `clip_remind_s`; from then on, every `clip_remind_late_s`."""
 
 CLIP_REMIND_TICK_S = 30.0
 """How often the serve looks for a lane whose waiting clips are due a reminder (`clip_remind_s`)."""
@@ -2027,10 +2110,58 @@ def tts_stream() -> bool:
     return _env("COMMAND_BRIDGE_TTS_STREAM", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+SHORT_TURN_WORDS = 4
+"""A turn of this many words or fewer is a SHORT ANSWER, held to `short_turn_voice_min()` instead of the voiceprint's
+0.50: a word or two gives the embedder little of a voice, so it scores lower than a sentence."""
+
+SHORT_TURN_VOICE_MIN = 0.40
+"""HIS SHORT ANSWERS ARE TAKEN AS HIS (JJ: "especially for short sentences. Or single words like approved."). Outside
+the conversation window a turn is his only at the voiceprint's 0.50, and a word or two can fall under it. 0.40 takes
+those, and stays well above what other voices and the room score. COMMAND_BRIDGE_SHORT_TURN_VOICE_MIN; 0.50 turns it off."""
+
+
+SHORT_TURN_LEAD_S = 0.0
+"""OFF BY DEFAULT; 0.5 is the value to try, its cost stamped when on.
+
+A SHORT COMMAND'S FIRST SOUND IS READ RIGHT. The first sound of a turn of a word or two can be misread right after
+silence. The kept audio holds the sound; decoded again with more silence in front, the model reads it. So a turn whose final decode comes back at
+SHORT_TURN_WORDS words or fewer is decoded once more with its lead-in brought to this many seconds, and that text is
+kept. The evidence that it helps is thin, and every short turn, a "yes"
+included, would pay a second decode before it is logged (`short_relead` stamps its `ms`). `scripts/short_redos.py`
+counts the redone short commands per day. COMMAND_BRIDGE_SHORT_TURN_LEAD_S=0.5 turns it on; 0 (the default) is off."""
+
+
+def short_turn_lead_s() -> float:
+    """The lead-in a short turn's final decode is brought to, in seconds; 0 = off. Held to 0..2: no more silence than
+    the turn model would ever wait. Not a number: the default."""
+    try:
+        v = float(_env("COMMAND_BRIDGE_SHORT_TURN_LEAD_S", str(SHORT_TURN_LEAD_S)))
+    except ValueError:
+        return SHORT_TURN_LEAD_S
+    if not math.isfinite(v):
+        return SHORT_TURN_LEAD_S
+    return min(2.0, max(0.0, v))
+
+
+def short_turn_voice_min() -> float:
+    """The voiceprint score a short answer (SHORT_TURN_WORDS words or fewer) needs to be his without a wake phrase.
+    Held between the stranger line and the voiceprint's own bar: never below WINDOW_STRANGER_MAX (a confident stranger
+    stays one) and never above 0.50 (a short answer is never held stricter than a sentence). Not a number: the default."""
+    try:
+        v = float(_env("COMMAND_BRIDGE_SHORT_TURN_VOICE_MIN", str(SHORT_TURN_VOICE_MIN)))
+    except ValueError:
+        return SHORT_TURN_VOICE_MIN
+    if not math.isfinite(v):
+        return SHORT_TURN_VOICE_MIN
+    return min(0.50, max(WINDOW_STRANGER_MAX + 0.01, v))
+
+
 def voiceprint_max_s() -> float:
     """The longest stretch of an utterance the voiceprint embeds, in seconds; 0 (the default) embeds it whole.
 
-    ``COMMAND_BRIDGE_VOICEPRINT_MAX_S``. When set, the MIDDLE N seconds are embedded. Why it exists: the
+    ``COMMAND_BRIDGE_VOICEPRINT_MAX_S``. When set, the N seconds with the most voiced frames are embedded
+    (voiceprint.scored_slice; energy breaks ties, the middle when none holds more). Not speaker-aware: a TV or other
+    voices through the whole turn are voiced frames too. Why it exists: the
     embedder's CPU memory pool keeps the size of the longest audio it has seen and never gives it back
     (2026-11-13, measured: +131 MB at 15 s, +264 MB more at 30 s, flat after), so one long turn raised the
     server's memory until a restart. The value is a voiceprint-accuracy call (magnus), set after a replay of
@@ -2078,6 +2209,8 @@ def asr_provider() -> str:
     back to cpu** with no error, so verify with ``nvidia-smi`` that the GPU is actually engaged
     rather than trusting absence-of-error. ``cuda`` needs a sherpa-onnx CUDA build
     (``pip install sherpa-onnx==...+cuda12.cudnn9``); ``directml`` needs no CUDA toolkit."""
+    if final_asr() == "cohere-2b":
+        return "cpu"            # 2B holds the GPU: parakeet beside it and Kokoro is over an 8 GB card
     return (_env("COMMAND_BRIDGE_ASR_PROVIDER", "cpu").strip().lower() or "cpu")
 
 
@@ -2091,6 +2224,8 @@ def asr_commit_pause_ms() -> int:
     least this long leaves only the last piece for after he stops (44 s of speech: 5.4 s -> 0.34 s,
     identical text at 700 ms, a few commas turned to full stops at 350 ms). Keep it below
     ``COMMAND_BRIDGE_TURN_MIN_SILENCE_MS``, or the turn ends before a pause can commit."""
+    if cohere_final() and preview_asr() == "none":
+        return 0                # no preview: nothing of parakeet decodes while he speaks, Cohere reads the whole turn
     try:
         return max(0, int(_env("COMMAND_BRIDGE_ASR_COMMIT_PAUSE_MS", "600")))
     except ValueError:
@@ -2130,6 +2265,106 @@ ASR_SHADOW_WAIT_S = 120.0
 
 ASR_SHADOW_POLL_S = 0.25
 """How often a waiting shadow re-decode looks again."""
+
+
+def second_pass() -> str:
+    """``COMMAND_BRIDGE_SECOND_PASS``: `shadow` reads each of his kept turns again with a second recognizer and logs
+    both readings, his turn unchanged (second_pass.py); anything else is `off`, the default."""
+    return "shadow" if _env("COMMAND_BRIDGE_SECOND_PASS", "off").strip().lower() == "shadow" else "off"
+
+
+def second_pass_python() -> str:
+    """``COMMAND_BRIDGE_SECOND_PASS_PYTHON``: the Python that has the second pass's torch and transformers."""
+    return _env("COMMAND_BRIDGE_SECOND_PASS_PYTHON", "").strip()
+
+
+FINAL_ASR_ENGINES = ("parakeet", "cohere-2b", "cohere-nano")
+
+
+def final_asr() -> str:
+    """``COMMAND_BRIDGE_FINAL_ASR``: what writes his turn's text. `parakeet` (the default, as always), `cohere-2b`
+    (Cohere Transcribe 2B in nf4 on the GPU) or `cohere-nano` (Cohere Transcribe Nano on the CPU, for a machine with no
+    GPU). Either Cohere runs in a worker process (final_asr.py), with parakeet on the CPU behind it for
+    the preview he picks and for any turn Cohere misses. Anything else is parakeet, so a typo never leaves him unheard."""
+    v = _env("COMMAND_BRIDGE_FINAL_ASR", "parakeet").strip().lower()
+    return v if v in FINAL_ASR_ENGINES else "parakeet"
+
+
+def cohere_final() -> bool:
+    """A Cohere model writes his turns (either size): the preview pick, the CPU parakeet behind it and the worker apply.
+    Only what is about the GPU (asr_provider, the VRAM guard) asks for `cohere-2b` by name."""
+    return final_asr() != "parakeet"
+
+
+FINAL_NANO_THREADS = 4
+"""CPU threads the Nano final's worker takes (of 16, say). Parakeet's live preview and his voice's TTS share the
+same CPU, so Nano gets a quarter. Enough: at 4 threads and below-normal priority
+(scripts/cohere_shadow.py) a decode ends well inside final_2b_timeout, a long turn's too."""
+
+FINAL_NANO_NICE = 10
+"""How far the Nano worker lowers its own CPU priority (POSIX nice), as it was measured: his live preview, the server and
+his voice come first, and a Nano decode that runs late only falls back to parakeet's text."""
+
+
+PREVIEW_ASR_CHOICES = ("none", "v2-cpu", "v3-cpu")
+
+
+def preview_asr() -> str:
+    """``COMMAND_BRIDGE_PREVIEW_ASR``, read only while a Cohere model writes the final: the live words on his page while he
+    speaks. `v2-cpu` (parakeet v2 int8 on the CPU, English; the default), `v3-cpu` (parakeet v3 int8, Spanish too) or
+    `none` (no live words; nothing decodes a partial). Parakeet leaves the GPU either way: v2 on the GPU beside 2B and
+    Kokoro is over the 8 GB card."""
+    v = _env("COMMAND_BRIDGE_PREVIEW_ASR", "v2-cpu").strip().lower()
+    return v if v in PREVIEW_ASR_CHOICES else "v2-cpu"
+
+
+PREVIEW_DIRS = {"v2-cpu": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+                "v3-cpu": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"}
+"""The CPU parakeet each preview choice loads (and every fallback final uses); `none` loads v2's only when a turn falls
+back."""
+
+
+def cohere_2b_python() -> str:
+    """``COMMAND_BRIDGE_COHERE_2B_PYTHON``: the Python with torch, transformers and bitsandbytes for the 2B worker;
+    the second pass's when unset (the same asr-cohere venv)."""
+    return _env("COMMAND_BRIDGE_COHERE_2B_PYTHON", "").strip() or second_pass_python()
+
+
+FINAL_2B_VRAM_MIN_MIB = 2560
+"""Free GPU memory the 2B worker needs before it loads: its nf4 peak was about 2.0 GB beside Kokoro, plus margin. Below it the final stays parakeet's, said in status and once as degraded."""
+FINAL_2B_PARAKEET_GRACE_S = 1.0
+"""When 2B's text wins, how much longer parakeet's final of the same turn (decoding beside it on the CPU) is waited
+for, for the turn's readings. Parakeet's CPU decode is usually done long before 2B; past this it is left out
+(`final_parakeet_late`), never holding the turn."""
+FINAL_2B_LOAD_S = 300.0
+"""How long the worker may take to say it is ready, its warm-up decode included. The slow case is a
+start at below-normal priority on a busy machine, the weights read cold from disk: several times a start with them in
+the disk cache. The budget holds that slow start with room to spare."""
+
+
+def final_2b_timeout(audio_s: float) -> float:
+    """How long a turn waits for 2B's text before it takes parakeet's: max(4 s, half the turn's length). In
+    measurement it never fired; the tightest was the first turn after a load."""
+    return max(4.0, 0.5 * max(0.0, audio_s))
+
+
+def second_pass_device() -> str:
+    """``COMMAND_BRIDGE_SECOND_PASS_DEVICE``: `cpu` (default, the GPU holds the live voice) or `cuda`."""
+    return "cuda" if _env("COMMAND_BRIDGE_SECOND_PASS_DEVICE", "cpu").strip().lower() == "cuda" else "cpu"
+
+
+SECOND_PASS_CAP_S = 2.0
+"""How long after he stops speaking a second reading would still be waited for. In shadow it only marks a row."""
+
+SECOND_PASS_QUEUE = 8
+"""Turns waiting for the second pass; one past it is logged as `backlog` and not read. It is data, not his turn."""
+
+SECOND_PASS_LOAD_S = 180.0
+SECOND_PASS_DECODE_S = 60.0
+"""How long the worker may take to load, and to answer one turn, before the shadow is off until a restart."""
+
+SECOND_PASS_STOP_S = 3.0
+"""How long a stopping server waits for the worker to end by itself before it is killed."""
 
 
 def asr_force_greedy() -> bool:
@@ -2799,6 +3034,22 @@ def kokoro_voices_bin() -> str:
     return path if os.path.isfile(path) else ""
 
 
+DEFAULT_PHONON_VOICE = "Edwin"
+"""His pick by ear, over Piper's alan and Pocket TTS, at his listening speed: "I like Edwin." A British
+male voice from Phonon's catalog."""
+
+
+def phonon_voice() -> str:
+    """The default Phonon voice NAME: a voice of the checkpoint or of Phonon's voice catalog."""
+    return _env("COMMAND_BRIDGE_PHONON_VOICE") or DEFAULT_PHONON_VOICE
+
+
+def phonon_model() -> str:
+    """The Phonon model: a local directory, or `hf://owner/name[@revision]`. Empty means the `ptts` package's own
+    default (phonon-31m-en, Apache-2.0), downloaded once on first use and cached."""
+    return _env("COMMAND_BRIDGE_PHONON_MODEL")
+
+
 def kokoro_voice() -> str:
     """The default Kokoro voice NAME — not a path, unlike `piper_voice()`.
 
@@ -2808,14 +3059,50 @@ def kokoro_voice() -> str:
     return _env("COMMAND_BRIDGE_KOKORO_VOICE") or DEFAULT_KOKORO_VOICE
 
 
+KOKORO_LANGS = {"a": "en-us", "b": "en-gb", "e": "es", "f": "fr-fr", "h": "hi", "i": "it", "j": "ja", "p": "pt-br",
+                "z": "cmn"}
+"""The espeak language for each of Kokoro's voice prefixes, as the pack names them: `ef_dora` is Spanish, `zf_xiaobei`
+Mandarin. A Spanish voice phonemized with English rules reads Spanish words as English ones."""
+
+
 def kokoro_lang_for(voice: str) -> str:
     """Kokoro needs a language for phonemization, and it is derivable from the voice name.
 
-    Kokoro names voices `<accent><gender>_<name>`: a leading `b` is British, `a` American.
-    Phonemizing a British voice with `en-us` rules makes the accent audibly slip, so this is
-    derived rather than left as one more setting to get wrong.
+    Kokoro names voices `<language><gender>_<name>`: `b` British, `a` American, `e` Spanish, `z` Mandarin
+    (KOKORO_LANGS). Phonemizing a British voice with `en-us` rules makes the accent audibly slip, and a Spanish one
+    with English rules reads every word wrong, so this is derived rather than left as one more setting to get wrong.
+    An unknown prefix reads as en-us, as every voice did before the table.
     """
-    return "en-gb" if voice.startswith("b") else "en-us"
+    return KOKORO_LANGS.get(voice[:1], "en-us")
+
+
+SAY_LANGS = ("en", "es")
+"""The languages `say --lang` takes. English is his voice as configured; Spanish is Kokoro's Spanish voice, his pick
+(kokoro_voice_es)."""
+DEFAULT_KOKORO_VOICE_ES = "em_alex"
+
+
+def kokoro_voice_es() -> str:
+    """The Kokoro voice for a clip in Spanish (`say --lang es`): his pick by ear among em_alex, ef_dora and em_santa,
+    em_alex ("I like Alex", after hearing all three). English stays his voice as configured."""
+    return _env("COMMAND_BRIDGE_KOKORO_VOICE_ES") or DEFAULT_KOKORO_VOICE_ES
+
+
+def voice_for_lang(lang: str | None) -> str | None:
+    """The voice a clip in `lang` is spoken with: None (the configured voice) for English or no language, the Spanish
+    voice for `es`. Raises ValueError for any other, so a typo never speaks in the wrong voice."""
+    if lang in (None, "", "en"):
+        return None
+    if lang == "es":
+        return kokoro_voice_es()
+    raise ValueError(f"unknown language {lang!r}: one of {', '.join(SAY_LANGS)}")
+
+
+def speech_lang(voice: str | None) -> str:
+    """The language the speech normaliser writes words in for a clip in Kokoro voice `voice` (two letters; None means
+    the configured voice). Only kokoro has voices in another language: a caller on another backend uses English."""
+    lang = kokoro_lang_for(voice or kokoro_voice())
+    return "zh" if lang == "cmn" else lang[:2]
 
 
 def piper_bin() -> str:
@@ -3276,7 +3563,15 @@ SETTINGS: tuple = (
     # `kokoro` was missing from this description while it was the backend in production use, so
     # the one list an agent reads to find out what it may set omitted the answer. Same defect as
     # the unregistered Kokoro keys below: shipped, honoured, undiscoverable.
-    _setting("COMMAND_BRIDGE_TTS", "sapi | piper | kokoro | none", tts_backend),
+    _setting("COMMAND_BRIDGE_TTS", "sapi | piper | kokoro | phonon | none", tts_backend),
+    _setting("COMMAND_BRIDGE_PHONON_VOICE",
+             f"phonon voice NAME, from the checkpoint or Phonon's voice catalog (default {DEFAULT_PHONON_VOICE}). "
+             f"`command-bridge voices` lists the English ones",
+             phonon_voice),
+    _setting("COMMAND_BRIDGE_PHONON_MODEL",
+             "phonon model: a local directory or hf://owner/name[@revision]. Empty means the ptts package's "
+             "default, downloaded on first use",
+             phonon_model),
     _setting("COMMAND_BRIDGE_PIPER_BIN", "piper executable; auto-found in the repo venv or on PATH",
              piper_bin),
     _setting("COMMAND_BRIDGE_PIPER_VOICE", "default .onnx voice; auto-found in the models dir", piper_voice),
@@ -3295,6 +3590,10 @@ SETTINGS: tuple = (
              f"unlike piper where a voice IS a file (default {DEFAULT_KOKORO_VOICE}). "
              f"`command-bridge voices` lists what the pack holds",
              kokoro_voice),
+    _setting("COMMAND_BRIDGE_KOKORO_VOICE_ES",
+             f"kokoro voice NAME for a clip in Spanish (`say --lang es`): his pick among em_alex, ef_dora and "
+             f"em_santa (default {DEFAULT_KOKORO_VOICE_ES}); the language follows the voice's first letter",
+             kokoro_voice_es),
     _setting("COMMAND_BRIDGE_KOKORO_MODEL",
              "kokoro-v1.0.onnx; auto-found in the models dir. Empty means it is not downloaded "
              "— `command-bridge download kokoro`",
@@ -3397,15 +3696,14 @@ SETTINGS: tuple = (
              "goes to one CPU recognizer and the hung one's late text is dropped. Default 30, three times "
              "the slowest real decode in two weeks (9.6 s, a cold first turn)",
              lambda: str(asr_stall_s())),
-    _setting("COMMAND_BRIDGE_CLIP_STALE_S",
-             "seconds a clip said while he was away (no page, orb off) may wait and still play the moment he is back; "
-             "an older one goes to its lane's hold and the lane gets a reminder to edit, retract or release it. "
-             "Default 120. Nothing is dropped by age",
-             lambda: str(clip_stale_s())),
     _setting("COMMAND_BRIDGE_CLIP_REMIND_S",
-             "seconds between reminders to a lane that has clips waiting for him (each one's id, age and first "
-             "words). Default 600, at least 30",
+             "seconds between reminders to a lane that has clips waiting for him (each one's id, age and full "
+             "text). Default 600, at least 30",
              lambda: str(clip_remind_s())),
+    _setting("COMMAND_BRIDGE_CLIP_REMIND_LATE_S",
+             "seconds between those reminders while he is away, once the first hour after the newest clip is over. "
+             "Default 3600",
+             lambda: str(clip_remind_late_s())),
     _setting("COMMAND_BRIDGE_MEMORY_STAMP_S",
              "seconds between a serve's own memory stamps (`proc_memory`: rss, private bytes, GPU MiB). Default 600, "
              "at least 30. Set 60 for one measured run to place a step, then back to 600; takes effect on the next "
@@ -3416,8 +3714,20 @@ SETTINGS: tuple = (
              "Cap it to bound the CPU a synthesis burst uses — the synth queue already serializes to "
              "one at a time; this limits how much of the machine that one grabs",
              lambda: str(tts_threads())),
+    _setting("COMMAND_BRIDGE_SHORT_TURN_VOICE_MIN",
+             f"the voiceprint score a short answer ({SHORT_TURN_WORDS} words or fewer) needs to be taken as his "
+             "without a wake phrase, outside the conversation window; longer turns need 0.50. Default 0.40; "
+             "0.50 turns it off; held above the stranger line",
+             lambda: str(short_turn_voice_min())),
+    _setting("COMMAND_BRIDGE_SHORT_TURN_LEAD_S",
+             f"a turn whose final decode is {SHORT_TURN_WORDS} words or fewer is decoded again with this many "
+             "seconds of silence in front, and that text is kept (a short command's first sound is misread right "
+             "after silence). Default 0 (off); 0.5 is the value to try; 0..2",
+             lambda: str(short_turn_lead_s())),
     _setting("COMMAND_BRIDGE_VOICEPRINT_MAX_S",
-             "the longest stretch of an utterance the voiceprint embeds, in seconds (the middle N s); "
+             "the longest stretch of an utterance the voiceprint embeds, in seconds (the N s with the most voiced "
+             "frames, frames over the silence floor, energy breaking ties, the middle when none has more; not "
+             "speaker-aware: a TV or other voices through the whole turn count as voiced too); "
              "0 = the whole utterance (default). Bounds the embedder's memory, which keeps the size of "
              "the longest audio it has embedded",
              lambda: str(voiceprint_max_s())),
@@ -3452,6 +3762,27 @@ SETTINGS: tuple = (
              "on, off the reply path and only while the recognizer is idle; stamps asr_shadow word counts, no text. "
              "A shadow decode already running can delay his next piece by up to about a second",
              lambda: "1" if asr_shadow() else "0"),
+    _setting("COMMAND_BRIDGE_SECOND_PASS",
+             "off (default) | shadow — a second recognizer reads each of his kept turns again, in a process of its own, "
+             "and sessions/<session>.second-pass.jsonl gets every reading; his turn is unchanged. Read at serve start",
+             second_pass),
+    _setting("COMMAND_BRIDGE_SECOND_PASS_PYTHON",
+             "the Python with torch and transformers the second pass's worker runs on; needed for shadow",
+             lambda: second_pass_python() or "(none)"),
+    _setting("COMMAND_BRIDGE_FINAL_ASR",
+             "what writes his turn's text: parakeet (default), cohere-2b (2B nf4 on the GPU) or cohere-nano (Nano on "
+             "the CPU), Cohere in a worker with parakeet on the CPU behind it for the preview and any turn it misses",
+             final_asr),
+    _setting("COMMAND_BRIDGE_PREVIEW_ASR",
+             "with a Cohere final, the live words while he speaks: v2-cpu (default), v3-cpu or none",
+             preview_asr),
+    _setting("COMMAND_BRIDGE_COHERE_2B_PYTHON",
+             "the Python with torch and transformers (bitsandbytes too for 2B) for the Cohere final's worker, 2B or "
+             "Nano (default: the second pass's)",
+             lambda: cohere_2b_python() or "(none)"),
+    _setting("COMMAND_BRIDGE_SECOND_PASS_DEVICE",
+             "cpu (default) | cuda — where the second pass decodes; the GPU also holds the live voice",
+             second_pass_device),
     _setting("COMMAND_BRIDGE_ASR_FORCE_GREEDY",
              "1 | 0 — force greedy_search decoding even when hotwords.txt/bpe.vocab are present. "
              "Hotword biasing needs modified_beam_search, which on NeMo TDT hallucinates or returns "
@@ -3614,6 +3945,24 @@ SETTINGS: tuple = (
     _setting("COMMAND_BRIDGE_ASKS_TIMEOUT_S",
              f"seconds — how long the digest waits on COMMAND_BRIDGE_ASKS_CMD. Default {ASKS_TIMEOUT_S_DEFAULT:g}",
              lambda: f"{asks_timeout_s():g}"),
+    _setting("COMMAND_BRIDGE_HEARTBEAT_S",
+             "seconds — in liaison mode, each lead's watch is woken this often with the evidence on every quiet lane "
+             "under it (`heartbeat`), unless each one's stated wait is confirmed. "
+             f"Default {HEARTBEAT_S_DEFAULT:g}; 0 turns it off",
+             lambda: f"{heartbeat_s():g}"),
+    _setting("COMMAND_BRIDGE_HEARTBEAT_QUIET_S",
+             "seconds — a lane working with no session-log progress this long counts as quiet for the heartbeat. "
+             f"Default {HEARTBEAT_QUIET_S_DEFAULT:g}",
+             lambda: f"{heartbeat_quiet_s():g}"),
+    _setting("COMMAND_BRIDGE_WAIT_TTL_S",
+             "seconds — a wait a lane stated with `waiting` reads as none after this long (a `ruling` lasts as long as "
+             f"its ask waits). Default {WAIT_TTL_S_DEFAULT:g}",
+             lambda: f"{wait_ttl_s():g}"),
+    _setting("COMMAND_BRIDGE_SLOT_CMD",
+             "a command that prints the run-slot queue for the heartbeat as one JSON object, `queue: [lane, ...]`, the "
+             "holder first. Run out of process, once per heartbeat, for COMMAND_BRIDGE_ASKS_TIMEOUT_S at most. Unset = "
+             "a stated `slot` can't be confirmed. An isolated run ignores a value from the settings file",
+             lambda: " ".join(slot_argv())),
     _setting("COMMAND_BRIDGE_LIAISON_QUIET_S",
              f"seconds — a LEAD's watch with no `--idle` notes, once, that he has been quiet this "
              f"long after the lead's last clip; it does not wake the watch but rides the next exit "
@@ -3627,6 +3976,10 @@ SETTINGS: tuple = (
              "repeat can be replayed and scored. Default 1 (his call); `status` → turn_audio shows the store's size. "
              "0 stops keeping and deletes every store within a minute, read live: no restart needed",
              lambda: "1" if keep_turn_audio() else "0"),
+    _setting("COMMAND_BRIDGE_TURN_JOIN",
+             "1 | 0 — when a turn closes and he is already speaking again, hold it and join what he says next, up to "
+             "30 s, so one thought is one turn. A turn he finished never waits. Default 1; read live, no restart",
+             lambda: "1" if turn_join() else "0"),
     _setting("COMMAND_BRIDGE_TRANSCRIBING_CUE",
              "1 | 0 — the chime when transcription starts. It fires on any sound before the voice "
              "check, so a desk mic can pick it back up and loop; set 0 there",

@@ -37,7 +37,7 @@ TWO = ["claude", "codex"]
         # attempt that names nobody exactly. Refuse rather than guess: this is TC2.
         ("hey cloud", "codex", "refuse", None),
         # Row 5b (2026-10-28) — but with words after it, it is a SENTENCE, and refusing it threw the
-        # sentence away (turn 14917, a 54 s reply opening "Hi Roger"). It stays on the live lane,
+        # sentence away. It stays on the live lane,
         # carrying the near miss so that agent can tell he may have meant someone else.
         ("hey cloud run the tests", "codex", "stay", "codex"),
         # No greeting at all — continuation speech, sticky by definition.
@@ -72,11 +72,10 @@ def test_a_refusal_names_what_it_was_torn_between():
 
 
 @pytest.mark.parametrize("text, current, near", [
-    # The real turns this lost, each on the lane that was live at the time.
-    ("Hi Roger. If we're going to do a cold breakfast, I don't think we will need the stove.",
-     "magnus", ("rigel",)),
-    ("Hey, on the 3D printer, I have a Costco membership", "magnus", ("orion",)),
-    ("Okay, next frame.", "magnus", ("dexter",)),
+    # Made-up sentences, each opening on a word that sounds like another lane's name.
+    ("Hello Vera, which bucket leaks?", "magnus", ("vega",)),
+    ("Hey, origin of the leak is the tap", "magnus", ("orion",)),
+    ("Okay, Baxter found the seeds.", "magnus", ("dexter",)),
 ])
 def test_a_sentence_after_a_near_miss_name_is_kept_not_refused(text, current, near):
     """JJ: "I replied and for some reason it didn't recognize it. Check the turns."

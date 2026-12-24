@@ -125,8 +125,9 @@ class _Req:
     remote = "127.0.0.1"
     query: dict = {}
 
-    def __init__(self, body=None):
+    def __init__(self, body=None, method="POST"):
         self._body = body
+        self.method = method     # (each route's own: look-outcome is a POST, last-look a GET)
 
     async def json(self):
         return self._body
@@ -157,13 +158,13 @@ def test_a_view_that_is_not_a_page_id_is_not_taken(st):
 
 def test_the_last_look_route_hands_the_live_lanes_move_as_a_replay(st):
     st.live = "magnus"
-    resp: Any = asyncio.run(aio.handle_last_look(_Req()))   # type: ignore[arg-type]
+    resp: Any = asyncio.run(aio.handle_last_look(_Req(method="GET")))   # type: ignore[arg-type]
     got = json.loads(resp.body)
     assert got["event"] == "point"
     assert got["payload"]["selector"] == "art-submit" and got["payload"]["at"] == AT
     assert got["payload"]["replay"] is True
     st.live = "atlas"
-    resp = asyncio.run(aio.handle_last_look(_Req()))   # type: ignore[arg-type]
+    resp = asyncio.run(aio.handle_last_look(_Req(method="GET")))   # type: ignore[arg-type]
     assert json.loads(resp.body) == {"event": None}
 
 
@@ -197,7 +198,7 @@ def _node(js: str) -> Any:
 
 @needs_node
 def test_the_report_names_the_page_view_it_came_from():
-    js = ("let sent = null; const live = 'magnus'; const portReady = () => true;"
+    js = ("let sent = null; const live = 'magnus'; const seenFrame = null; const portReady = () => true;"
           "const withSession = p => p; const document = { visibilityState: 'visible' };"
           "const performance = { now: () => 1000 };"
           "const fetch = (url, o) => { sent = JSON.parse(o.body); return Promise.resolve(); };"

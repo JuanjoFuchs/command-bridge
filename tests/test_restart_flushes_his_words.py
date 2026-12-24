@@ -42,14 +42,6 @@ through the last frames: no frames for this long and `frames_stale` reads him as
 landed on the boundary and read him as still talking."""
 
 
-@pytest.fixture
-def no_stale_closer(monkeypatch):
-    """The server's stale close never runs (config.STALE_CLOSE_TICK_S at ten hours), so a stop, mute or switch
-    after his page went quiet is the one that closes his open words: its backstop is tested on its own, and its
-    reply must name what it flushed. With the closer on, it closes first (test_finished_means_logged)."""
-    monkeypatch.setenv("COMMAND_BRIDGE_STALE_CLOSE_TICK_MS", str(10 * 3600 * 1000))
-
-
 async def _open_page(ws: Any) -> None:
     await ws.send_json({"type": "hello", "sample_rate": SR})
     await ws.send_json({"type": "channel", "value": True})

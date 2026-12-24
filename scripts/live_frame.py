@@ -8,9 +8,10 @@ quickly"). Each step is the code map's, made general, so a new frame starts wher
 
     python scripts/live_frame.py shot <source dir> <fixture.json> <out dir> [--size 1200x800]
         The page drawn with no CB server: a file:// harness posts <fixture.json> (the `state` view() would give, on
-        GENERATED data only) as CB's cb-live-data, and writes page.png. It measures, in the page, what a look by eye
-        misses: the size the page reports, its smallest visible text, text cut off by its box, and the script errors
-        the page posts up (cb-live-error). A browser run: ask for the slot first. The browser runs below normal, GPU
+        GENERATED data only; for a frame `frame ship` built, the board its app.py printed as `data`) as CB's
+        cb-live-data, with the size as its viewport, and writes page.png. It measures, in the page, what a look by eye
+        misses: the size the page reports, its smallest visible text, text cut off by its box, text squeezed a letter
+        or two a line (`too_narrow`), and the script errors the page posts up (cb-live-error). A browser run: ask for the slot first. The browser runs below normal, GPU
         process included (browser_low).
 
     python scripts/live_frame.py deploy <source dir> <lane> <source.json> [--session main]
@@ -73,7 +74,15 @@ MEASURE = """() => {
   const sizes = vis.map(e => parseFloat(getComputedStyle(e).fontSize));
   const cut = vis.filter(e => getComputedStyle(e).overflow !== 'visible' && e.scrollWidth > e.clientWidth + 1)
       .map(e => e.textContent.trim().slice(0, 40));
-  return { smallest_text_px: sizes.length ? Math.min(...sizes) : null, text_elements: vis.length, cut_off: cut.slice(0, 10) };
+  // text wrapped a letter or two a line: three lines or more, under four letters a line. Nothing is cut, so cut_off
+  // missed it: five board columns in a phone's width read "cut_off: []" one letter per line. Lines are the drawn
+  // height over the line height; a short name on one line is never counted, however narrow its box.
+  const narrow = vis.filter(e => { const cs = getComputedStyle(e), fs = parseFloat(cs.fontSize) || 1;
+      const lh = parseFloat(cs.lineHeight) || fs * 1.3, lines = Math.round(e.getBoundingClientRect().height / lh);
+      return lines >= 3 && e.textContent.trim().length / lines < 4; })
+      .map(e => e.textContent.trim().slice(0, 40));
+  return { smallest_text_px: sizes.length ? Math.min(...sizes) : null, text_elements: vis.length, cut_off: cut.slice(0, 10),
+           too_narrow: narrow.slice(0, 10) };
 }"""
 
 
@@ -83,13 +92,22 @@ def inline_json(data) -> str:
     return json.dumps(data).replace("</", "<\\/")
 
 
+def harness_data(src: Path, data):
+    """What the harness hands the page as cb-live-data, as CB would: the `data` its script printed. A template frame's
+    script prints {state: ...} and its fixture is the state alone, so that is wrapped. A frame `frame ship` generated
+    (its spec.json beside it) prints the board itself, so its fixture goes as it is: wrapped, the page found no board
+    and never drew, and every shot of one timed out."""
+    if (src / "spec.json").is_file():
+        return data
+    return data if isinstance(data, dict) and "state" in data else {"state": data}
+
+
 def shot(src: Path, fixture: Path, out: Path, w: int, h: int) -> dict:
     from playwright.sync_api import sync_playwright
     sys.path.insert(0, str(REPO / "scripts"))
     import browser_low  # every Chromium a CB script launches stays below normal, its GPU process too
     out.mkdir(parents=True, exist_ok=True)
-    data = json.loads(fixture.read_text(encoding="utf-8"))
-    data = data if "state" in data else {"state": data}
+    data = harness_data(src, json.loads(fixture.read_text(encoding="utf-8")))
     with tempfile.TemporaryDirectory() as tmp:
         harness = Path(tmp) / "harness.html"
         harness.write_text(HARNESS % ((src / "index.html").as_uri(), w, h, inline_json(data), w, h), encoding="utf-8")

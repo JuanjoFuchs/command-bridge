@@ -36,6 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
       - uses: actions/checkout@v4
 
@@ -69,6 +70,16 @@ jobs:
       - name: Validate metadata
         run: twine check dist/*
 
+      # A job's output, not a file: only this job can write it.
+      - name: Write down what was built
+        id: sums
+        run: |
+          {
+            echo "sums<<END_OF_SUMS"
+            (cd dist && sha256sum -- *)
+            echo "END_OF_SUMS"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v4
         with:
           name: python-packages
@@ -87,6 +98,15 @@ jobs:
         with:
           name: python-packages
           path: dist/
+
+      - name: Fail if these are not the packages that were built
+        env:
+          SUMS: ${{ needs.build-packages.outputs.sums }}
+        run: |
+          test -n "$SUMS"
+          printf '%s\n' "$SUMS" > built.sha256
+          (cd dist && sha256sum --strict --check ../built.sha256)
+          test "$(find dist -type f | wc -l)" -eq "$(wc -l < built.sha256)"
 
       # FIRST-RELEASE FALLBACK — remove this `password:` line once 0.1.0 is live.
       #

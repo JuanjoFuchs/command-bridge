@@ -34,6 +34,7 @@ import time
 import urllib.request
 
 import browser_low
+import harness_voice
 from pagesplit import ui_frame
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -312,7 +313,7 @@ def main() -> int:
     iso_home = tempfile.mkdtemp(prefix="cb-micpicker-home-")
     cb_dir = pathlib.Path(tempfile.mkdtemp(prefix="cb-micpicker-"))
     env = dict(os.environ, COMMAND_BRIDGE_DIR=str(cb_dir),
-               COMMAND_BRIDGE_TTS="sapi", USERPROFILE=iso_home, HOME=iso_home, HOMEPATH=iso_home)
+               **harness_voice.env(), USERPROFILE=iso_home, HOME=iso_home, HOMEPATH=iso_home)
     server = subprocess.Popen(
         [sys.executable, f"{ROOT}/bin/command-bridge-run.py", "serve",
          "--session", SESSION, "--port", str(PORT), "--token", TOKEN],

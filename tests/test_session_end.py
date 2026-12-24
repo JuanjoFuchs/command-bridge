@@ -47,29 +47,42 @@ def _seed(name):
     store.write_session_purpose(name, "AI Tinkerers demo")
 
 
+def test_the_session_reply_names_the_session_the_server_was_started_for(tmp_sessions, monkeypatch):
+    """`serve --session e2e` keeps `main` as the default; GET /session also says e2e is the server's home, which is
+    what `stop --session e2e` checks before it shuts the server down."""
+    app = server.build_app("e2e", "tok", default=config.DEFAULT_SESSION)
+    app["state"].hub.active = "demo"                   # he has switched to another session since: the home stays
+    monkeypatch.setattr(server, "_check", lambda request, state: (True, ""))
+
+    async def go():
+        return await server.handle_session_get(make_mocked_request("GET", "/session?token=tok", app=app))
+    body = json.loads(asyncio.run(go()).text)
+    assert (body["default"], body["home"]) == ("main", "e2e"), body
+
+
 def test_end_archives_the_session_and_drops_it(tmp_sessions, monkeypatch):
-    _seed("tinkerers")
+    _seed("workshop")
     app, hub = _app(monkeypatch)
-    assert "tinkerers" in hub.sessions                   # hosted at boot: it has a purpose
-    status, out = _post(app, {"name": "tinkerers", "end": True})
+    assert "workshop" in hub.sessions                   # hosted at boot: it has a purpose
+    status, out = _post(app, {"name": "workshop", "end": True})
     assert status == 200, out
-    assert "tinkerers" not in hub.sessions
+    assert "workshop" not in hub.sessions
     assert [s["name"] for s in out["sessions"]] == ["main"]
-    assert "tinkerers" not in store.read_session_purposes()
+    assert "workshop" not in store.read_session_purposes()
     base = config.session_dir()
-    assert not os.path.exists(os.path.join(base, "tinkerers.jsonl"))
+    assert not os.path.exists(os.path.join(base, "workshop.jsonl"))
     arch = out["ended"]["archived_to"]
     assert os.path.isdir(arch) and os.path.dirname(arch) == os.path.join(base, "archive")
-    assert os.path.isfile(os.path.join(arch, "tinkerers.jsonl"))
-    assert os.path.isfile(os.path.join(arch, "tinkerers.canvas", "magnus", "board.md"))
-    assert "tinkerers.jsonl" in out["ended"]["moved"]
+    assert os.path.isfile(os.path.join(arch, "workshop.jsonl"))
+    assert os.path.isfile(os.path.join(arch, "workshop.canvas", "magnus", "board.md"))
+    assert "workshop.jsonl" in out["ended"]["moved"]
     # It stays gone across a restart: nothing on disk makes the next serve host it again.
     _, hub2 = _app(monkeypatch)
-    assert "tinkerers" not in hub2.sessions
+    assert "workshop" not in hub2.sessions
 
 
 def test_end_tells_open_pages_so_the_picker_hides(tmp_sessions, monkeypatch):
-    _seed("tinkerers")
+    _seed("workshop")
     app, hub = _app(monkeypatch)
     sent = []
 
@@ -77,21 +90,21 @@ def test_end_tells_open_pages_so_the_picker_hides(tmp_sessions, monkeypatch):
         async def send_json(self, payload):
             sent.append(payload)
     hub.clients.add(_WS())
-    _post(app, {"name": "tinkerers", "end": True})
+    _post(app, {"name": "workshop", "end": True})
     push = [m for m in sent if m.get("type") == "session"][-1]
     assert push["active"] == "main" and [s["name"] for s in push["sessions"]] == ["main"]
 
 
 def test_end_refuses_the_active_and_the_default_session(tmp_sessions, monkeypatch):
-    _seed("tinkerers")
+    _seed("workshop")
     app, hub = _app(monkeypatch)
     status, out = _post(app, {"name": "main", "end": True})
     assert status == 409 and out["code"] == "session_in_use"
-    hub.active = "tinkerers"
-    status, out = _post(app, {"name": "tinkerers", "end": True})
+    hub.active = "workshop"
+    status, out = _post(app, {"name": "workshop", "end": True})
     assert status == 409 and out["code"] == "session_in_use" and "main" in out["remedy"]
-    assert "tinkerers" in hub.sessions
-    assert os.path.exists(os.path.join(config.session_dir(), "tinkerers.jsonl"))
+    assert "workshop" in hub.sessions
+    assert os.path.exists(os.path.join(config.session_dir(), "workshop.jsonl"))
 
 
 def test_end_of_an_unknown_session_is_refused(tmp_sessions, monkeypatch):
@@ -101,24 +114,24 @@ def test_end_of_an_unknown_session_is_refused(tmp_sessions, monkeypatch):
 
 
 def test_a_second_end_on_the_same_day_does_not_overwrite_the_first(tmp_sessions, monkeypatch):
-    _seed("tinkerers")
+    _seed("workshop")
     app, _ = _app(monkeypatch)
     # Status first, with the payload: fail 5 (2026-11-13) flaked once in a full run as a bare
     # KeyError 'ended' that could not say which end failed or why; it did not reproduce alone or in
     # the full order, so the next flake has to carry its own error.
-    status, first = _post(app, {"name": "tinkerers", "end": True})
+    status, first = _post(app, {"name": "workshop", "end": True})
     assert status == 200, first
-    _seed("tinkerers")
+    _seed("workshop")
     app, _ = _app(monkeypatch)
-    status, second = _post(app, {"name": "tinkerers", "end": True})
+    status, second = _post(app, {"name": "workshop", "end": True})
     assert status == 200, second
     assert first["ended"]["archived_to"] != second["ended"]["archived_to"]
-    assert os.path.isfile(os.path.join(first["ended"]["archived_to"], "tinkerers.jsonl"))
+    assert os.path.isfile(os.path.join(first["ended"]["archived_to"], "workshop.jsonl"))
 
 
 def test_the_cli_sends_end(monkeypatch):
     seen = {}
     monkeypatch.setattr(cli, "_request", lambda s, p, payload=None: seen.update(payload=payload) or {})
-    cli.main(["session", "tinkerers", "--end"])
-    assert seen["payload"] == {"name": "tinkerers", "end": True}
+    cli.main(["session", "workshop", "--end"])
+    assert seen["payload"] == {"name": "workshop", "end": True}
     assert "--end" in cli.DESCRIBE["commands"]["session"]["args"]

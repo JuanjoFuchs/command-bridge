@@ -130,6 +130,10 @@ def token_ok(provided: str | None, expected: str | None) -> bool:
     return hmac.compare_digest(str(provided), str(expected))
 
 
+BAD_KEY = "invalid or missing token"
+"""Said for a wrong or missing key and nothing else: an open page reads it to know that trying again is no use."""
+
+
 class Gate:
     """Bundles the two checks so a connection handler cannot accidentally do only one."""
 
@@ -148,5 +152,5 @@ class Gate:
         if not peer_allowed(peer_ip, forwarded_for, cidrs=self.cidrs):
             return False, f"peer {peer_ip} not in allowlist"
         if not token_ok(provided_token, self.token):
-            return False, "invalid or missing token"
+            return False, BAD_KEY
         return True, "ok"

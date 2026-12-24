@@ -57,6 +57,8 @@ def test_a_keyboard_button_in_the_controls_row_opens_a_box_that_starts_closed():
     assert box.startswith("<form") and " hidden" in box, "the box is closed until he opens it"
     inp = _tag("typein")
     assert f'maxlength="{config.TYPED_TURN_MAX_CHARS}"' in inp, "the page holds him to the server's own limit"
+    css = PAGE[PAGE.index("  #typein {"):]
+    assert "flex:1 1 0;" in css[:css.index("}")], "at its own width the input pushes Send to a second row while it sends"
 
 
 @needs_node
@@ -106,6 +108,8 @@ function clearTimeout(t) { if (t) timers[t - 1] = null; }
 function fire() { const due = timers; timers = []; for (const fn of due) if (fn) fn(); }
 const $typein = { value: "" }, $typestate = { textContent: "" };
 const $typesend = { disabled: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
+const TYPED_PAGE = "";
+function keepTyped() {}                                       // tests/test_unsent_line.py
 let typedRef = 0, typedWaiting = null, typedClear = null, typedTimer = 0, typedHeld = false, typedText = "";
 """
 
@@ -152,6 +156,25 @@ def test_a_line_from_the_page_comes_back_to_the_box_through_the_real_server(tmp_
                     ' console.log(JSON.stringify({ state: $typestate.textContent, left: $typein.value }));')
     # Went: the box empties and no toast stays ("Sending…" cleared); his bubble is the confirmation.
     assert got["state"] == "" and got["left"] == "", got
+
+
+@needs_node
+def test_a_page_started_again_never_sends_a_ref_it_used_before():
+    """The shell, and so the id the server knows this page by, outlives a reload of the page inside it. The server takes
+    a ref it has seen from that id for the same line again: a first line after a reload was acked and went nowhere."""
+    line = PAGE[PAGE.index("  const TYPED_PAGE = "):]
+    started = _PAGE_SIM.replace('const TYPED_PAGE = "";', line[:line.index("\n")])
+    assert started != _PAGE_SIM
+    send = _fn(SHELL, "sendTyped") + "".join(_fn(PAGE, n) for n in ("setTypeState", "holdTypedSend", "sendTypedLine"))
+    refs = []
+    for _ in range(3):
+        refs += _node(started + "const TYPED_CONFIRM_MS = 1;" + send + """
+          const SH = { sendTyped };
+          for (const text of ["one", "two"]) { holdTypedSend(false); $typein.value = text; sendTypedLine(); }
+          console.log(JSON.stringify(posted.map((m) => JSON.parse(m).ref)));
+        """)
+    assert len(set(refs)) == 6, refs
+    assert all(isinstance(r, str) and len(r) <= 40 for r in refs), "a longer ref is not echoed by the server"
 
 
 @needs_node

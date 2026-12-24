@@ -60,6 +60,34 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "voice_check: run with the real COMMAND_BRIDGE_VOICE_CHECK, so the test may "
                                        "warm its ONNX model (a model load, heavy); a light run deselects them with "
                                        "-m 'not voice_check'")
+    config.addinivalue_line("markers", "page_script: in a file that runs pieces of the page under node (set by the "
+                                       "file's text, never by hand); run them all after a change to a page")
+
+
+def pytest_collection_modifyitems(items):
+    runs_node: dict = {}
+    for item in items:
+        if item.path not in runs_node:
+            text = item.path.read_text(encoding="utf-8")
+            runs_node[item.path] = 'which("node")' in text or '["node", "-' in text
+        if runs_node[item.path]:
+            item.add_marker(pytest.mark.page_script)
+
+
+@pytest.fixture(autouse=True)
+def page_standins_whole(request, monkeypatch):
+    """A script a test hands to node stands in for every name its pieces of the page use (`page_standin`)."""
+    import subprocess
+
+    from tests import page_standin
+    run = subprocess.run
+
+    def checked(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and len(cmd) > 1 and os.path.basename(str(cmd[0])).split(".")[0] == "node":
+            js = cmd[2] if cmd[1] == "-e" and len(cmd) > 2 else kwargs.get("input") if cmd[1] == "-" else ""
+            page_standin.refuse_gaps(js or "", request.path.name)
+        return run(cmd, *args, **kwargs)
+    monkeypatch.setattr(subprocess, "run", checked)
 
 
 @pytest.fixture(autouse=True)
@@ -186,6 +214,10 @@ def no_live_tunnel(monkeypatch):
     # ...and `doctor`'s own live probe of it (a DNS lookup of the front's name): never from a test either.
     if hasattr(cli, "_front_resolves"):
         monkeypatch.setattr(cli, "_front_resolves", lambda url: False)
+    # ...nor what the real Tailscale serves
+    from command_bridge import paths
+    if hasattr(paths, "serve_config"):
+        monkeypatch.setattr(paths, "serve_config", lambda: None)
     # ...nor ask the real Tailscale, nor open a TLS connection to a tailnet IP
     if hasattr(cli, "_tailscale_ips"):
         monkeypatch.setattr(cli, "_tailscale_ips", lambda host: None)
@@ -265,3 +297,12 @@ def tmp_sessions(tmp_path, monkeypatch):
     d.mkdir()
     monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(d))
     return str(d)
+
+
+@pytest.fixture
+def no_stale_closer(monkeypatch):
+    """The server's stale close never runs (config.STALE_CLOSE_TICK_S at ten hours), so a stop, mute or switch
+    after his page went quiet is the one that closes his open words: its backstop is tested on its own, and its
+    reply must name what it flushed. With the closer on, it closes first (test_finished_means_logged).
+    Here, not imported from a test file: an import that only names a fixture reads as unused and was tidied away."""
+    monkeypatch.setenv("COMMAND_BRIDGE_STALE_CLOSE_TICK_MS", str(10 * 3600 * 1000))

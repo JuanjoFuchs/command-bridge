@@ -212,7 +212,7 @@ def _block(src, marker):
 
 def _run_stream(script):
     """shell.html's own playStream and finishClip, with the audio stubbed: returns the receipts sent."""
-    js = ("let playing = true, ctx = {}; const sent = []; const diag = { played: [] };\n"
+    js = ("let playing = true, ctx = {}, halfClipId = null; const sent = []; const diag = { played: [] };\n"
           "const ws = { readyState: 1, send: (s) => sent.push(JSON.parse(s)) }; const WebSocket = { OPEN: 1 };\n"
           "function applyOrb() {} function ui() {} function rememberHeard() {}\n"
           "async function playClip() { return { cut: null }; }\n" +

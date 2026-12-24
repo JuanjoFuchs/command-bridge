@@ -33,9 +33,11 @@ TTS backend, piper/kokoro paths, where turn logs live, ASR engine. Settings pers
 loaded by every command (`command-bridge config path` says where — repo-local in a checkout, the
 user config dir once installed). `command-bridge config set COMMAND_BRIDGE_TTS piper` **once**, not
 four env-var prefixes per call. Process env still overrides the file. Backends are
-`sapi | piper | kokoro | none` — **kokoro is a NAME not a path**
+`sapi | piper | kokoro | phonon | none` — **kokoro is a NAME not a path**
 (`COMMAND_BRIDGE_KOKORO_VOICE=bm_daniel`), because one pack holds all 54 voices, where a piper voice
-IS a file.
+IS a file. **phonon** (`pip install command-bridge[phonon]`) also takes a NAME
+(`COMMAND_BRIDGE_PHONON_VOICE=Edwin`); its model and voice download on first use, it runs on the CPU,
+and it has no speed control or word timings: the speech speed is a pitch-preserving stretch.
 
 ## How the agent SOUNDS — `command-bridge rate --speed <n>` / `--pause <s>`
 

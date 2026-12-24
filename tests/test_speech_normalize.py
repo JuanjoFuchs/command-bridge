@@ -95,7 +95,8 @@ def test_the_case_he_named_reads_as_a_term_inside_a_real_sentence(text, expected
     "The version is ready. It is ready now.",
     "Is it ready? It is.",
     # ABBREVIATIONS — a single-character component never matches, so "e dot g" cannot happen.
-    "e.g. this",
+    # (`e.g.` moved to the spoken forms: the engine was measured saying "ee gee", so it is now
+    # said as "for example". See tests/test_spoken_forms.py.)
     "i.e. that",
     "The U.S.A. is big.",
     "He has a Ph.D. in it.",
@@ -359,7 +360,7 @@ def test_describe_documents_the_new_command_and_the_new_field():
     command is undocumented; this pins the CONTENT, so an empty stub cannot satisfy it."""
     pronounce = cli.DESCRIBE["commands"]["pronounce"]
 
-    assert set(pronounce["returns"]) == {"text", "spoken"}
+    assert set(pronounce["returns"]) == {"text", "lang", "spoken"}
     assert "pronounce" in cli.DESCRIBE["commands"]
     # The field FR4b adds to the timing log, named where someone reading `timing` will find it.
     normalized = cli.DESCRIBE["commands"]["timing"]["returns"]["normalized"]

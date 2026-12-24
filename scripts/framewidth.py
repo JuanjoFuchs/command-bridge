@@ -32,6 +32,7 @@ import time
 import urllib.request
 
 import browser_low
+import harness_voice
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = os.path.join(ROOT, "bin", "command-bridge-run.py")
@@ -94,7 +95,7 @@ def main() -> int:
         os.makedirs(args.shots, exist_ok=True)
 
     sdir = tempfile.mkdtemp(prefix="command-bridge-framewidth-")
-    env = dict(os.environ, COMMAND_BRIDGE_DIR=sdir, COMMAND_BRIDGE_TTS="sapi",
+    env = dict(os.environ, COMMAND_BRIDGE_DIR=sdir, **harness_voice.env(),
                COMMAND_BRIDGE_ENV_FILE=os.path.join(sdir, "no-such.env"))
     log = open(os.path.join(sdir, "serve.log"), "wb")
     print(f"isolated server on :{PORT}, session dir {sdir}")

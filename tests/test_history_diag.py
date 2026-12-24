@@ -34,7 +34,12 @@ function withSession(p) { return p + "?session=" + activeSession; }
 function addRow(tag, text) { added.push(text); }
 function tagView() { return "you"; }
 function recolorRows() {}
-function placeDivider() {}
+function paintReceipts() {}
+var logView;
+let insertingOlder = false;
+function logPlaceNow() { return null; }
+function goToLogPlace() {}
+function takeSavedLogPlace() { return null; }
 let fetch;
 """ + _fn("stampHistory") + "\n" + _fn("loadHistory") + r"""
 async function run(cases) {

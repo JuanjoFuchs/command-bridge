@@ -1,18 +1,19 @@
 """Model-check a TLA+ spec with TLC and print the result as JSON: one run per invariant, each with its shortest trace.
 
-    python scripts/tla.py tla/ClipQueue.tla --config tla/ClipQueueToday.cfg --each
-    python scripts/tla.py tla/ClipQueue.tla --config tla/ClipQueueFixed.cfg
+    python scripts/tla.py tla/ClipQueue.tla --config tla/ClipQueueCode.cfg
+    python scripts/tla.py tla/ClipQueue.tla --config tla/ClipQueueCode.cfg --each
 
 Why a wrapper: TLC prints a wall of text an agent has to read whole to find the counterexample. This runs it with a
 pinned tla2tools.jar (downloaded once and checked against its SHA-256), then returns per invariant `ok` or `violated`
 with the trace as the list of actions that broke it, plus the variables of the last state. `--each` checks every
 invariant in the config on its own, so one violation doesn't hide the rest (TLC stops at the first).
 
-Needs Java 11+ on PATH. Exit 0 when every invariant holds, 1 when one is violated, 2 on bad input or a TLC error.
+Needs Java 11+: `java()` says where it is looked for. Exit 0 when every invariant holds, 1 when one is violated, 2 on bad input or a TLC error.
 """
 from __future__ import annotations
 
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -32,6 +33,14 @@ SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 
 class JarError(Exception):
     """No jar to run: what to print, as {error, code, remedy}."""
+
+
+def java() -> str | None:
+    """The java to run: TLA_JAVA, the one on PATH, or the newest JDK unpacked in ~/.local/opt (no install, no root)."""
+    if os.environ.get("TLA_JAVA"):
+        return os.environ["TLA_JAVA"]
+    unpacked = glob.glob(os.path.expanduser("~/.local/opt/jdk*/bin/java"))
+    return shutil.which("java") or max(unpacked, key=lambda p: [int(n) for n in re.findall(r"\d+", p)], default=None)
 
 
 def jar_path() -> str:
@@ -121,7 +130,7 @@ def run(spec: str, cfg: str, jar: str, workers: int) -> dict:
     try:
         # (this release writes no <Spec>_TTrace_<time> files beside the spec, and refuses the flag that turns them off
         # in a newer one)
-        p = subprocess.run(["java", "-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers", str(workers),
+        p = subprocess.run([java() or "java", "-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers", str(workers),
                             "-metadir", meta, "-config", os.path.abspath(cfg), os.path.basename(spec)],
                            cwd=os.path.dirname(os.path.abspath(spec)), capture_output=True, text=True)
         return parse(p.stdout + p.stderr)
@@ -136,8 +145,9 @@ def main() -> int:
     ap.add_argument("--each", action="store_true", help="check every invariant in the config on its own")
     ap.add_argument("--workers", type=int, default=2, help="TLC worker threads (default 2: light on the laptop)")
     a = ap.parse_args()
-    if not shutil.which("java"):
-        print(json.dumps({"error": "java not on PATH", "code": "no_java", "remedy": "install a JDK 11+"}))
+    if not java():
+        print(json.dumps({"error": "no java: not on PATH, no JDK in ~/.local/opt", "code": "no_java",
+                          "remedy": "unpack a JDK 11+ in ~/.local/opt, or set TLA_JAVA"}))
         return 2
     try:
         jar = ensure_jar()

@@ -18,6 +18,7 @@ class _State:
 
     def __init__(self):
         self._clip_lock = asyncio.Lock()
+        self.clip_on: dict = {}
 
 
 def test_a_spoken_reply_is_logged_and_a_cue_is_not(tmp_sessions):

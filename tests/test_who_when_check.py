@@ -25,9 +25,9 @@ def refused(text: str, kind: str = "c") -> bool:
     ("// live on magnus's 21:56:18 brief to orion", True), ("// (truth, vela 20:46)", True),
     ('// a row: JJ: "the words" (01:02:03)', True), ('// JJ: "he said it at 01:02"', False),
     ("// the user's own words", False), ("// a lane vega at 21:41:03 in the fixture", False),
-    ('// JJ 01-02 01:02: "Fine, make it again."', True), ('// (JJ 01:02: "the rule")', True),
-    ('// JJ 01-02: "Fine, make it again."', True), ('// (JJ, 2001-01-02: "those are pictures")', True),
-    ('// JJ: "Fine, make it again."', False), ('// (JJ: "Vega is talking now.")', False),
+    ('// JJ 01-02 01:02: "alpha"', True), ('// (JJ 01:02: "beta")', True),
+    ('// JJ 01-02: "alpha"', True), ('// (JJ, 2001-01-02: "gamma")', True),
+    ('// JJ: "alpha"', False), ('// (JJ: "delta")', False),
     ("// a lane called vega stands at its watch", False), ("// vela's lane holds its radio", False),
     ("// (a7f3c21, 11-18) the rule", True), ("// (a7f3c21) the rule", False), ("// queued 21:31:46.753, ended", False),
     ("// THE GRACE RUNS FROM THE RECORD'S SINCE (11-14, AC11 chunk 1):", True), ("// (2026-11-26, a review)", True),
@@ -70,14 +70,14 @@ def test_a_code_string_is_read_for_people_only_and_a_format_line_says_so():
 
 
 def test_his_words_are_never_read_as_a_stamp_a_quote_running_on_included():
-    text = ('# the bug (JJ: *"one of the\n# me" and re-held it (JJ: *"Dexter found there was a flag ... so\n'
-            '# it holds a watch"*). vela 14:23: the rule\n')
+    text = ('# one (JJ: *"alpha\n# beta" two (JJ: *"gamma\n'
+            '# delta epsilon"*). vela 05:06: the rule\n')
     assert sorted(w.breaches(text, "py")) == [3]
 
 
 def test_a_mention_carried_over_a_line_break_counts():
-    assert sorted(w.breaches("// (JJ approved\n// the switch 01:02 now)\n", "c")) == [2]
-    assert sorted(w.breaches("// asked by JJ\n// 01-02, \"Yeah\")\n", "c")) == [2]
+    assert sorted(w.breaches("// (one JJ\n// two 01:02)\n", "c")) == [2]
+    assert sorted(w.breaches("// asked by JJ\n// 01-02, \"alpha\")\n", "c")) == [2]
     assert w.breaches("// the run\n// at 17:55:34 in the fixture\n", "c") == {}
 
 

@@ -41,15 +41,15 @@ def test_nothing_is_queued_while_someone_is_listening(state):
 
 def test_no_clip_is_dropped_for_its_age_or_the_queues_length(state, monkeypatch):
     """The count cap and the age window this file used to pin are retired (JJ: *"I don't want a
-    expiration. I want you To you know get a reminder"*). The stack he would come back to is handled by holding the
-    stale ones for review and reminding the agent (tests/test_clip_reminders.py), never by dropping them silently,
+    expiration. I want you To you know get a reminder"*). The stack he would come back to is kept true by reminding
+    the agent while he is away (tests/test_clip_reminders.py), never by dropping them silently,
     which is what this queue did. Mutation: trim the queue in the flush again and this goes red."""
     monkeypatch.setattr(server, "_send_clip", lambda *_a, **_k: asyncio.sleep(0, True))
     queue(state, config.UNDELIVERED_MAX + 4, at=time.time() - 3 * 86400)
     state.channel_open = True
     asyncio.run(server._flush_undelivered(state))
     held = state.lane_held.get(state.lanes.current, [])
-    assert len(held) == config.UNDELIVERED_MAX + 4, "every one is still there, held for review"
+    assert len(held) == config.UNDELIVERED_MAX + 3, "the oldest is playing, and every other one is still there"
 
 
 def test_flushing_delivers_oldest_first_and_empties_the_queue(state, monkeypatch):

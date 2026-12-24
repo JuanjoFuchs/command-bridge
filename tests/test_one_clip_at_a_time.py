@@ -204,3 +204,24 @@ def _req(state, query):
     req = _Req(state, {})
     req.query = query
     return req
+
+
+@pytest.mark.parametrize("mute_at", ["before", "after"])
+def test_a_lane_he_switches_to_during_another_lanes_clip_plays_after_it_with_his_mic_muted(state, mute_at):
+    """His mute is his microphone: a live reply plays through it, and so does a held clip when he switches to a quiet
+    room. With another lane's clip still playing, the held ones waited for his unmute. **Verify by mutation:** drop
+    `resend` from the marks `_flush_lane_held` makes, and this goes red."""
+    sock = _Sock()
+    state.clients.add(sock)
+    state.lanes.switch("magnus")
+    state.muted = mute_at == "before"
+    playing = asyncio.run(server._speak(state, "magnus talks", None, lane="magnus"))["id"]
+    for text in ("atlas one", "atlas two"):
+        asyncio.run(server._speak(state, text, None, lane="atlas"))
+    asyncio.run(server._set_lane(state, "atlas", why="tap"))
+    state.muted = True
+    assert _sent(sock) == ["magnus talks"], "the precondition: his switch waits for the clip that is playing"
+    _played(state, sock, playing)
+    assert _sent(sock) == ["magnus talks", "atlas one"]
+    _played(state, sock, _on_air_id(state, "atlas"))
+    assert _sent(sock) == ["magnus talks", "atlas one", "atlas two"] and not state.lane_held.get("atlas")

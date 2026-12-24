@@ -99,6 +99,20 @@ def test_the_watch_next_leads_with_the_cut_clip():
     assert result["next_why"].startswith("1 clip of yours WAS CUT OFF (he talked over it after 1.8s of 9.3s")
 
 
+def test_a_clip_with_no_receipt_is_never_called_unheard():
+    """A lost receipt looks the same as a clip his page skipped: an agent told "he did NOT hear it" repeats what he
+    did hear."""
+    import types
+
+    from command_bridge import cli
+    result = {"next": "command-bridge watch --lane atlas --since 5",
+              "played": [{"clip": "c1", "text": "x", "cut": "no_receipt"}]}
+    cli._lead_next_with_reissue(result, types.SimpleNamespace(session="main", lane="atlas"))
+    assert result["next"] == 'command-bridge say --lane atlas --now "…"'
+    assert "NO RECEIPT came for 1 clip of yours" in result["next_why"] and "MAY not have heard" in result["next_why"]
+    assert "CUT OFF" not in result["next_why"] and "did NOT hear" not in result["next_why"]
+
+
 def test_the_shell_marks_a_barge_in_before_it_stops_the_clip():
     """The mark has to be on the source BEFORE `stop()`, because `stop()` is what fires the end
     event that sends the receipt."""

@@ -36,7 +36,6 @@ import android.widget.TextView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -90,6 +89,14 @@ class MainActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean =
                     route(req.url)
+                // THE HOME LISTENER'S OWN CERTIFICATE: the page proceeds only when it is his pin and the host a
+                // private IPv4 literal ([Net]); every other certificate error is refused, as before.
+                override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler,
+                                                error: android.net.http.SslError) {
+                    val host = try { Uri.parse(error.url).host } catch (_: Exception) { null }
+                    val der = try { error.certificate.x509Certificate?.encoded } catch (_: Exception) { null }
+                    if (Net.webViewMayProceed(host, der)) handler.proceed() else handler.cancel()
+                }
                 override fun onPageStarted(view: WebView, u: String, favicon: android.graphics.Bitmap?) {
                     coverState.pageStarted(android.os.SystemClock.elapsedRealtime()); scheduleCoverCheck()
                 }
@@ -161,7 +168,7 @@ class MainActivity : Activity() {
             try {
                 val body = JSONObject().put("action", "switch").put("name", lane).toString()
                     .toRequestBody("application/json".toMediaType())
-                OkHttpClient().newCall(Request.Builder().url("${pick.url}/lane")
+                Net.client().newCall(Request.Builder().url("${pick.url}/lane")
                     .header(Protocol.DEVICE_HEADER, key).post(body).build()).execute().close()
             } catch (_: Exception) {}
         }, "cb-open-lane").start()
@@ -263,7 +270,7 @@ class MainActivity : Activity() {
      */
     private fun learnPaths(via: AppPath, key: String) {
         try {
-            OkHttpClient().newCall(Request.Builder().url("${via.url}/paths")
+            Net.client().newCall(Request.Builder().url("${via.url}/paths")
                 .header(Protocol.DEVICE_HEADER, key).build()).execute().use { r ->
                 if (r.code == 200) {
                     val got = PathSet.parse(JSONObject(r.body?.string() ?: "{}").optJSONArray("paths"))
@@ -476,8 +483,10 @@ class MainActivity : Activity() {
             val result = try {
                 val body = JSONObject().put("code", link.code).put("name", Build.MODEL).toString()
                     .toRequestBody("application/json".toMediaType())
-                // At the home address when the link has one: it works with the tunnel down (spec 034).
-                OkHttpClient().newCall(Request.Builder().url("${link.exchangeBase}/pair/exchange").post(body).build())
+                // At the home address when the link has one: it works with the tunnel down (spec 034). The link's
+                // pin is trusted for this one exchange; it is stored with the home path only if the exchange works.
+                link.pin?.let { Net.pins = Net.pins + it }
+                Net.client().newCall(Request.Builder().url("${link.exchangeBase}/pair/exchange").post(body).build())
                     .execute().use { r ->
                         val j = JSONObject(r.body?.string() ?: "{}")
                         if (r.isSuccessful && j.has("device_key")) {
@@ -492,7 +501,8 @@ class MainActivity : Activity() {
             } catch (e: Exception) { "Pairing failed: ${e.message}" }
             main.post {
                 if (result == null) { loadedBase = null; showPageOrSetup() }
-                else { status.text = result; panel.visibility = View.VISIBLE }
+                // A failed exchange leaves only the stored pins trusted, not the link's.
+                else { Paths.load(prefs); status.text = result; panel.visibility = View.VISIBLE }
             }
         }.start()
     }

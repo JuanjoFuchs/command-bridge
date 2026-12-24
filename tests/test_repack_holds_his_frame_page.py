@@ -136,9 +136,16 @@ def test_a_frame_growing_elsewhere_leaves_his_frame_where_it_was_on_screen(board
     board.page.wait_for_timeout(800)
     before = board.rect("his")
     assert 0 <= before["sx"] < 1280 and 0 <= before["sy"] < 800, f"his frame is not on screen: {before}"
+    said = []                               # what the page tells the log about the re-pack, and the route's answer
+    board.page.on("response", lambda r: said.append((r.status, r.request.post_data_json))
+                  if "/canvas/repack" in r.url else None)
     board.grow_first()
     board.page.wait_for_timeout(1500)
     _held(before, board.rect("his"))
+    moved = [body for status, body in said if status == 200 and body["moved"]]
+    assert moved, f"frames moved and the page never said so: {said}"
+    assert all(b["lane"] == LANE and b["why"] in ("frame", "drawn", "resize") and b["anchor"] == b["seen_frame"] == "his"
+               and b["cam_moved"] and not b["hidden"] for b in moved), moved
 
 
 def test_a_grow_in_the_middle_of_his_drag_is_not_undone_by_its_next_move(board):

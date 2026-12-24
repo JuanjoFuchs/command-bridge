@@ -23,6 +23,9 @@
   #open[hidden], #details[hidden] { display:none; }
   #details { margin-top:14px; font-size:.85rem; color:var(--dim); word-break:break-all; }
   #status { margin:0 0 14px; }
+  #qr { background:#fff; padding:12px; border-radius:10px; width:max-content; margin:0 auto 14px; }
+  #qr[hidden] { display:none; }
+  #qr svg { display:block; width:260px; height:260px; }
   button { margin-top:16px; padding:10px 14px; border-radius:8px; border:1px solid var(--edge);
            background:transparent; color:var(--fg); font:inherit; cursor:pointer; }
 </style>
@@ -30,15 +33,19 @@
 <body>
 <main>
   <h1>Pair the phone app</h1>
-  <p>Open this page on the phone, then tap the button. The code works once and expires.</p>
+  <p>On the laptop, scan the code with the phone. On the phone, tap the button. The code works once and expires.</p>
   <div class="card">
     <div id="status">Making a pairing code…</div>
+    <!-- THE HOME WI-FI PAIRS FROM THE LAPTOP: this QR carries the app's own link (home address, the home
+         listener's certificate pin, the one-time code). -->
+    <div id="qr" hidden></div>
     <!-- target=_top: Chrome on Android hands an intent:// link to an app only from the top window. -->
     <a id="open" href="#" target="_top" hidden>Open in Command Bridge app</a>
     <div id="details" hidden></div>
     <button id="again" type="button">New code</button>
   </div>
 </main>
+<script src="/vendor/qrcodegen-9a217d4/qrcodegen.js"></script>
 <script>
 (() => {
   "use strict";
@@ -46,9 +53,34 @@
   const $status = document.getElementById("status");
   const $open = document.getElementById("open");
   const $details = document.getElementById("details");
+  const $qr = document.getElementById("qr");
+  // The QR of `text`, drawn as SVG rects made one by one, never from markup. False when the encoder did not load.
+  function drawQr(text) {
+    while ($qr.firstChild) $qr.removeChild($qr.firstChild);
+    if (typeof qrcodegen === "undefined") return false;
+    const qr = qrcodegen.QrCode.encodeText(text, qrcodegen.QrCode.Ecc.MEDIUM);
+    const NS = "http://www.w3.org/2000/svg", border = 2, n = qr.size + border * 2;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${n} ${n}`);
+    svg.setAttribute("shape-rendering", "crispEdges");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "QR code: the Command Bridge app's pairing link");
+    for (let y = 0; y < qr.size; y++) {
+      for (let x = 0; x < qr.size; x++) {
+        if (!qr.getModule(x, y)) continue;
+        const r = document.createElementNS(NS, "rect");
+        r.setAttribute("x", x + border); r.setAttribute("y", y + border);
+        r.setAttribute("width", 1); r.setAttribute("height", 1);
+        svg.appendChild(r);
+      }
+    }
+    $qr.appendChild(svg);
+    return true;
+  }
   async function mint() {
     $open.hidden = true;
     $details.hidden = true;
+    $qr.hidden = true;
     if (!token) { $status.textContent = "This link needs its ?token= — ask for the pairing link again."; return; }
     $status.textContent = "Making a pairing code…";
     try {
@@ -64,6 +96,8 @@
       $status.textContent = `Ready. One use, expires in ${mins} min.`;
       $details.textContent = `Or copy into the phone: ${j.link}`;
       $details.hidden = false;
+      // The home Wi-Fi path is in the link only with its pin; then the phone can scan it from this screen.
+      if (j.lan && j.pin) $qr.hidden = !drawQr(j.link);
     } catch (e) {
       $status.textContent = "Couldn't make a pairing code: " + e.message;
     }

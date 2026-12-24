@@ -103,7 +103,8 @@ def room(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "_live_viewport", lambda session, lane: None)
     stamps: list[dict] = []
     monkeypatch.setattr(server.timing, "stamp", lambda session, event, **kw: stamps.append({"event": event, **kw}))
-    return root, types.SimpleNamespace(session="main"), stamps
+    # (a page of his connected and on screen, never having said otherwise: every frame runs at its own every_s)
+    return root, types.SimpleNamespace(session="main", clients={"page"}, native_clients={}, page_views={}), stamps
 
 
 def _pass(st, last, now):
@@ -182,6 +183,91 @@ def test_trust_says_what_it_will_run_unattended(tmp_path):
     _frame(root, trust=False)
     r = live.trust(root / "magnus", "board", CTX)
     assert r["trusted"] and r["schedule"] == {"refresh": 120.0}
+
+
+def test_with_no_page_on_screen_a_frame_runs_at_most_every_unseen_period(room):
+    """Nobody can see a board while no page of his is on screen: it still keeps itself current, ten minutes apart."""
+    root, st, _ = room
+    st.clients = set()                                                    # no page connected
+    folder = _frame(root)                                                 # every_s 120
+    last: dict = {}
+    _age(folder, 200)
+    assert _pass(st, last, 1000.0) == [], "120 s old is not due while nobody sees it"
+    _age(folder, server.config.LIVE_UNSEEN_EVERY_S + 10)
+    assert [r["ok"] for r in _pass(st, last, 1001.0)] == [True], "it still keeps itself current while hidden"
+    st.clients, st.page_views = {"page"}, {"p": {"visible": False, "at": time.time()}}     # a page, hidden
+    _age(folder, 200)
+    assert _pass(st, last, 2000.0) == []
+
+
+def test_a_page_that_comes_on_screen_gets_every_stale_frame_at_once_not_at_the_next_tick(room, monkeypatch):
+    """Through the schedule loop itself: with no page, a 200 s old frame waits; a page connects and calls
+    _live_wake (the socket handler and a view report back on screen both do) and the frame runs at once."""
+    root, st, _ = room
+    st.clients = set()
+    folder = _frame(root)                                                 # every_s 120
+    _age(folder, 200)
+    hub = types.SimpleNamespace(sessions={"main": st}, live_wake=None)
+    st.hub = hub
+    monkeypatch.setattr(server.config, "LIVE_SCHEDULE_TICK_S", 60.0)
+
+    async def go():
+        hub.live_wake = asyncio.Event()
+        task = asyncio.create_task(server._live_schedule_loop({"state": st}))
+        await asyncio.sleep(0.5)
+        before = live.read_data(folder)
+        st.clients = {"page"}                                             # a page connects
+        server._live_wake(st)
+        for _ in range(100):
+            if live.read_data(folder) != before:
+                break
+            await asyncio.sleep(0.1)
+        task.cancel()
+        return before, live.read_data(folder)
+    before, after = asyncio.run(go())
+    assert before != after and after["data"]["n"] == 1, "it ran within seconds of the page, not at the 60 s tick"
+
+
+def test_a_view_report_back_on_screen_wakes_the_schedule(monkeypatch):
+    st = server.TunnelState("lw", token=None)
+    monkeypatch.setattr(server, "_session_of", lambda r: st)
+    monkeypatch.setattr(server, "_check", lambda r, s: (True, ""))
+    st.page_views["p"] = {"visible": False, "at": time.time(), "seq": 1}
+
+    class _Req:
+        def __init__(self, body):
+            self._body = body
+            self.method = "POST"
+            self.query = {}
+            self.app = {}
+
+        async def json(self):
+            return self._body
+    st.hub.live_wake.clear()
+    asyncio.run(server.handle_page_view(_Req({"id": "p", "load": "l", "visible": True, "open": False, "lane": None,
+                                              "frame": None, "seq": 2})))
+    assert st.hub.live_wake.is_set()
+
+
+def test_a_page_socket_that_connects_wakes_the_schedule(monkeypatch, tmp_path):
+    """The socket handler itself, over a real in-process socket: connecting is enough, no view report needed."""
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
+    st = server.TunnelState("lw", token=None)
+    app = web.Application()
+    app["state"], app["lan"] = st, None
+    app.router.add_get("/ws", server.handle_ws)
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            assert not st.hub.live_wake.is_set()
+            ws = await c.ws_connect("/ws")
+            await ws.receive_json(timeout=5)
+            woke = st.hub.live_wake.is_set()
+            await ws.close()
+            return woke
+    assert asyncio.run(go()), "a page connected and the live schedule was left asleep"
 
 
 def test_the_schedule_loop_starts_with_the_server():

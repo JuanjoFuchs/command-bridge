@@ -93,6 +93,12 @@ AC7 = {
         "test_a_chain_counts_each_invocation_and_drops_trivial_utilities": "here:test_commands_are_named_by_fleets_split",
         "test_a_script_is_charted_as_the_script": "here:test_commands_are_named_by_fleets_split",
         "test_inline_code_is_one_python_call_not_its_statements": "here:test_commands_are_named_by_fleets_split",
+        "test_what_runs_after_a_typed_text_counts_and_the_text_never_does": "here:test_commands_are_named_by_fleets_split",
+        "test_a_quoted_path_beside_a_typed_text_is_the_program_it_names": "here:test_commands_are_named_by_fleets_split",
+        "test_a_function_the_line_defines_is_no_command": "here:test_commands_are_named_by_fleets_split",
+        "test_no_word_of_a_quoted_text_or_a_comment_is_a_command": "here:test_commands_are_named_by_fleets_split",
+        "test_a_quoted_word_is_never_a_subcommand": "here:test_commands_are_named_by_fleets_split",
+        "test_a_long_line_is_read_in_one_pass": "here:test_commands_are_named_by_fleets_split",
         "test_the_reader_records_commands_per_subcommand": "here:test_the_reader_records_commands_per_subcommand",
     },
     "test_fleet_concurrent_reads.py": {
@@ -893,8 +899,8 @@ def _use(tid, name, inp, ts, blob=False):
 
 
 def test_fleet_is_read_with_exactly_the_two_named_differences_and_counts_them(tmp_path):
-    """A call's `api-request-blob` copy is not counted again, and a quoted word is never a program; the activity
-    says how many of each it changed (numbers: a quoted word may be private)."""
+    """A call's `api-request-blob` copy is not counted again, and a quoted word is never a program, which the board's own
+    parser now holds too; the activity says how many of each it changed (numbers: a quoted word may be private)."""
     ts = dt.datetime.now(dt.timezone.utc).isoformat()
     log = tmp_path / "s.jsonl"
     log.write_text("\n".join([
@@ -904,11 +910,12 @@ def test_fleet_is_read_with_exactly_the_two_named_differences_and_counts_them(tm
     ]) + "\n", encoding="utf-8")
     since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=1)
     raw = fleet._read_claude_log(str(log), since, store={})
-    assert raw["files"]["/x/a.py"]["edit"] == 2 and "private" in raw["commands"]   # fleet.py as it is
+    assert raw["files"]["/x/a.py"]["edit"] == 2                                # fleet.py as it is
+    assert set(raw["commands"]) == {"git commit"}                              # a quoted word is no command on the board either
     act = fleet._read_claude_log(str(log), since, store={}, spec005=True)
     assert act["files"]["/x/a.py"]["edit"] == 1
     assert set(act["commands"]) == {"git commit"}
-    assert act["spec005"] == {"copies": 1, "quoted": 1}
+    assert act["spec005"] == {"copies": 1, "quoted": 0}
     assert str(log) not in fleet._LOG_STATE                                           # the board's state untouched
 
 

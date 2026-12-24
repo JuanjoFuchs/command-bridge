@@ -257,6 +257,10 @@ class Page:
             time.sleep(0.05)
         raise AssertionError(f"no turn was logged for {text!r}")
 
+    def orb(self, on: bool) -> None:
+        """Turn the orb on or off, as his tap on the power button does: the page's `channel` message."""
+        self._call(self._ws.send_json({"type": "channel", "value": on}))
+
     def clip_texts(self) -> list[str]:
         with self._lock:
             return [c.get("text", "") for c in self.clips]

@@ -39,8 +39,16 @@ def _st(request: web.Request) -> canvas.CanvasState:
     the default session — never the one the page happens to show. Every canvas route resolves it
     here, so there is one rule. A name that is not a session name is a 400 with its remedy, never a
     folder: the name becomes `sessions/<name>.canvas/`."""
+    # A READ NEVER MAKES A SESSION. An op may still start one, as drawing in it always has.
+    session = request.query.get("session")
     try:
-        return canvas.state(request.query.get("session"))
+        if request.method in ("GET", "HEAD") and not canvas.exists(session):
+            raise web.HTTPNotFound(
+                text=json.dumps({"error": "no such session: %r" % str(session), "code": "unknown_session",
+                                 "remedy": "draw a frame in it first, or omit ?session= for the default "
+                                           "session"}),
+                content_type="application/json")
+        return canvas.state(session)
     except canvas.InvalidSession as exc:
         raise web.HTTPBadRequest(
             text=json.dumps({"error": "not a session name: %r" % str(exc), "code": "invalid_session",
@@ -263,6 +271,13 @@ STREAM_RECONNECT_WHY = {"dropped", "stalled"}
 bound. The only names `canvas_stream_open` stamps; the route is open."""
 
 
+def _key_secret(request: web.Request) -> str | None:
+    """What this server keys a live frame with (live.frame_key): ITS token, read from the app that took the request, so
+    two servers in one process never share one. None on the standalone canvas server, which has no token."""
+    st = request.app.get("state") if hasattr(request, "app") else None
+    return getattr(st, "token", None) or None
+
+
 async def handle_events(request: web.Request) -> web.StreamResponse:
     """The canvas SSE stream. Replays version -> sync -> armed cues -> backlog frames, then streams
     live events until the browser goes away. A UI page names its view and load (`?view=&load=`) so
@@ -274,15 +289,26 @@ async def handle_events(request: web.Request) -> web.StreamResponse:
     })
     st = _st(request)
     await resp.prepare(request)
+    # A LIVE FRAME GOES OUT WITH ITS KEY, for this server's token and this stream's session (live.keyed_frame).
+    from .. import live as _live
+    secret = _key_secret(request)
+
+    def keyed(event: str, payload: dict) -> dict:
+        return _live.keyed_frame(payload, secret, st.name) if event == "frame" else payload
 
     canvas.sweep_expired(st, why="connect")   # up to the moment, so this page is never sent a frame it would drop next
     q = _LoopQueue(asyncio.get_running_loop())
+    # WHO THIS STREAM IS, so a page that takes camera moves and never answers them can be named (canvas.silent_streams)
+    # (read defensively: naming a stream must never stop it from opening)
+    canvas.tag_stream(q, request.query.get("view"), getattr(request, "remote", None),
+                      (getattr(request, "headers", None) or {}).get("User-Agent") or "")
     with canvas._lock:
         st.subscribers.append(q)  # type: ignore[arg-type]  # duck-typed: `put` is all a subscriber needs
         backlog, lane_ids, hidden = canvas._replay(st)
         live, hands = st.live, dict(st.hands)
         armed = list(st.armed.values())
         point = dict(st.point.get(live) or {})
+        files = canvas._file_versions(st)
 
     # A PAGE RECONNECTING ITS STREAM SAYS SO, AND WHY (G3, vela): nothing in the log showed
     # that his phone's canvas stream had died in the background and was catching up when a look arrived. The page
@@ -317,6 +343,8 @@ async def handle_events(request: web.Request) -> web.StreamResponse:
         looplag.first_sync()
         for a in armed:
             await resp.write(_sse("cue", a))
+        for f in files:            # before the frames: the page keeps them and applies each as its frame lands
+            await resp.write(_sse("file", f))
         gate = _ReplayGate(backlog)
 
         async def pump() -> None:
@@ -330,14 +358,14 @@ async def handle_events(request: web.Request) -> web.StreamResponse:
                 gate.held.append(item)
             while gate.held and gate.ready(*gate.held[0]):
                 event, payload = gate.held.pop(0)
-                await resp.write(_sse(event, payload))
+                await resp.write(_sse(event, keyed(event, payload)))
                 gate.sent_live(event, payload)
 
         for lane, frame in backlog:
             fkey = (lane, str(frame.get("id")))   # not `key`: that one is this stream's view count
             if fkey in gate.skip:
                 continue                       # a live edit or removal already said what this frame is now
-            await resp.write(_sse("frame", {**frame, "lane": lane}))
+            await resp.write(_sse("frame", keyed("frame", {**frame, "lane": lane})))
             if frame.get("rows"):
                 await resp.write(_sse("rows", {"id": frame["id"], "lane": lane,
                                                "insert": frame["rows"], "remove_all": True,
@@ -371,7 +399,7 @@ async def handle_events(request: web.Request) -> web.StreamResponse:
             if item is _END:
                 break
             event, payload = item
-            await resp.write(_sse(event, payload))
+            await resp.write(_sse(event, keyed(event, payload)))
     except (ConnectionResetError, ConnectionError, asyncio.CancelledError, _StreamEnded):
         pass
     finally:
@@ -479,6 +507,48 @@ LOOK_SUPERSEDED_BY = {"look", "replay", "point", "cue", "clip", "link", "zoom", 
 --show on his phone came back `superseded` and the log could not say by what. Only these names are stamped."""
 _LANE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 _VIEW_ID = re.compile(r"^[A-Za-z0-9]{1,64}$")
+_FRAME_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+REPACK_WHY = {"repack", "lane", "open", "resize", "chart", "frame", "drawn", "remove", "clear", "hidden", "other"}
+"""Why the page re-packed a lane (page.py `layout(why)`): only these names are stamped.
+`frame` is one that arrived or changed, `drawn` the same one once its content has landed."""
+
+
+_repack_reports: list[float] = []   # the re-pack log's own LOOK_REPORTS_PER_WINDOW
+
+
+def _frame_name(v):
+    return v if isinstance(v, str) and _FRAME_NAME.match(v) else None
+
+
+async def handle_repack(request: web.Request) -> web.Response:
+    """`POST /canvas/repack {lane, why, anchor, seen_frame, in_view, moved, cam_moved, hidden}`: a page re-packed a lane
+    and frames moved. Stamped as `canvas_repack`: which lane, why, the frame it kept under him (`anchor`), the one it
+    last settled on (`seen_frame`), the one at the view's centre after, how many frames moved, whether the camera
+    followed, and whether the tab was hidden. A look that landed and was off his screen ten seconds later could not be
+    read from the log without it. Bounded like `/canvas/look-outcome`: only known names, frame-shaped ids and bounded
+    numbers, and at most LOOK_REPORTS_PER_WINDOW of its own per window."""
+    st = _st(request)
+    now = time.monotonic()
+    # ITS OWN BUDGET, never the look answers': a burst of re-packs (a resize, fonts settling) spending theirs would 429
+    # the answers that keep a live page from reading silent (canvas.silent_streams).
+    _repack_reports[:] = [t for t in _repack_reports if now - t < LOOK_REPORT_WINDOW_S]
+    if len(_repack_reports) >= LOOK_REPORTS_PER_WINDOW:
+        return web.json_response({"error": "too many reports", "code": "rate_limited"}, status=429)
+    _repack_reports.append(now)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001 — a bad body is a 400, not a crash
+        return web.json_response({"error": "bad json"}, status=400)
+    if not isinstance(body, dict) or body.get("why") not in REPACK_WHY:
+        return web.json_response({"error": "unknown why", "code": "bad_request"}, status=400)
+    lane = body.get("lane")
+    flags = {k: body[k] for k in ("cam_moved", "hidden") if isinstance(body.get(k), bool)}
+    timing.stamp(st.name, "canvas_repack", why=body["why"],
+                 lane=lane if isinstance(lane, str) and _LANE_NAME.match(lane) else None,
+                 anchor=_frame_name(body.get("anchor")), seen_frame=_frame_name(body.get("seen_frame")),
+                 in_view=_frame_name(body.get("in_view")), moved=_bounded(body.get("moved"), 10000),
+                 peer=request.remote, **flags)
+    return web.json_response({"ok": True})
 
 
 def _bounded(v, hi):
@@ -531,6 +601,8 @@ async def handle_look_outcome(request: web.Request) -> web.Response:
         flags["gesture"] = body["gesture"]
     if body.get("by") in LOOK_SUPERSEDED_BY:
         flags["by"] = body["by"]
+    if _frame_name(body.get("seen_frame")):                   # the frame a re-pack would keep under him now
+        flags["seen_frame"] = body["seen_frame"]
     timing.stamp(st.name, "canvas_look_outcome", at=_bounded(body.get("at"), 1e10), kind=body["kind"],
                  outcome=body["outcome"], lane=lane if isinstance(lane, str) and _LANE_NAME.match(lane) else None,
                  waited_ms=_bounded(body.get("waited_ms"), 3.6e6),
@@ -593,19 +665,39 @@ async def handle_live_file(request: web.Request) -> web.StreamResponse:
     never its manifest, data or scripts; under PAGE_CSP, so the page has no network but its own folder."""
     from .. import live
     from . import folder as fs
-    store = _st(request).store
+    # NO REFERER ON ANYTHING A LIVE FRAME LOADS: its path carries its key (live.frame_key), so a page that pulled in an
+    # outside URL would otherwise send the key out with it. Every answer here says so, a refusal included.
+    no_ref = {"Referrer-Policy": "no-referrer"}
+    missing = web.json_response({"error": "not found"}, status=404, headers=no_ref)
+    st = _st(request)
     lane, frame, rel = request.match_info["lane"], request.match_info["frame"], request.match_info["path"]
-    if not store.enabled or fs.safe_name(lane) != lane or fs.safe_name(frame) != frame:
-        return web.json_response({"error": "not found"}, status=404)
+    if fs.safe_name(lane) != lane or fs.safe_name(frame) != frame:
+        return missing
+    # THE SESSION AND THE KEY THE CANVAS BUILT INTO THE SRC (`@<session>/~<key>/`), taken off: the session is the path's,
+    # since the page's sibling files never carry its `?session=`; another frame's (or session's) key is refused here too.
+    route = live.route_of(rel, _key_secret(request), st.name, lane, frame)
+    if route is None:
+        return missing
+    session, rel = route
+    if session != st.name:
+        try:
+            if not canvas.exists(session):          # (a read never makes a session: see _st)
+                return missing
+            st = canvas.state(session)
+        except canvas.InvalidSession:
+            return missing
+    store = st.store
+    if not store.enabled:
+        return missing
     folder = live.folder_of(store.lane_dir(lane), frame)
     path = live.served_file(folder, rel)
     if path is None:
-        return web.json_response({"error": "not found"}, status=404)
+        return missing
     # Bytes, not a FileResponse: the page gets CB's key kit appended (live.LIVE_KIT). A live frame's files are small.
     return web.Response(body=live.served_bytes(folder, path),
                         headers={"Content-Type": live.WEB_TYPES[path.suffix.lower()],
                                  "Content-Security-Policy": live.PAGE_CSP,
-                                 "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+                                 "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", **no_ref})
 
 
 async def handle_canvas_page(request: web.Request) -> web.Response:
@@ -636,12 +728,12 @@ async def handle_canvas_status(request: web.Request) -> web.Response:
     """The canvas half of `command-bridge status` (spec 005 FR4): which lane is live and the frames
     present per lane. A GET — the draw ops are POSTs under /canvas/<op> — so it never mutates.
     Optional ?lane= scopes the frame list to one lane."""
-    from .folder import needs_script, wall_of_text
+    from .folder import needs_script, server_picture, wall_of_text
 
     st = _st(request)
     which = request.query.get("lane") or ""
 
-    def advice(f: dict) -> dict:
+    def advice(lane: str, f: dict) -> dict:
         # spec 022: with no `set` to return them, the draw-time feedback rides on each frame here —
         # its file, a render failure the page reported, and the wall-of-text advisory.
         out: dict = {}
@@ -665,6 +757,10 @@ async def handle_canvas_status(request: web.Request) -> web.Response:
         nudge = wall_of_text(str(f.get("content") or ""), str(f.get("kind") or ""))
         if nudge:
             out["wall_of_text"] = nudge
+        folder = st.store.lane_dir(lane) / str(f["file"]) if f.get("file") and f.get("kind") == "live" else None
+        named = server_picture(str(f.get("content") or ""), str(f.get("kind") or ""), folder)
+        if named:
+            out["server_picture"] = named
         return out
 
     shows = request.app.get(PAGES_SHOWING)
@@ -678,7 +774,7 @@ async def handle_canvas_status(request: web.Request) -> web.Response:
                     showing[lane] = []
 
     def reading(lane: str, fid: str) -> dict | None:
-        # The pages showing the lane, strictest of them; else the last open canvas's reading, as before. Only a
+        # The page his hand was on last, or those showing the lane; with neither, the last open canvas's. Only a
         # reading taken after the frame's last write counts (canvas.current_reading).
         f = (st.lanes.get(lane) or {}).get(fid) or {}
         return canvas.current_reading(st.readings.get(lane) or {}, st.geometry.get(lane) or {},
@@ -690,7 +786,7 @@ async def handle_canvas_status(request: web.Request) -> web.Response:
         clients = len(canvas._live_subscribers(st))
         lanes = {
             lane: [{"id": f.get("id"), "kind": f.get("kind"), "title": f.get("title", ""),
-                    **advice(f),
+                    **advice(lane, f),
                     # spec 019 FR2: each frame carries its legibility — the page-measured effective
                     # min font, the contain-fit scale, and `readable` against READABLE_PX. Null when
                     # no page is connected (nothing to measure), the same contract as the viewport.
@@ -801,6 +897,7 @@ def setup(app: web.Application) -> None:
     app.router.add_get("/canvas/live/{lane}/{frame}/{path:.+}", handle_live_file)  # a live frame's own files
     app.router.add_post("/canvas/page-trouble", handle_page_trouble)    # before {op}, which would swallow it
     app.router.add_post("/canvas/look-outcome", handle_look_outcome)    # likewise
+    app.router.add_post("/canvas/repack", handle_repack)                # likewise
     app.router.add_post("/canvas/{op}", handle_canvas_op)
     app.router.add_post("/switch", handle_switch)
     app.router.add_post("/placed", handle_placed)

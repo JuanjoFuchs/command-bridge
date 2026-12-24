@@ -110,7 +110,8 @@ speech without leaving a trace, which is the one failure lanes exist to make imp
 - [x] **AC-2** `unit:tests/test_lane_hold.py` — **FR2/NFR1.** A `played` receipt releases the
       server's copy, so nothing accumulates for a clip he heard.
 - [x] **AC-3** `unit:tests/test_lane_hold.py` — **NFR2.** Barge-in still empties the live lane's
-      `undelivered`, asserted by driving the real barge path.
+      `undelivered`, asserted by driving the real barge path. (Since then it empties onto the lane's hold: nothing he
+      has not heard is lost untold.)
 - [x] **AC-4** `unit:tests/test_lane_hold.py` — the guard against re-coupling now names the
       DESTRUCTIVE calls. ⚠ **It previously asserted that the string `lane_held` was absent from
       `_maybe_barge`, and this spec broke that proxy without breaking the guarantee** — barge-in

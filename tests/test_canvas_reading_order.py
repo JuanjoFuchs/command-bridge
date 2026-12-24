@@ -257,7 +257,7 @@ def test_a_board_in_reading_order_with_a_gap_is_not_re_packed():
 
 
 def test_the_page_re_packs_an_out_of_order_lane_once_when_he_cant_see_it():
-    layout = _block(PAGE, "function layout() {")
+    layout = _block(PAGE, "function layout(why) {")
     assert "outOfReadingOrder(items, spots)" in layout
     assert "repackLater.add(live)" in layout and "repackNow(live)" in layout
     assert "!migrating" in layout
@@ -275,7 +275,7 @@ def test_a_frame_wider_than_the_row_still_gets_its_own_row():
 
 
 def test_the_page_lays_out_through_the_packer_in_lane_order():
-    layout = _block(PAGE, "function layout() {")
+    layout = _block(PAGE, "function layout(why) {")
     assert "packFrames(items, aspect, GAP)" in layout
     assert "for (const id of order)" in layout
     assert "sort(" not in layout                     # creation order goes in as it is

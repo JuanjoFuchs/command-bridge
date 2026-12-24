@@ -64,33 +64,43 @@ class ProtocolTest {
         assertNull(Protocol.parsePairLink("commandbridge://other?base=https%3A%2F%2Fa.app&code=c"))
     }
 
-    @Test fun aPairLinkCarriesTheLanAddressBesideTheTunnel() {           // spec 034 AC4
+    private val pin = "ab".repeat(32)
+
+    @Test fun aPairLinkCarriesTheLanAddressAndItsPinBesideTheTunnel() {   // spec 034 AC4
         val both = Protocol.parsePairLink("commandbridge://pair?base=https%3A%2F%2Fa.app" +
-            "&lan=http%3A%2F%2F192.168.1.42%3A8765&code=c")!!
+            "&lan=https%3A%2F%2F192.168.1.42%3A8765&pin=$pin&code=c")!!
         assertEquals("https://a.app", both.base)
-        assertEquals("http://192.168.1.42:8765", both.lan)
-        assertEquals("http://192.168.1.42:8765", both.exchangeBase)
-        val lanOnly = Protocol.parsePairLink("commandbridge://pair?lan=http%3A%2F%2F10.0.0.4%3A8765&code=c")!!
+        assertEquals("https://192.168.1.42:8765", both.lan)
+        assertEquals(pin, both.pin)
+        assertEquals("https://192.168.1.42:8765", both.exchangeBase)
+        val lanOnly = Protocol.parsePairLink("commandbridge://pair?lan=https%3A%2F%2F10.0.0.4%3A8765&pin=$pin&code=c")!!
         assertNull(lanOnly.base)
-        assertEquals("http://10.0.0.4:8765", lanOnly.exchangeBase)
+        assertEquals("https://10.0.0.4:8765", lanOnly.exchangeBase)
         val tunnelOnly = Protocol.parsePairLink("commandbridge://pair?base=https%3A%2F%2Fa.app&code=c")!!
         assertNull(tunnelOnly.lan)
+        assertNull(tunnelOnly.pin)
         assertEquals("https://a.app", tunnelOnly.exchangeBase)
     }
 
-    @Test fun aLanAddressMustBePrivateHttpWithAPort() {                    // spec 034 AC4
-        for (bad in listOf("http%3A%2F%2F8.8.8.8%3A8765", "https%3A%2F%2F192.168.1.42%3A8765",
-                           "http%3A%2F%2F192.168.1.42", "http%3A%2F%2Fevil.example%3A80",
-                           "http%3A%2F%2F100.101.1.2%3A8765", "http%3A%2F%2F172.32.0.1%3A8765",
-                           "http%3A%2F%2F192.168.01.1%3A8765")) {
-            assertNull(bad, Protocol.parsePairLink("commandbridge://pair?base=https%3A%2F%2Fa.app&lan=$bad&code=c"))
+    @Test fun aLanAddressMustBePrivateHttpsWithAPortAndItsPin() {          // spec 034 AC4
+        for (bad in listOf("https%3A%2F%2F8.8.8.8%3A8765", "http%3A%2F%2F192.168.1.42%3A8765",
+                           "https%3A%2F%2F192.168.1.42", "https%3A%2F%2Fevil.example%3A443",
+                           "https%3A%2F%2F100.101.1.2%3A8765", "https%3A%2F%2F172.32.0.1%3A8765",
+                           "https%3A%2F%2F192.168.01.1%3A8765")) {
+            assertNull(bad, Protocol.parsePairLink("commandbridge://pair?base=https%3A%2F%2Fa.app&lan=$bad&pin=$pin&code=c"))
         }
+        // A home address without a valid pin is refused, never trusted by its address.
+        for (badPin in listOf("", "ab", "AB".repeat(32), "zz".repeat(32))) {
+            assertNull(badPin, Protocol.parsePairLink(
+                "commandbridge://pair?lan=https%3A%2F%2F192.168.1.42%3A8765&pin=$badPin&code=c"))
+        }
+        assertNull(Protocol.parsePairLink("commandbridge://pair?lan=https%3A%2F%2F192.168.1.42%3A8765&code=c"))
         assertNull(Protocol.parsePairLink("commandbridge://pair?code=c"))
         assertTrue(Protocol.isPrivateV4("172.16.0.1") && Protocol.isPrivateV4("172.31.255.255"))
     }
 
     @Test fun homeWhenItAnswersElseTheTunnel() {                          // spec 034 AC5
-        val lan = "http://192.168.1.42:8765"; val tunnel = "https://a.app"
+        val lan = "https://192.168.1.42:8765"; val tunnel = "https://a.app"
         assertEquals(lan to "home", Protocol.choosePath(lan, tunnel, lanAnswered = true))
         assertEquals(tunnel to "tunnel", Protocol.choosePath(lan, tunnel, lanAnswered = false))
         assertEquals(tunnel to "tunnel", Protocol.choosePath(null, tunnel, lanAnswered = false))
@@ -98,9 +108,9 @@ class ProtocolTest {
         assertNull(Protocol.choosePath(null, null, lanAnswered = false))
     }
 
-    @Test fun aLanEndpointIsPlainWebSocket() {
-        val e = Protocol.pairedEndpoint("http://192.168.1.42:8765", "KEY")
-        assertEquals("ws://192.168.1.42:8765/ws", e.socketUrl)
+    @Test fun aLanEndpointIsASecureWebSocket() {
+        val e = Protocol.pairedEndpoint("https://192.168.1.42:8765", "KEY")
+        assertEquals("wss://192.168.1.42:8765/ws", e.socketUrl)
     }
 
     @Test fun aPairedEndpointCarriesTheKeyNotAToken() {
@@ -337,5 +347,21 @@ class ProtocolTest {
         assertNull(d.update(0.1, 100))        // a new run starts from here
         assertNull(d.update(0.1, 200))
         assertEquals(true, d.update(0.1, 220))
+    }
+
+    @Test fun everyHelloNamesTheServiceInstanceTheServerReplacesOn() {
+        // The server keys replace-on-hello on `instance` (a string of 1 to 64 characters): without it, a dead socket
+        // of this service is never closed when the service comes back on a new one, and a clip can still go to it.
+        val native = org.json.JSONObject().put("app", "0.9.4")
+        val first = Protocol.hello("a0123456789abcdef", native)
+        val again = Protocol.hello("a0123456789abcdef", native)
+        assertEquals("hello", first.getString("type"))
+        assertEquals("a0123456789abcdef", first.getString("instance"))
+        assertEquals(first.getString("instance"), again.getString("instance"))
+        assertTrue(first.getString("instance").length in 1..64)
+        assertEquals(Protocol.SAMPLE_RATE, first.getInt("sample_rate"))
+        assertTrue(first.getBoolean("streams"))
+        assertEquals("android-companion", first.getJSONObject("mic").getString("device"))
+        assertEquals("0.9.4", first.getJSONObject("native").getString("app"))
     }
 }

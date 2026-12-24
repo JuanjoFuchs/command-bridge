@@ -42,7 +42,12 @@ class ExclusiveServer(http.server.ThreadingHTTPServer):
 
 SERVER_ROUTES = ("/canvas",)
 """What the mock page asks the voice server for beyond its own files: the canvas pane loads /canvas. A static rig has
-no server, so these get an empty page: a 404 there drew a white "Error response 404" panel into the still."""
+no server, so these get an empty page: a 404 there drew a white "Error response 404" panel into the still. The page
+is transparent in both schemes (a page with no color-scheme paints white inside a dark embedder)."""
+EMPTY_CANVAS = (b'<!doctype html><meta name="color-scheme" content="dark light"><title>canvas</title>'
+                b"<style>html,body{background:transparent}</style>")
+SERVER_FEEDS = ("/events", "/history")
+"""Server feeds the page polls and draws nothing from in mock mode: they stay 404 and are not counted as missing."""
 MISSING: list[str] = []
 """Every other path the page asked for and the folder lacks: the run fails on any, rather than shoot a broken page."""
 
@@ -54,7 +59,7 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 — the base class's own name
         path = self.path.split("?", 1)[0]
         if any(path == r or path.startswith(r + "/") for r in SERVER_ROUTES):
-            body = b"<!doctype html><title>canvas</title>"
+            body = EMPTY_CANVAS
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -64,7 +69,7 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def send_error(self, code, message=None, explain=None) -> None:
-        if code == 404:
+        if code == 404 and self.path.split("?", 1)[0] not in SERVER_FEEDS:
             MISSING.append(self.path)
         super().send_error(code, message, explain)
 

@@ -26,6 +26,12 @@ TRANSITIVE = {"yarl": ("aiohttp", "aiohttp requires yarl; server.py builds its U
 FALLBACK = {"pip": ({"launcher.py"}, "pip's vendored distlib, tried only when the declared distlib is missing (a "
                                      "checkout installed before it was declared); the same reason as in "
                                      "test_remedies_are_real")}
+# imported only by a program shipped in the package but run by path in ANOTHER Python, never by this package's
+# interpreter: module -> (files, why). Declaring it would grow the server's own install by what it must not carry.
+OWN_ENVIRONMENT = {"torch": ({"second_pass_worker.py"}, "the second pass's worker runs in the Python "
+                                                        "COMMAND_BRIDGE_SECOND_PASS_PYTHON names; the server's "
+                                                        "environment does not have torch and should not grow it "
+                                                        "(second_pass.py)")}
 
 
 def _imports() -> dict[str, set[str]]:
@@ -64,8 +70,27 @@ def test_every_import_is_declared_as_a_dependency_or_an_extra():
             continue
         if mod in FALLBACK and files <= FALLBACK[mod][0]:
             continue
+        if mod in OWN_ENVIRONMENT and files <= OWN_ENVIRONMENT[mod][0]:
+            continue
         missing[mod] = sorted(files)
     assert not missing, f"imported but declared nowhere in pyproject (a fresh install lacks them): {missing}"
+
+
+def test_a_program_run_in_its_own_environment_is_never_imported_by_the_package():
+    """OWN_ENVIRONMENT's exemption holds only while those files are run by path: once the package imports one, its
+    imports run in the server's interpreter and need declaring like any other."""
+    own = {f.removesuffix(".py") for files, _ in OWN_ENVIRONMENT.values() for f in files}
+    importers = []
+    for f in PKG.rglob("*.py"):
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Import):
+                names = [a.name.split(".")[-1] for a in n.names]
+            elif isinstance(n, ast.ImportFrom):
+                names = [(n.module or "").split(".")[-1]] + [a.name for a in n.names]
+            else:
+                continue
+            importers += [f"{f.name} imports {m}" for m in names if m in own]
+    assert not importers, importers
 
 
 def test_psutil_is_a_core_dependency():

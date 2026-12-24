@@ -8,6 +8,9 @@ Backends:
   * ``kokoro``— warmer, more natural voices than piper, at 24 kHz. ONE model plus ONE voice pack
                 holding every voice, so selecting a voice costs no extra download. Heavier per
                 call than resident piper, which is the trade being made.
+  * ``phonon``— Gradium's Phonon through the `ptts` package, on the CPU with no PyTorch, at 24 kHz.
+                The model and the voice download on first use. No speed control and no word
+                timings: the speed is a pitch-preserving stretch of its audio.
   * ``none``  — silence of the right duration. For tests that care about plumbing, not audio.
 
 Every backend's output goes through :func:`pad`, which is not cosmetic: Bluetooth sinks power
@@ -181,6 +184,8 @@ def list_voices() -> list:
     """
     if config.tts_backend() == "kokoro":
         return _KOKORO.voices()
+    if config.tts_backend() == "phonon":
+        return _PHONON.voices()
     return config.piper_voices()
 
 
@@ -550,10 +555,10 @@ class _ResidentKokoro:
                 else:
                     self.fell_back = ("asked for CUDA, onnxruntime put the voice on the CPU "
                                       f"(session providers: {', '.join(sess.get_providers())})")
-            elif threads > 0 or lent:
-                # Lent (spec 053): always an explicit CPU-only session. `Kokoro(model, voices)`
-                # below lets the library choose, and on the onnxruntime-gpu build it tries
-                # TensorRT and CUDA first (measured 2026-10-15), which is the GPU being returned.
+            else:
+                # THE CPU MEANS THE CPU, lent (spec 053) or set (`COMMAND_BRIDGE_TTS_PROVIDER=cpu`): always an explicit
+                # CPU-only session. `Kokoro(model, voices)` lets the library choose, and on the onnxruntime-gpu build it
+                # tries TensorRT and CUDA first, which put a CPU-set voice on the GPU whenever no thread cap was set.
                 # CAP THE TTS SYNTHESIS THREADS (JJ, dev.jsonl turns 6310-6312: CPU caps
                 # "only for ... TTS"). kokoro's onnxruntime session otherwise grabs every core, so a
                 # long clip spikes the CPU even though the TTS queue already runs one synth at a time.
@@ -561,13 +566,12 @@ class _ResidentKokoro:
                 # bounded — ASR and the turn model keep their own thread budgets. 0 = leave the default.
                 import onnxruntime as _ort
                 so = _ort.SessionOptions()
-                so.intra_op_num_threads = threads
-                so.inter_op_num_threads = 1
+                if threads > 0:
+                    so.intra_op_num_threads = threads
+                    so.inter_op_num_threads = 1
                 sess = _ort.InferenceSession(
                     model, sess_options=so, providers=["CPUExecutionProvider"])
                 self._kokoro = Kokoro.from_session(sess, voices)
-            else:
-                self._kokoro = Kokoro(model, voices)
         except Exception as exc:
             self.unavailable_reason = f"the kokoro model would not load ({exc})"
             self._kokoro = None
@@ -798,6 +802,99 @@ class _ResidentKokoro:
 
 
 _KOKORO = _ResidentKokoro()
+
+
+class _ResidentPhonon:
+    """Gradium's Phonon, loaded once into this process through the `ptts` package.
+
+    His pick by ear over Piper and Pocket TTS, at his listening speed, with the Edwin voice. It runs on the CPU with
+    no PyTorch: measured here at about 9 s of speech in 1.2 s. Like Kokoro it has no subprocess to fall back to, so a
+    load failure is sticky and is the whole message.
+
+    **The model has no speaking-rate control worth using** (its `duration_delta` conditioner tops out near 1.3x), so it
+    always speaks at its own pace and the whole speed is a pitch-preserving stretch of its audio (`time_stretch`), the
+    way he heard it in the audition ("option B": the stretch alone). The pauses between pieces are not stretched.
+
+    No per-word timings: the engine gives none, so `timings` is declined by the caller, never estimated."""
+
+    def __init__(self) -> None:
+        self._tts = None
+        self._key: tuple | None = None
+        self._lock = threading.Lock()
+        self.unavailable_reason: str | None = None
+
+    @property
+    def loaded(self) -> bool:
+        return self._tts is not None
+
+    def _load(self):
+        """The loaded model, or None with `unavailable_reason` set."""
+        if self.unavailable_reason:
+            return None
+        key = (config.phonon_model(), config.phonon_voice())
+        if self._tts is not None and self._key == key:
+            return self._tts
+        try:
+            import ptts
+        except ImportError as exc:
+            self.unavailable_reason = (f"the ptts package is not importable by {sys.executable} ({exc}): "
+                                       f"`pip install command-bridge[phonon]`")
+            return None
+        try:
+            # `rewrites="all"` is what he auditioned: numbers, money, times and dates read as words.
+            self._tts = ptts.TTS(model=key[0] or None, voice=key[1], lang="en", rewrites="all")
+            self._key = key
+        except Exception as exc:      # no network on the first download, an unknown voice, a bad model path
+            self.unavailable_reason = f"phonon would not load ({exc})"
+            self._tts = None
+            return None
+        return self._tts
+
+    def voices(self) -> list[str]:
+        """The English voices of Phonon's catalog, by name, or [] when the catalog can't be read (no package, no
+        network on the first read). The configured voice is always listed, so the default never reads as unknown."""
+        names = {config.phonon_voice()}
+        try:
+            import ptts
+            names.update(v["name"] for v in ptts.catalog_voices(ptts.DEFAULT_VOICE_CATALOG)
+                         if v.get("language") == "en")
+        except Exception:
+            pass
+        return sorted(names)
+
+    def synthesize(self, text: str, voice: str | None, speed: float, pause: float) -> tuple[bytes, int]:
+        """Mono 16-bit PCM at the model's own rate. Raises TTSError: there is no fallback path."""
+        with self._lock:
+            model = self._load()
+            if model is None:
+                raise TTSError(f"the phonon backend cannot start: {self.unavailable_reason}")
+            rate = int(model.sample_rate)
+            parts: list[bytes] = []
+            for piece, gap in speech.segments(text) or [(text, 0.0)]:
+                try:
+                    samples = model.synth(piece, voice=voice) if voice else model.synth(piece)
+                except Exception as exc:
+                    raise TTSError(f"phonon failed on {piece[:40]!r}: {exc}") from exc
+                parts.append(_float32_to_pcm16(time_stretch(samples, speed, rate)))
+                if gap:
+                    parts.append(quiet(int(rate * pause * gap)))   # samples first: see the piper path
+        if not parts:
+            raise TTSError("phonon produced no audio")
+        return b"".join(parts), rate
+
+
+_PHONON = _ResidentPhonon()
+
+
+def _resolve_phonon_voice(name: str | None) -> str | None:
+    """A Phonon voice NAME checked against the catalog, or None for the configured one. Unknown names are refused,
+    for the reason `_resolve_kokoro_voice` gives."""
+    if not name:
+        return None
+    known = _PHONON.voices()
+    if name not in known:
+        raise TTSError(f"unknown phonon voice {name!r}; available: {', '.join(known)}")
+    return name
 
 
 def _articulate(samples, rate: int):
@@ -1042,7 +1139,10 @@ def _float32_to_pcm16(samples) -> bytes:
 def cannot_speak() -> str | None:
     """Why this server can't synthesize at all, or None when it can or hasn't found out yet. Kokoro only:
     it has no fallback, and piper's resident failure still leaves it a subprocess."""
-    return _KOKORO.unavailable_reason if config.tts_backend() == "kokoro" else None
+    backend = config.tts_backend()
+    if backend == "phonon":
+        return _PHONON.unavailable_reason
+    return _KOKORO.unavailable_reason if backend == "kokoro" else None
 
 
 def engine_state() -> dict:
@@ -1051,7 +1151,8 @@ def engine_state() -> dict:
     backend = config.tts_backend()
     kokoro = backend == "kokoro"
     return {"backend": backend, "python": sys.executable, "prefix": sys.prefix,
-            "loaded": _KOKORO.loaded if kokoro else None, "cannot_speak": cannot_speak(),
+            "loaded": _KOKORO.loaded if kokoro else _PHONON.loaded if backend == "phonon" else None,
+            "cannot_speak": cannot_speak(),
             "device": _KOKORO.device if kokoro and _KOKORO.loaded else None,
             "fell_back": _KOKORO.fell_back if kokoro else None}
 
@@ -1091,6 +1192,16 @@ def warm() -> dict:
             "voice": voice,
             "reason": _KOKORO.unavailable_reason if not ok else None,
         }
+    if backend == "phonon":
+        # Loaded AND run once, for the reason kokoro is: the first synthesis pays the one-time setup.
+        primed = False
+        try:
+            _PHONON.synthesize("Ready.", None, config.speech_speed(), 0.0)
+            primed = True
+        except Exception:   # a warm-up must never take the server down; the reply will retry
+            pass
+        return {"warmed": _PHONON.loaded, "primed": primed, "voice": config.phonon_voice(),
+                "reason": _PHONON.unavailable_reason}
     if backend != "piper" or not config.piper_inprocess():
         return {"warmed": False, "reason": "not using a resident backend"}
     voice = config.piper_voice()
@@ -1225,9 +1336,10 @@ def synthesize_timed(
     """
     if not text or not text.strip():
         raise TTSError("nothing to speak")
-    # After the emptiness check, so "nothing to speak" still describes the caller's own input.
-    text = speech.normalize_for_speech(text)
     backend = (backend or config.tts_backend()).lower()
+    # After the emptiness check, so "nothing to speak" still describes the caller's own input. In the clip's language:
+    # a Spanish voice gets Spanish forms, never English ones (only kokoro has voices in another language).
+    text = speech.normalize_for_speech(text, config.speech_lang(voice) if backend == "kokoro" else "en")
     # THE GAP SHRINKS WITH THE SPEED (spec 039 follow-up): `pause` is the gap at native pace, and
     # this is the one place it becomes the gap at THIS speed, so every backend and the word
     # schedule's cursor count the same silence.
@@ -1252,10 +1364,12 @@ def synthesize_timed(
             pause=pause,
             timings=timings,
         )
+    elif backend == "phonon":
+        pcm, sr = _PHONON.synthesize(text, _resolve_phonon_voice(voice), speed=speed, pause=pause)
     elif backend == "none":
         pcm, sr = _synth_none(text)
     else:
-        raise TTSError(f"unknown TTS backend: {backend!r} (sapi|piper|kokoro|none)")
+        raise TTSError(f"unknown TTS backend: {backend!r} (sapi|piper|kokoro|phonon|none)")
     # AFTER every backend and BEFORE normalize, so one setting covers piper, kokoro and sapi
     # alike and the gain it removes is not immediately handed back by the normalizer.
     pcm = _deess(pcm, sr)
@@ -1283,32 +1397,46 @@ def synthesize_stream(
     Concatenated, the yields are the same audio `synthesize` returns, apart from the per-chunk
     `_deess`/`normalize` (both local: the de-esser is framewise and the normalizer only attenuates
     a chunk hotter than the ceiling) — lead silence on the first chunk, the inter-piece gap after
-    each piece but the last, trail silence on the last. Every other backend yields its whole clip
-    once, so a caller never has to know which engine it got.
+    each piece but the last, trail silence on the last. Phonon streams the same way, except that its
+    first yield holds at least `config.PHONON_FIRST_CHUNK_S` of audio. Every other backend yields its
+    whole clip once, so a caller never has to know which engine it got.
     """
     if not text or not text.strip():
         raise TTSError("nothing to speak")
     backend = config.tts_backend().lower()
-    if backend != "kokoro":
+    if backend not in ("kokoro", "phonon"):
         # Through `synthesize` by module lookup and with the server's own keyword call, so a test
         # that stubs `tts.synthesize` stubs this path too. It normalizes the text itself.
         pcm, sr = synthesize(text, voice=voice, speed=speed, pause=pause)
         yield pcm, sr
         return
-    text = speech.normalize_for_speech(text)
-    voice_name = _resolve_kokoro_voice(voice)
+    if backend == "phonon":
+        voice_name, lang, first_s = _resolve_phonon_voice(voice), "en", config.PHONON_FIRST_CHUNK_S
+    else:
+        voice_name = _resolve_kokoro_voice(voice)
+        lang, first_s = config.speech_lang(voice_name), 0.0
+    text = speech.normalize_for_speech(text, lang)
     speed = config.speech_speed() if speed is None else speed
     # The same conversion `synthesize_timed` makes: the gap at THIS speed (spec 039 follow-up).
     pause = config.effective_pause(config.sentence_pause() if pause is None else pause, speed)
     segs = speech.segments(text) or [(text, 0.0)]
+    held = b""          # the opening pieces, until there are `first_s` seconds of them
+    opened = False
     for i, (piece, gap) in enumerate(segs):
-        pcm, sr, _ = _KOKORO.synthesize(piece, voice_name, speed=speed, pause=pause)
+        if backend == "phonon":
+            pcm, sr = _PHONON.synthesize(piece, voice_name, speed=speed, pause=pause)
+        else:
+            pcm, sr, _ = _KOKORO.synthesize(piece, voice_name, speed=speed, pause=pause)
         if gap:
             pcm += quiet(int(sr * pause * gap))
         pcm = normalize(_deess(pcm, sr))
-        if i == 0:
-            pcm = quiet(int(sr * config.CHIME_LEADING_SILENCE_S)) + pcm
-        if i == len(segs) - 1:
+        last = i == len(segs) - 1
+        if not opened:
+            held += pcm
+            if not last and len(held) / 2 / sr < first_s:
+                continue
+            pcm, opened = quiet(int(sr * config.CHIME_LEADING_SILENCE_S)) + held, True
+        if last:
             pcm += quiet(int(sr * config.CHIME_TRAILING_SILENCE_S))
         yield pcm, sr
 
@@ -1380,6 +1508,13 @@ def available() -> str:
                            ("voices-v1.0.bin", config.kokoro_voices_bin())) if not p
         )
         return f"kokoro (unavailable — missing {missing})"
+    if backend == "phonon":
+        if _PHONON.unavailable_reason:
+            return f"phonon (unavailable — {_PHONON.unavailable_reason})"
+        if not config.have_module("ptts"):
+            return "phonon (unavailable — the ptts package is not installed)"
+        return (f"phonon (resident, {config.phonon_voice()}; speed {config.speech_speed()} is a time-stretch, "
+                f"pitch kept)")
     if backend == "none":
         return "none"
     return f"{backend} (unavailable)"

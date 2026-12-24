@@ -579,6 +579,18 @@ COLUMN = """(lane) => {
 }"""
 
 
+UNDER = """([x, y]) => { const el = document.elementFromPoint(x, y), b = el && el.closest('button[data-lane]');
+  return { lane: b ? b.dataset.lane : null, el: el ? el.tagName + (el.id ? '#' + el.id : '') : null,
+           scroll: document.getElementById('orbs').scrollTop }; }"""
+TAPLOG = """() => { window.__cbTaps = [];
+  if (window.__cbTapLog) return; window.__cbTapLog = true;
+  for (const t of ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'click'])
+    document.addEventListener(t, (e) => { const b = e.target.closest && e.target.closest('button[data-lane]');
+      const p = e.changedTouches ? e.changedTouches[0] : e;
+      window.__cbTaps.push([t, b ? b.dataset.lane : (e.target.id || e.target.tagName), Math.round(p.clientX),
+        Math.round(p.clientY), document.getElementById('orbs').scrollTop, Math.round(performance.now())]); }, true); }"""
+
+
 def ready(names):
     act = activity()
     return {"type": "ready", "verbose": 1, "wake": names[0], "lanes": names, "lane": names[0],
@@ -666,11 +678,18 @@ def landscape_column_checks(browser, url_base):
                     missed.append(lane)
                     continue
                 switched_scrolled[0] = switched_scrolled[0] or r["scroll"] > 0
+                under = page.evaluate(UNDER, [r["card"]["x"], r["card"]["y"]])
+                page.evaluate(TAPLOG)
                 page.touchscreen.tap(r["card"]["x"], r["card"]["y"])
                 page.wait_for_timeout(200)
                 t = page.evaluate(COLUMN, lane)
                 if t["live"] != lane:
-                    wrong.append((lane, t["live"]))
+                    # A rare miss (2 of ~170 taps here, a lower card's tap went to the TOP card,
+                    # only in long runs). It has not reproduced since (0 of 324), so when it does, it brings
+                    # what was under the finger, the scroll on both sides of the tap, and where each event went.
+                    wrong.append({"lane": lane, "went": t["live"], "at": [round(r["card"]["x"]), round(r["card"]["y"])],
+                                  "under_before": under, "scroll": [r["scroll"], t["scroll"]],
+                                  "events": page.evaluate("() => window.__cbTaps || []")})
                 if abs(t["scroll"] - r["scroll"]) > 1:
                     kept.append((lane, r["scroll"], t["scroll"]))
             check(not missed and not wrong, f"C1 {tag}: every lane reachable by scrolling the column, a tap switches to it",

@@ -301,6 +301,30 @@ def test_a_client_that_never_says_hello_gets_its_clips_once_and_a_late_hello_sen
     assert len(stamp) == 1 and stamp[0]["bound_s"] == 0.3
 
 
+def test_a_clip_is_marked_started_when_its_first_audio_goes_out_not_after_its_last(st):
+    """`clip_sent` on a streamed clip comes after its last piece, so `synthesized -> clip_sent` read as a new wait when
+    it was the rest of the synthesis. `clip_started` is stamped with the first piece on the wire, before the rest is
+    even asked for; a clip sent whole is marked started as it is sent."""
+    header = {"type": "audio_header", "id": "s2", "lane": st.lanes.current, "sample_rate": RATE, "text": "hi"}
+    seen_when_rest_asked: list = []
+
+    def rest():
+        seen_when_rest_asked.append([stage for stage, _ in st.stamps])
+        yield (b"\x00" * 960,)
+    asyncio.run(server._send_streamed(st, header, b"\x00" * 960, rest(), 0))
+    started = [kw for stage, kw in st.stamps if stage == "clip_started"]
+    assert started == [{"id": "s2", "lane": st.lanes.current, "streamed": True}]
+    assert "clip_started" in seen_when_rest_asked[0] and "clip_sent" not in seen_when_rest_asked[0]
+    order = [stage for stage, _ in st.stamps if stage in ("clip_started", "clip_sent")]
+    assert order == ["clip_started", "clip_sent"]
+
+    st.stamps.clear()
+    st.undelivered.append(_clip("w1", 1.0, st.lanes.current))
+    _reopen(st)
+    order = [(stage, kw.get("id")) for stage, kw in st.stamps if stage in ("clip_started", "clip_sent")]
+    assert order == [("clip_started", "w1"), ("clip_sent", "w1")]
+
+
 def test_a_streamed_clip_names_the_sockets_it_went_to(st):
     """mizar's N1: only whole clips stamped `clip_sent`; a streamed one, the common case, left no trace."""
     header = {"type": "audio_header", "id": "s1", "lane": st.lanes.current, "sample_rate": RATE, "text": "hi"}

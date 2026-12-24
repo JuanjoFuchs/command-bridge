@@ -12,18 +12,20 @@ from aiohttp import web
 
 from command_bridge import lan, pairing, server
 
-LAN = {"ip": "192.168.1.42", "subnet": "192.168.1.0/24", "port": 8765, "url": "http://192.168.1.42:8765"}
+PIN = "ab" * 32
+LAN = {"ip": "192.168.1.42", "subnet": "192.168.1.0/24", "port": 8765, "url": "https://192.168.1.42:8765",
+       "pin": PIN}
 
-# THIS PC's adapters on 2026-10-09 (Get-NetAdapter), the case the rule exists for.
+# A laptop's adapters as Get-NetAdapter reports them (the addresses made up), the case the rule exists for.
 THIS_PC = [
-    {"ip": "169.254.73.243", "prefix": 16, "alias": "Local Area Connection* 4", "medium": 0, "status": ""},
-    {"ip": "172.26.80.1", "prefix": 20, "alias": "vEthernet (Default Switch)", "medium": 0, "status": "Up"},
-    {"ip": "169.254.244.176", "prefix": 16, "alias": "Bluetooth Network Connection", "medium": 10,
+    {"ip": "169.254.10.1", "prefix": 16, "alias": "Local Area Connection* 4", "medium": 0, "status": ""},
+    {"ip": "172.18.0.1", "prefix": 20, "alias": "vEthernet (Default Switch)", "medium": 0, "status": "Up"},
+    {"ip": "169.254.10.2", "prefix": 16, "alias": "Bluetooth Network Connection", "medium": 10,
      "status": "Disconnected"},
-    {"ip": "169.254.83.107", "prefix": 16, "alias": "Tailscale", "medium": 0, "status": "Up"},
-    {"ip": "169.254.142.2", "prefix": 16, "alias": "Ethernet", "medium": 14, "status": "Disconnected"},
+    {"ip": "169.254.10.3", "prefix": 16, "alias": "Tailscale", "medium": 0, "status": "Up"},
+    {"ip": "169.254.10.4", "prefix": 16, "alias": "Ethernet", "medium": 14, "status": "Disconnected"},
     {"ip": "192.168.1.42", "prefix": 24, "alias": "Wi-Fi", "medium": 9, "status": "Up"},
-    {"ip": "172.22.0.35", "prefix": 27, "alias": "VPN TAP-Windows Adapter #1", "medium": 0,
+    {"ip": "172.30.0.5", "prefix": 24, "alias": "Example VPN", "medium": 0,
      "status": "Up"},
 ]
 
@@ -55,13 +57,16 @@ class _Transport:
 
 class _Req:
     def __init__(self, state, *, local, remote, path="/", headers=None, query=None, cookies=None, lan_cfg=LAN):
-        self.app = {"state": state, "lan": lan_cfg}
+        self.app = {"state": state, "lan": lan_cfg, "page_key": "page-key"}
         self.transport = _Transport(local)
         self.remote = remote
         self.path = path
+        self.host = f"{local}:8765"
+        self.secure = local == LAN["ip"]
         self.headers = headers or {}
         self.query = query or {}
         self.cookies = cookies or {}
+        self.method = "GET"            # the gate reads it (a live frame's key opens only a GET)
 
 
 @pytest.fixture
@@ -96,27 +101,58 @@ def test_the_token_or_a_device_key_is_served_on_the_lan(env):                  #
     phone = "192.168.1.50"
     with_token = _gate(_Req(state, local=LAN["ip"], remote=phone, query={"token": "tok"}))
     assert with_token.status == 200
-    # ...and the page's later requests carry it as the LAN cookie.
-    assert with_token.cookies[server.LAN_TOKEN_COOKIE].value == "tok"
-    assert with_token.cookies[server.LAN_TOKEN_COOKIE]["httponly"]
-    assert _gate(_Req(state, local=LAN["ip"], remote=phone,
-                      cookies={server.LAN_TOKEN_COOKIE: "tok"}, path="/ui")).status == 200
+    # ...and the page's later requests carry its cookie: a value of this process, never the token.
+    asyncio.run(server._page_cookie(_Req(state, local=LAN["ip"], remote=phone, query={"token": "tok"}),   # type: ignore[arg-type]
+                                    with_token))
+    line = with_token.headers["Set-Cookie"]
+    assert line.startswith(f"{server.PAGE_COOKIE}=page-key;") and "HttpOnly" in line and "Secure" in line
+    for path in ("/", "/ui", "/canvas", "/events", "/vendor/x.js", "/canvas/file/atlas/a.png"):
+        assert _gate(_Req(state, local=LAN["ip"], remote=phone, cookies={server.PAGE_COOKIE: "page-key"},
+                          path=path)).status == 200, path
     code, _ = state.pairing.mint()
     key = state.pairing.exchange(code, "pixel")[1]["device_key"]
     assert _gate(_Req(state, local=LAN["ip"], remote=phone, headers={"X-CB-Device": key})).status == 200
     assert _gate(_Req(state, local=LAN["ip"], remote=phone, cookies={"cb_device": key})).status == 200
 
 
+def test_a_library_opens_on_the_wifi_with_no_key(env):
+    """An animated frame's sandboxed page sends no cookie, and the libraries hold nothing of his. A GET under /vendor/
+    only, and only from the Wi-Fi's own subnet, whatever a header claims."""
+    state = server.TunnelState("t", token="tok")
+
+    def ask(path, remote="192.168.1.50", method="GET", headers=None):
+        req = _Req(state, local=LAN["ip"], remote=remote, path=path, headers=headers)
+        req.method = method
+        return _gate(req).status
+    assert ask("/vendor/d3.min.js") == 200
+    assert [ask(p) for p in ("/vendor/../events", "/vendor", "/vendorx/a.js", "/ui", "/events")] == [403] * 5
+    assert ask("/vendor/d3.min.js", method="POST") == 403
+    assert ask("/vendor/d3.min.js", remote="10.0.0.7") == 403
+    assert ask("/vendor/d3.min.js", remote="10.0.0.7", headers={"X-Forwarded-For": "192.168.1.50"}) == 403
+
+
 def test_a_peer_outside_the_wifi_subnet_is_refused_even_with_the_token(env):   # AC2
     state = server.TunnelState("t", token="tok")
-    for outsider in ("10.0.0.7", "172.22.0.40", "127.0.0.1"):
+    for outsider in ("10.0.0.7", "172.30.0.6", "127.0.0.1"):
         assert _gate(_Req(state, local=LAN["ip"], remote=outsider, query={"token": "tok"})).status == 403
 
 
-def test_the_lan_cookie_means_nothing_off_the_lan(env):
+def test_the_page_cookie_opens_a_pages_own_calls_on_the_lan_and_no_more(env):
     state = server.TunnelState("t", token="tok")
-    loop = _Req(state, local="127.0.0.1", remote="127.0.0.1", cookies={server.LAN_TOKEN_COOKIE: "tok"})
-    assert server._request_token(loop) is None   # type: ignore[arg-type]
+
+    def ask(path, cookie="page-key", remote="192.168.1.50"):
+        return _gate(_Req(state, local=LAN["ip"], remote=remote, cookies={server.PAGE_COOKIE: cookie}, path=path)).status
+    assert [ask(p) for p in ("/status", "/ws", "/history", "/canvas/status", "/pair/new")] == [403] * 5
+    assert ask("/ui", cookie="wrong") == 403 and ask("/ui", remote="10.0.0.7") == 403
+
+
+def test_no_cookie_is_ever_read_as_the_token(env):
+    """A cookie is a page's key at most: one that holds the token opens nothing."""
+    state = server.TunnelState("t", token="tok")
+    for local, remote in ((LAN["ip"], "192.168.1.50"), ("127.0.0.1", "127.0.0.1")):
+        req = _Req(state, local=local, remote=remote, cookies={"cb_token": "tok", server.PAGE_COOKIE: "tok"}, path="/ui")
+        assert server._request_token(req) is None   # type: ignore[arg-type]
+    assert _gate(_Req(state, local=LAN["ip"], remote="192.168.1.50", cookies={"cb_token": "tok"}, path="/ui")).status == 403
 
 
 def test_pair_exchange_needs_no_token_but_a_subnet_peer(env):                  # AC2
@@ -165,32 +201,38 @@ def test_pairing_carries_the_lan_address(env):                                 #
     via_tunnel: Any = _Mint(state, {"base": "https://abc.ngrok-free.app"}, local="127.0.0.1",
                             remote="127.0.0.1", query={"token": "tok"})
     body = _json(asyncio.run(server.handle_pair_new(via_tunnel)))
-    assert body["lan"] == LAN["url"] and body["base"] == "https://abc.ngrok-free.app"
-    assert "base=https%3A%2F%2Fabc.ngrok-free.app&lan=http%3A%2F%2F192.168.1.42%3A8765&code=" in body["link"]
-    # Minted from a page opened over the LAN: no https origin, so the LAN address alone.
-    via_lan: Any = _Mint(state, {"base": "http://192.168.1.42:8765"}, local=LAN["ip"],
-                         remote="192.168.1.50", query={"token": "tok"})
-    body = _json(asyncio.run(server.handle_pair_new(via_lan)))
-    assert body["base"] is None and body["link"].startswith("commandbridge://pair?lan=http%3A%2F%2F192.168.1.42")
+    assert body["lan"] == LAN["url"] and body["base"] == "https://abc.ngrok-free.app" and body["pin"] == PIN
+    assert ("base=https%3A%2F%2Fabc.ngrok-free.app&lan=https%3A%2F%2F192.168.1.42%3A8765"
+            f"&pin={PIN}&code=") in body["link"]
+    # Minted from the laptop's own page (loopback): no https origin, so the home address and its pin alone.
+    on_laptop: Any = _Mint(state, {"base": "http://127.0.0.1:8765"}, local="127.0.0.1",
+                           remote="127.0.0.1", query={"token": "tok"})
+    body = _json(asyncio.run(server.handle_pair_new(on_laptop)))
+    assert body["base"] is None
+    assert body["link"].startswith(f"commandbridge://pair?lan=https%3A%2F%2F192.168.1.42%3A8765&pin={PIN}&code=")
+    assert "token" not in body["link"]
+    # Minted over the home listener itself: the pin it would vouch for is never handed out there.
+    over_wifi: Any = _Mint(state, {"base": "https://192.168.1.42:8765"}, local=LAN["ip"],
+                           remote="192.168.1.50", query={"token": "tok"})
+    body = _json(asyncio.run(server.handle_pair_new(over_wifi)))
+    assert body["pin"] is None and body["lan"] is None and "pin=" not in body["link"]
 
 
 ANDROID = __import__("pathlib").Path(__file__).resolve().parents[1] / "android" / "app"
 
 
-def test_cleartext_only_to_loopback_and_the_lan_hosts():                       # AC6
-    script = (ANDROID / "build.gradle.kts").read_text(encoding="utf-8")
-    assert 'require(isPrivateV4(it))' in script
-    assert '<base-config cleartextTrafficPermitted="false" />' in script
-    assert not (ANDROID / "src" / "main" / "res" / "xml" / "network_security_config.xml").exists()
-    gen = ANDROID / "build" / "generated" / "nsc" / "res" / "xml" / "network_security_config.xml"
-    if not gen.exists():
-        pytest.skip("the Android app has not been built here")
+def test_cleartext_only_to_loopback_and_no_address_is_built_in():              # AC6
+    # JJ: "never hard code an address". The config is a fixed file naming loopback only, and nothing in the
+    # build reads an address: the home Wi-Fi is https, trusted by the pin of the PC's own certificate.
     import re
-    xml = gen.read_text(encoding="utf-8")
+    xml = (ANDROID / "src" / "main" / "res" / "xml" / "network_security_config.xml").read_text(encoding="utf-8")
     assert '<base-config cleartextTrafficPermitted="false" />' in xml
-    domains = re.findall(r"<domain[^>]*>([^<]+)</domain>", xml)
-    assert domains[:3] == ["localhost", "127.0.0.1", "10.0.2.2"]
-    assert all(lan.is_private_v4(d) for d in domains[3:])
+    assert re.findall(r"<domain[^>]*>([^<]+)</domain>", xml) == ["localhost", "127.0.0.1", "10.0.2.2"]
+    script = (ANDROID / "build.gradle.kts").read_text(encoding="utf-8")
+    code = "\n".join(ln for ln in script.splitlines() if not ln.strip().startswith("//"))
+    for gone in ("cb.lanHosts", "lanHosts", "local.properties", "network_security_config", "res.srcDir"):
+        assert gone not in code, gone
+    assert not re.search(r"\b(?:10|172|192)\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", script)
 
 
 def test_links_without_a_lan_are_as_before():

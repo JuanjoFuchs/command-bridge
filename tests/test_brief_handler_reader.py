@@ -26,8 +26,10 @@ class _Request:
 def _state(watching=()) -> Any:
     lanes = types.SimpleNamespace(default="magnus", names=["magnus", "vela", "arcturus", "atlas"])
     # `liaisons` as the real state has it (spec 069: handle_brief numbers a brief to a lead lane); none here, so no
-    # brief is numbered and nothing is written to a ledger.
-    return types.SimpleNamespace(lane_briefs={}, lanes=lanes, session="main", watching_lanes=set(watching), liaisons={})
+    # brief is numbered and nothing is written to a ledger. `stated_waits` and `wait_handed` as the real state has them
+    # too (a brief ends the sender's stated wait), so the handler reads what it reads on the server.
+    return types.SimpleNamespace(lane_briefs={}, lanes=lanes, session="main", watching_lanes=set(watching), liaisons={},
+                                 stated_waits={}, wait_handed=set())
 
 
 @pytest.fixture

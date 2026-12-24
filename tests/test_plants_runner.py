@@ -52,13 +52,13 @@ def test_a_plant_is_never_read_from_a_stale_pyc(tmp_path, monkeypatch):
     m = tmp_path / "m.py"
     py_compile.compile(str(m), cfile=None, doraise=True)       # the original's bytecode, in __pycache__ beside it
     stamp = os.stat(m).st_mtime_ns
-    real_run = plants.subprocess.run
+    real_run = plants._run_tree
 
     def run_with_the_old_mtime(cmd, **kw):
         os.utime(m, ns=(stamp, stamp))                         # planted or not, the file claims the original's mtime
         return real_run(cmd, **kw)
 
-    monkeypatch.setattr(plants.subprocess, "run", run_with_the_old_mtime)
+    monkeypatch.setattr(plants, "_run_tree", run_with_the_old_mtime)
     res = plants.run([{"name": "p", "file": "m.py", "find": "x > 0", "replace": "x < 0"}], root, _pytest(), 60.0)
     assert res["base"]["verdict"] == "green"
     assert res["plants"][0]["verdict"] == "red", res["plants"][0]
@@ -103,6 +103,55 @@ def test_a_plant_that_hangs_is_a_timeout_and_the_file_comes_back(tmp_path):
                module=module)["plants"][0]
     assert row["verdict"] == "timeout"
     assert (tmp_path / "m.py").read_text(encoding="utf-8") == module
+
+
+def _running(pid: int) -> bool:
+    import psutil
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
+def _wait_gone(pid: int, s: float = 10.0) -> bool:
+    import time
+    end = time.monotonic() + s
+    while time.monotonic() < end:
+        if not _running(pid):
+            return True
+        time.sleep(0.2)
+    return False
+
+
+# A FAULT THAT TIMES OUT TAKES THE TEST'S OWN PROGRAMS WITH IT: a fault in a model check hung, the runner waited its timeout,
+# then stopped only the test, and the program under it (Java there; a sleeping Python here) kept its threads until it was
+# stopped by hand. The planted guard starts a child that writes its pid and sleeps, then hangs past the timeout
+def test_a_plant_that_times_out_stops_the_programs_its_test_started(tmp_path):
+    pidfile = tmp_path / "child.pid"
+    # (written into the planted source with forward slashes: inside its plain string literal a backslash is an escape,
+    # and "\t" in a Windows temp path became a tab, so the child wrote nowhere)
+    fwd = pidfile.as_posix()
+    module = "import subprocess, sys, time\n\ndef guard(x):\n    return x > 0  # GUARD\n"
+    # (the hang starts only once the child has written its pid, so a slow start can't end the test before there is a child)
+    hang = (f"subprocess.Popen([sys.executable, '-c', 'import os, time, pathlib; pathlib.Path(\"{fwd}\").write_text(str(os.getpid())); "
+            f"time.sleep(120)']); [time.sleep(0.1) for _ in range(300) if not __import__('os').path.exists('{fwd}')]; "
+            "time.sleep(60); return x > 0")
+    row = _one(tmp_path, {"find": "return x > 0", "replace": hang}, timeout=40.0, module=module)["plants"][0]
+    assert row["verdict"] == "timeout"
+    pid = int(pidfile.read_text())
+    assert _wait_gone(pid), "the program the timed-out test started is still running"
+
+
+def test_a_check_that_ends_leaves_nothing_it_started_running(tmp_path):
+    pidfile = tmp_path / "left.pid"
+    script = tmp_path / "check.py"
+    script.write_text("import subprocess, sys, time, pathlib\n"
+                      f"c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+                      f"pathlib.Path(r'{pidfile}').write_text(str(c.pid))\n"
+                      "print('FAIL left one behind'); sys.exit(1)\n", encoding="utf-8")
+    res = plants.run_exit_code([sys.executable, str(script)], str(tmp_path), 30.0, r"^FAIL")
+    assert res["verdict"] == "red"
+    assert _wait_gone(int(pidfile.read_text())), "a program the check started outlived the check"
 
 
 def test_nothing_is_planted_unless_the_base_run_is_green(tmp_path):
@@ -259,6 +308,67 @@ def test_a_run_stopped_mid_list_has_already_given_the_verdicts_before_it(tmp_pat
     plants.recover([{"file": "m.py"}], root)   # the killed run's planted file, for tmp_path's sake
 
 
+def _gone(pids: list[int], within_s: float) -> list[int]:
+    """The pids of `pids` still alive after waiting up to `within_s`."""
+    import time
+    deadline = time.monotonic() + within_s
+    while time.monotonic() < deadline and any(_alive(p) for p in pids):
+        time.sleep(0.2)
+    return [p for p in pids if _alive(p)]
+
+
+def test_a_timed_out_plant_leaves_no_test_process_behind(tmp_path):
+    """A timeout used to kill only the process the runner started, and from a venv that is a launcher: the real
+    interpreter running pytest lived on, asleep in the planted import, after its verdict was already given."""
+    if os.name != "nt":
+        return
+    module = "import time\n\ndef guard(x):\n    return x > 0  # GUARD\n"
+    before = set(_children(os.getpid()))
+    row = _one(tmp_path, {"find": "return x > 0", "replace": "time.sleep(60); return x > 0"}, timeout=8.0,
+               module=module)["plants"][0]
+    assert row["verdict"] == "timeout"
+    left = [p for p in _children(os.getpid()) if p not in before]
+    assert not _gone(left, 10), left
+
+
+def test_a_hard_stop_of_the_runner_leaves_no_test_process_behind(tmp_path):
+    """Stopped from outside (a hold, a harness stop), the runner is ended with no chance to run a `finally`; its pytest
+    must end with it."""
+    if os.name != "nt":
+        return
+    import json
+    import subprocess
+    import time
+    module = "import time\n\ndef guard(x):\n    return x > 0  # GUARD\n"
+    root = _project(tmp_path, module=module)
+    (tmp_path / "p.json").write_text(json.dumps([
+        {"name": "hangs", "file": "m.py", "find": "return x > 0", "replace": "time.sleep(60); return x > 0"}]),
+        encoding="utf-8")
+    script = os.path.join(os.path.dirname(__file__), "..", "scripts", "plants.py")
+    # The runner on the BASE interpreter, not a venv's python.exe: that one is a launcher whose own job ends its whole
+    # tree when it is killed, so killing it proved nothing about the runner. Here only the runner's own job can end the pytest it started.
+    runner = getattr(sys, "_base_executable", None) or sys.executable
+    proc = subprocess.Popen([runner, script, str(tmp_path / "p.json"), "--root", root, "--", *_pytest()],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    children = []
+    try:
+        assert proc.stderr is not None
+        assert json.loads(proc.stderr.readline())["progress"] == "base"      # the base is done; the hang plant is next
+        deadline = time.monotonic() + 20
+        while not children and time.monotonic() < deadline:
+            children = _children(proc.pid)
+            time.sleep(0.2)
+        assert children, "no pytest seen under the runner"
+        proc.kill()                                  # the runner alone, as a stop from outside ends it
+        proc.communicate()
+        assert not _gone(children, 10), children
+    finally:
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        for c in children:
+            subprocess.run(["taskkill", "/PID", str(c), "/T", "/F"], capture_output=True)
+        plants.recover([{"file": "m.py"}], root)
+
+
 def test_start_picks_a_stopped_run_back_up_after_the_base(tmp_path):
     root = _project(tmp_path)
     seen = []
@@ -360,8 +470,8 @@ VITEST = ["npx", "vitest", "run", "tests/a.test.ts"]
 
 
 def _fake_vitest(monkeypatch, reports, codes):
-    """subprocess.run stand-in: writes the next report where --outputFile says, and records each argv."""
-    import subprocess
+    """The runner's one way to start a run (`_run_tree`), stood in for: writes the next report where --outputFile says,
+    and records each argv."""
     import types
     calls = []
     it_r, it_c = iter(reports), iter(codes)
@@ -374,8 +484,7 @@ def _fake_vitest(monkeypatch, reports, codes):
             with open(out, "w", encoding="utf-8") as f:
                 f.write(rep)
         return types.SimpleNamespace(returncode=next(it_c), stdout="", stderr="")
-    monkeypatch.setattr(plants.subprocess, "run", run)
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(plants, "_run_tree", run)
     return calls
 
 
@@ -427,7 +536,7 @@ def test_a_vitest_plant_list_runs_end_to_end_and_puts_the_file_back(monkeypatch,
         with open(out, "w", encoding="utf-8") as f:
             f.write(VT_RED if planted else VT_PASS)
         return types.SimpleNamespace(returncode=1 if planted else 0, stdout="", stderr="")
-    monkeypatch.setattr(plants.subprocess, "run", run)
+    monkeypatch.setattr(plants, "_run_tree", run)
     res = plants.run([{"name": "flip", "file": "src.ts", "find": "x > 0", "replace": "x < 0"}], str(tmp_path),
                      VITEST, 60, report=lambda *a: None)
     assert res["base"]["verdict"] == "green" and res["plants"][0]["verdict"] == "red" and res["full_pass"] is True

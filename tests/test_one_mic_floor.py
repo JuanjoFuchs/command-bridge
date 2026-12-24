@@ -37,6 +37,7 @@ class _VoiceCheck:
     def update(self, _b): return None
     def verdict(self, _b): return True
     def voice_stopped(self, _b): return None
+    def reset(self): return None
 
 
 def _line() -> list[np.ndarray]:
@@ -198,3 +199,34 @@ def test_after_the_line_closes_the_other_page_can_take_the_floor(room):
     _play(st, [(a, f) for f in _line()])
     _play(st, [(b, f) for f in _line()])
     assert len(closed) == 2, closed
+
+
+QUIET_FIRST = [np.zeros(FRAME, dtype=np.float32)] * 50     # a room to measure, or the first words read as its noise
+
+
+def _gone(st, ws):
+    async def go():
+        await server._client_gone(st, ws, asyncio.get_running_loop())
+        await server._turns_settled(st)
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("at", [50, 120], ids=["mid-word", "in his breath"])
+def test_another_device_dropping_off_leaves_his_sentence_whole(room, at):
+    st, a, b, closed, _stamps = room
+    line = QUIET_FIRST + _line()
+    _play(st, [(a, f) for f in line[:50 + at]])
+    _gone(st, b)
+    assert closed == [] and st.buffer.utterance_open
+    _play(st, [(a, f) for f in line[50 + at:]])
+    assert len(closed) == 1 and closed[0] > 6, ("one sentence, all of it", closed)
+
+
+def test_the_device_he_speaks_into_dropping_off_logs_what_he_said(room):
+    """At once, though the other microphone stays on."""
+    st, a, b, closed, _stamps = room
+    st.mics.says(b, True, server.time.monotonic())
+    _play(st, [(a, f) for f in QUIET_FIRST + _line()[:80]])
+    _gone(st, a)
+    assert st.capturing and len(closed) == 1 and not st.buffer.utterance_open
+    assert not st.errors

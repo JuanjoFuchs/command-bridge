@@ -160,8 +160,8 @@ def _limit_for(pane: str | None, read_bar: Callable[[str], str | None], model: s
 # ---- view (2): the documents in the window ---------------------------------------------------------
 # JJ: "which guides or which documents from [my notes] in other repos are currently or have
 # been read since the last compaction ... And in which agent's context window?" A main-chain Read of a .md
-# document, or an @-file attachment of one, after the lane's LAST `compact_boundary` (what came before was
-# summarised away). A Read with offset/limit is `partial`: a partial read reads as complete to the agent
+# document, an @-file attachment, an Edit or a Write of one. A `compact_boundary` names the log's rows it kept
+# (`preservedMessages`), and a document stays while a row carrying its text is kept. A Read with offset/limit is `partial`: a partial read reads as complete to the agent
 # (vela, 2026-11-13 12:19), so it is worth seeing. Sub-agent reads (isSidechain) are not its context.
 
 DOC_SUFFIXES = (".md",)
@@ -175,46 +175,54 @@ def _doc_key(path: str) -> str:
     return path.replace("\\", "/").lower()
 
 
-def _note(docs: dict, path: str, ts: Any, partial: bool, via: str) -> dict | None:
-    """Record that `path` entered the window. `partial` here is only the call's own guess (offset/limit);
-    the read's RESULT, when logged, says which lines really arrived and overrides it (`_cover`)."""
+def _note(docs: dict, path: str, ts: Any, partial: bool, via: str, by: Any = None) -> dict | None:
+    """Record that `path` entered the window, in the log row `by`. `partial` here is only the call's own guess
+    (offset/limit); the read's RESULT, when logged, says which lines really arrived and overrides it (`_cover`)."""
     if not path or not path.lower().endswith(DOC_SUFFIXES):
         return None
     key = _doc_key(path)
-    d = docs.get(key) or {"path": path.replace("\\", "/"), "name": path.replace("\\", "/").rsplit("/", 1)[-1],
-                          "_guess_whole": False, "_ranges": [], "_total": None}
-    d["_guess_whole"] = d["_guess_whole"] or not partial
-    d["at"] = ts or d.get("at")
-    d["via"] = via
-    docs[key] = d
-    return d
+    d = docs.setdefault(key, {"path": path.replace("\\", "/"), "name": path.replace("\\", "/").rsplit("/", 1)[-1],
+                              "_rows": []})
+    row = {"by": by, "at": ts, "via": via, "whole": not partial, "lines": None, "total": None}
+    d["_rows"].append(row)
+    return row
 
 
-def _cover(docs: dict, path: str, ts: Any, start: int, num: int, total: int) -> None:
+def _cover(docs: dict, path: str, ts: Any, start: int, num: int, total: int, by: Any = None) -> None:
     """A Read's result: lines start..start+num-1 of `total` arrived (the harness can cap a read with no
     offset or limit — 2026-11-13, lines 1-214 of 744 — so only the result knows)."""
-    d = _note(docs, path, ts, True, "read")
-    if d is None or num <= 0 or total <= 0:
+    row = _note(docs, path, ts, True, "read", by)
+    if row is None or num <= 0 or total <= 0:
         return
-    d["_ranges"].append((max(1, start), start + num - 1))
-    d["_total"] = total
+    row["lines"], row["total"] = (max(1, start), start + num - 1), total
+
+
+def _keep_only(docs: dict, kept: Any) -> None:
+    """A compaction: only the rows it kept are still in the window. A log that doesn't name them kept nothing."""
+    rows = set(kept) if isinstance(kept, list) else set()
+    for key in list(docs):
+        docs[key]["_rows"] = [r for r in docs[key]["_rows"] if r["by"] in rows]
+        if not docs[key]["_rows"]:
+            del docs[key]
 
 
 def _is_partial(d: dict) -> bool:
-    total = d.get("_total")
-    if not total:
-        return not d.get("_guess_whole")
+    if any(r["whole"] for r in d["_rows"]):      # written whole, or shown whole by the shell: a read of a few lines takes nothing away
+        return False
+    counted = [r for r in d["_rows"] if r["lines"]]
+    if not counted:
+        return True
     reached = 0
-    for a, b in sorted(d["_ranges"]):
+    for a, b in sorted(r["lines"] for r in counted):
         if a > reached + 1:
             return True
         reached = max(reached, b)
-    return reached < total
+    return reached < counted[-1]["total"]
 
 
 def _public(d: dict) -> dict:
-    return {"path": d["path"], "name": d["name"], "partial": _is_partial(d), "at": d.get("at"),
-            "via": d.get("via")}
+    return {"path": d["path"], "name": d["name"], "partial": _is_partial(d),
+            "at": next((r["at"] for r in reversed(d["_rows"]) if r["at"]), None), "via": d["_rows"][-1]["via"]}
 
 
 # A .md read through the shell (a guide read in `sed -n` fragments is exactly the partial read that looks
@@ -288,7 +296,7 @@ def _new_state() -> dict:
 def _ingest_doc_line(ln: str, st: dict) -> None:
     docs, pending = st["docs"], st["pending"]
     if ('"compact_boundary"' not in ln and '"Read"' not in ln and '"attachment"' not in ln
-            and '"Bash"' not in ln and not (pending and '"tool_result"' in ln)):
+            and '"Bash"' not in ln and '"Edit"' not in ln and '"Write"' not in ln and not (pending and '"tool_result"' in ln)):
         return
     try:
         o = json.loads(ln)
@@ -297,12 +305,14 @@ def _ingest_doc_line(ln: str, st: dict) -> None:
     if not isinstance(o, dict):
         return
     if o.get("type") == "system" and o.get("subtype") == "compact_boundary":
-        docs.clear()
+        meta = o.get("compactMetadata")
+        kept = meta.get("preservedMessages") if isinstance(meta, dict) else None
+        _keep_only(docs, kept.get("uuids") if isinstance(kept, dict) else None)
         pending.clear()
         return
     if o.get("isSidechain"):
         return
-    ts = o.get("timestamp")
+    ts, by = o.get("timestamp"), o.get("uuid")
     msg = o.get("message")
     blocks = (msg.get("content") if isinstance(msg, dict) else None) or []
     if not isinstance(blocks, list):
@@ -324,11 +334,13 @@ def _ingest_doc_line(ln: str, st: dict) -> None:
                 if isinstance(f, dict) and f.get("filePath"):
                     try:
                         _cover(docs, str(f["filePath"]), ts, int(f.get("startLine") or 1),
-                               int(f.get("numLines") or 0), int(f.get("totalLines") or 0))
+                               int(f.get("numLines") or 0), int(f.get("totalLines") or 0), by)
                     except (TypeError, ValueError):
                         pass
                 else:                                    # no line metadata logged: the call's own guess
-                    _note(docs, p["path"], ts, p["partial"], "read")
+                    _note(docs, p["path"], ts, p["partial"], "read", by)
+            elif p["kind"] == "edit":                    # its text is in the CALL, so that row carries it
+                _note(docs, p["path"], ts, p["partial"], "edit", p["by"])
             else:
                 flags = tur if isinstance(tur, dict) else {}
                 if flags.get("backgroundTaskId"):
@@ -337,12 +349,12 @@ def _ingest_doc_line(ln: str, st: dict) -> None:
                 # command was stopped mid-way: the agent did not get the whole file (mizar, 2026-11-13).
                 cut = bool(flags.get("persistedOutputPath") or flags.get("interrupted"))
                 for path, partial in p["docs"]:
-                    _note(docs, path, ts, partial or cut, "shell")
+                    _note(docs, path, ts, partial or cut, "shell", by)
         return
     if o.get("type") == "attachment":
         a = o.get("attachment")
-        if isinstance(a, dict) and a.get("type") == "file":
-            _note(docs, str(a.get("filename") or ""), ts, False, "attachment")
+        if isinstance(a, dict) and a.get("type") in ("file", "edited_text_file"):     # (compact_file_reference: a name)
+            _note(docs, str(a.get("filename") or ""), ts, a["type"] != "file", "attachment", by)
         return
     if o.get("type") != "assistant":
         return
@@ -356,6 +368,10 @@ def _ingest_doc_line(ln: str, st: dict) -> None:
             if path.lower().endswith(DOC_SUFFIXES):
                 pending[b["id"]] = {"kind": "read", "path": path,
                                     "partial": inp.get("offset") is not None or inp.get("limit") is not None}
+        elif b.get("name") in ("Edit", "Write"):
+            path = str(inp.get("file_path") or "")
+            if path.lower().endswith(DOC_SUFFIXES):
+                pending[b["id"]] = {"kind": "edit", "path": path, "by": by, "partial": b["name"] == "Edit"}
         elif b.get("name") == "Bash":
             found = _shell_doc_reads(str(inp.get("command") or ""))
             if found:
@@ -421,7 +437,7 @@ def _freshest(registry: list[dict]) -> dict[str, dict]:
 
 
 HARNESS_DOCS = ("CLAUDE.md", "AGENTS.md")
-"""Instruction files the harness loads from a lane's working folder into its system prompt. They never show
+"""Instruction files the harness loads from a lane's working folder, and every folder above it, into its system prompt. They never show
 in the session log, yet they are always in the window, compaction or not (mizar, 2026-11-13)."""
 
 
@@ -437,13 +453,15 @@ def _harness_docs(cwd: str | None, have: set[str]) -> list[dict]:
     now = time.monotonic()
     hit = _HARNESS_SEEN.get(cwd)
     if hit is None or now - hit[0] >= HARNESS_DOCS_TTL_S:
-        hit = (now, tuple(n for n in HARNESS_DOCS if os.path.isfile(os.path.join(cwd, n))))
+        folders, up = [cwd], os.path.dirname(cwd)
+        while up != folders[-1]:
+            folders, up = [*folders, up], os.path.dirname(up)
+        hit = (now, tuple(p for d in folders for p in (os.path.join(d, n) for n in HARNESS_DOCS) if os.path.isfile(p)))
         _HARNESS_SEEN[cwd] = hit
     out = []
-    for name in hit[1]:
-        path = os.path.join(cwd, name)
+    for path in hit[1]:
         if _doc_key(path) not in have:
-            out.append({"path": path.replace("\\", "/"), "name": name, "partial": False, "at": None,
+            out.append({"path": path.replace("\\", "/"), "name": os.path.basename(path), "partial": False, "at": None,
                         "via": "harness"})
     return out
 

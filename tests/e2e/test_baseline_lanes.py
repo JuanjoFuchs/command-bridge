@@ -63,11 +63,11 @@ def test_lanes_register_and_the_default_is_live(bridge):
 # ------------------------------------------------------------------ routing
 
 def test_a_turn_reaches_only_the_live_lanes_watch(bridge, page):
-    codex = bridge.cli_bg("watch", "--lane", "codex", "--since", "-1")
+    codex = bridge.cli_bg("watch", "--json", "--lane", "codex", "--since", "-1")
     bridge.wait_watching("codex")
 
     page.speak("hey claude what time is it")
-    mine = bridge.cli("watch", "--lane", "claude", "--since", "-1")
+    mine = bridge.cli("watch", "--json", "--lane", "claude", "--since", "-1")
 
     assert [t["text"] for t in mine["turns"]] == ["hey claude what time is it"]
     assert mine["reason"] == "turns"
@@ -134,7 +134,7 @@ def test_a_brief_reaches_that_lanes_watch_context(bridge):
     out = bridge.cli("brief", "--lane", "vega", "the build is green")
     assert out["queued"] is True, out
 
-    watch = bridge.cli("watch", "--lane", "vega", "--since", "-1", "--context")
+    watch = bridge.cli("watch", "--json", "--lane", "vega", "--since", "-1", "--context")
 
     assert watch["reason"] == "context"
     assert [c["text"] for c in watch["context"]] == ["the build is green"]
@@ -147,9 +147,9 @@ def test_a_lane_switch_wakes_only_the_lanes_it_crossed(bridge):
     does; and the lane he silently LEAVES wakes only if it holds a reply — a pure listener stays
     asleep (2026-09-04, *"your watch just resolved when I moved away from you without saying
     anything"*) and catches the switch back to it instead."""
-    claude = bridge.cli_bg("watch", "--lane", "claude", "--since", "-1")
-    codex = bridge.cli_bg("watch", "--lane", "codex", "--since", "-1")
-    vega = bridge.cli_bg("watch", "--lane", "vega", "--since", "-1")
+    claude = bridge.cli_bg("watch", "--json", "--lane", "claude", "--since", "-1")
+    codex = bridge.cli_bg("watch", "--json", "--lane", "codex", "--since", "-1")
+    vega = bridge.cli_bg("watch", "--json", "--lane", "vega", "--since", "-1")
     bridge.wait_watching("claude", "codex", "vega")
 
     bridge.cli("lane", "switch", "codex")
@@ -173,7 +173,7 @@ def test_a_lane_switch_wakes_only_the_lanes_it_crossed(bridge):
 
 def test_cursors_and_held_clips_survive_a_graceful_restart(bridge, page):
     page.speak("hey claude remember this")
-    read = bridge.cli("watch", "--lane", "claude", "--since", "-1")
+    read = bridge.cli("watch", "--json", "--lane", "claude", "--since", "-1")
     cursor = read["cursor"]
     bridge.cli("say", "--lane", "codex", "held across the restart")
     before = bridge.cli("status", "--debug")

@@ -37,8 +37,8 @@ def test_a_git_that_fails_to_start_is_still_counted(monkeypatch):
         raise OSError("no git")
     monkeypatch.setattr(subprocess, "Popen", boom)      # (where a start fails: run starts git through Popen)
     with pytest.raises(OSError):
-        gitruns.run(["git", "-C", "d", "status"])
-    assert gitruns.snapshot()["counts"] == {"status": 1}
+        gitruns.run(["git", "-C", "d", "ls-files"])
+    assert gitruns.snapshot()["counts"] == {"ls-files": 1}
 
 
 def _repo(tmp_path):
@@ -51,16 +51,17 @@ def _repo(tmp_path):
 
 
 def test_every_call_site_counts(tmp_path):
+    """A status or a diff lists the repository's filters first, and that git is counted too."""
     repo = _repo(tmp_path)
     (repo / "a.txt").write_text("one\ntwo\n", encoding="utf-8")
     gitruns.reset()
     assert fleet._repo_dirty(str(repo), frozenset({str(repo / "a.txt")}))      # the dirty-dot poll
-    assert gitruns.snapshot()["counts"] == {"status": 1}
+    assert gitruns.snapshot()["counts"] == {"config": 1, "status": 1}
     own_lines._added_now(str(repo / "a.txt"))                                 # an idle lane's own lines
-    assert gitruns.snapshot()["counts"] == {"status": 1, "ls-files": 1, "diff": 1}
+    assert gitruns.snapshot()["counts"] == {"config": 2, "status": 1, "ls-files": 1, "diff": 1}
     info = server.code_info(repo)                                             # the build stamp at boot
     assert info["commit"] and info["dirty"] is True
-    assert gitruns.snapshot()["counts"] == {"status": 2, "ls-files": 1, "diff": 1, "rev-parse": 2}
+    assert gitruns.snapshot()["counts"] == {"config": 3, "status": 2, "ls-files": 1, "diff": 1, "rev-parse": 2}
 
 
 def test_status_carries_the_counts_and_they_never_push_a_watch(monkeypatch, tmp_path):
@@ -80,19 +81,19 @@ def test_each_git_process_s_own_cpu_is_added_to_its_subcommand(tmp_path):
         r = gitruns.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True, timeout=30)
         assert r.returncode == 0 and r.stdout == ""
     snap = gitruns.snapshot()
-    assert snap["counts"] == {"status": 3} and snap["cpu_s"]["status"] > 0, snap
+    assert snap["counts"] == {"config": 3, "status": 3} and snap["cpu_s"]["status"] > 0, snap
 
 
 def test_run_keeps_subprocess_run_s_answers(tmp_path):
     """Its own steps keep run's result: the output, the code, check raising, a timeout raising."""
     repo = _repo(tmp_path)
-    r = gitruns.run(["git", "-C", str(repo), "log", "--oneline", "-1"], capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0 and r.stdout.strip().endswith("x")
+    r = gitruns.run(["git", "-C", str(repo), "ls-files"], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0 and r.stdout.strip() == "a.txt"
     with pytest.raises(subprocess.CalledProcessError):
         gitruns.run(["git", "-C", str(tmp_path / "none"), "status"], capture_output=True, check=True, timeout=30)
     import sys
     with pytest.raises(subprocess.TimeoutExpired):
-        gitruns.run([sys.executable, "-c", "import time; time.sleep(5)"], capture_output=True, timeout=0.5)
+        gitruns.counted([sys.executable, "-c", "import time; time.sleep(5)"], capture_output=True, timeout=0.5)
 
 
 @pytest.mark.skipif(__import__("sys").platform != "win32", reason="a job object is Windows'")
@@ -102,7 +103,7 @@ def test_the_cpu_of_a_launchers_child_is_counted_too():
     import sys
     spin = "import time\nt = time.process_time()\nwhile time.process_time() - t < 0.4:\n    pass\n"
     launcher = f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {spin!r}])\n"
-    r = gitruns.run([sys.executable, "-c", launcher], capture_output=True, timeout=60)
+    r = gitruns.counted([sys.executable, "-c", launcher], capture_output=True, timeout=60)
     assert r.returncode == 0
     cpu = sum(gitruns.snapshot()["cpu_s"].values())
     assert cpu >= 0.35, f"the child's 0.4 s is counted: {cpu}"
@@ -112,11 +113,13 @@ TIMEOUTS_UNTIL_THE_CHILD_RUNS = (1.5, 3.0, 6.0)
 """A starved child may not reach its first loop before the kill; each retry gives it longer."""
 
 
-def _time_out_a_spinning_child(tmp_path, hold_first_s: float = 0.0) -> tuple[float, int]:
+def _time_out_a_spinning_child(tmp_path, hold_first_s: float = 0.0,
+                               hold_every_s: float = 0.0) -> tuple[float, int]:
     """Run a launcher whose child spins and writes its own CPU so far into a mark on every loop, past a timeout, until
     the child has written the mark at least once. -> (the child's last CPU reading, the attempt it took).
 
-    `hold_first_s` holds the child that long before its first loop, on the first attempt only: a starved child."""
+    `hold_first_s` holds the child that long before its first loop, on the first attempt only: a starved child.
+    `hold_every_s` holds it that long on EVERY attempt: only a longer timeout, not a retry, lets it run."""
     import sys
     import time
     mark = tmp_path / "child-alive"
@@ -125,6 +128,7 @@ def _time_out_a_spinning_child(tmp_path, hold_first_s: float = 0.0) -> tuple[flo
     spin = (f"import os, time\nmark, held = {str(mark)!r}, {str(held)!r}\n"
             f"if {hold_first_s!r} and not os.path.exists(held):\n    open(held, 'w').close()\n"
             f"    time.sleep({hold_first_s!r})\n"
+            f"time.sleep({hold_every_s!r})\n"
             "while True:\n"
             "    with open(mark + '.tmp', 'w') as f:\n        f.write(repr(time.process_time()))\n"
             "    os.replace(mark + '.tmp', mark)\n"
@@ -134,7 +138,7 @@ def _time_out_a_spinning_child(tmp_path, hold_first_s: float = 0.0) -> tuple[flo
         gitruns.reset()
         t0 = time.monotonic()
         with pytest.raises(subprocess.TimeoutExpired):
-            gitruns.run([sys.executable, "-c", launcher], capture_output=True, timeout=timeout)
+            gitruns.counted([sys.executable, "-c", launcher], capture_output=True, timeout=timeout)
         assert time.monotonic() - t0 < timeout + 8.5, \
             "the timeout came back promptly: a live child holding the pipes would hold it"
         if mark.exists():
@@ -167,5 +171,18 @@ def test_a_child_starved_before_its_first_loop_is_given_a_longer_run_not_an_erro
     and the count is still checked against what the child spent."""
     child_cpu, attempt = _time_out_a_spinning_child(tmp_path, hold_first_s=2.0)
     assert attempt == 2, "the first run never reached the loop, the second did"
+    counted = sum(gitruns.snapshot()["cpu_s"].values())
+    assert counted > 0 and counted >= child_cpu - 0.05, f"the killed child's CPU ({child_cpu}) is counted: {counted}"
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="a job object is Windows'")
+def test_a_child_held_past_the_first_timeout_on_every_attempt_runs_only_on_a_longer_one(tmp_path):
+    """Held 2 s before its first loop on every attempt, the child never runs inside 1.5 s, however often that is
+    retried: the second attempt's 3 s is what lets it run, so the longer timeout is proven, not only the retry."""
+    assert TIMEOUTS_UNTIL_THE_CHILD_RUNS[0] < 2.0 < TIMEOUTS_UNTIL_THE_CHILD_RUNS[1]
+    child_cpu, attempt = _time_out_a_spinning_child(tmp_path, hold_every_s=2.0)
+    # 2 or later: under load the child's startup can push it past 3 s too; a run at 1.5 s never reaches the loop, and
+    # retries at 1.5 s alone would end in the test's own failure, so reaching it at all proves a longer timeout ran
+    assert attempt >= 2, f"the 1.5 s run cannot reach the loop (attempt {attempt})"
     counted = sum(gitruns.snapshot()["cpu_s"].values())
     assert counted > 0 and counted >= child_cpu - 0.05, f"the killed child's CPU ({child_cpu}) is counted: {counted}"

@@ -122,6 +122,7 @@ def test_every_explicit_camera_move_names_itself():
 
 class _Req:
     remote = "127.0.0.1"
+    method = "POST"          # (the look-outcome route is a POST: a read is held to sessions that exist, a post is not)
     query: dict = {}
 
     def __init__(self, body):

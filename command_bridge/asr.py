@@ -113,6 +113,22 @@ def resample_linear(samples: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray
     return np.interp(x_new, x_old, samples).astype(np.float32)
 
 
+PREROLL_S = 0.2
+"""Seconds of audio kept before detected speech onset (UtteranceBuffer.preroll_samples)."""
+
+
+def with_lead_in(samples: np.ndarray, lead_s: float, sr: int = config.TARGET_SR) -> np.ndarray:
+    """`samples` with silence in front so its lead-in comes to `lead_s` seconds: a turn already carries PREROLL_S of
+    audio before his first sound, so only the rest is added. At or under PREROLL_S it is returned as it is."""
+    extra = int(round(max(0.0, lead_s - PREROLL_S) * sr))
+    return samples if extra <= 0 else np.concatenate([np.zeros(extra, dtype=samples.dtype), samples])
+
+
+def word_count(text: str | None) -> int:
+    """Words in a decoded text, as the short-turn rules count them (config.SHORT_TURN_WORDS)."""
+    return len((text or "").split())
+
+
 class UtteranceBuffer:
     """Energy-based segmentation: accumulate audio, and report when an utterance has ended.
 
@@ -144,6 +160,7 @@ class UtteranceBuffer:
         self._held_for: str | None = None
         """The hold word that kept the early exit from closing this utterance, if one did."""
         self.last_close: dict | None = None
+        self.last_voice: tuple[float, float] | None = None   # (began, stopped) seconds before the last close
         """The facts of the last close, captured before the buffer resets: {asks, trailing_silence_ms, held_for}."""
         self.turn_detector = turn_detector
         """Optional `(samples) -> True | False | None` — does this sound finished?
@@ -196,7 +213,7 @@ class UtteranceBuffer:
         )
         self._threshold = silence_floor
         self._noise_floor = silence_floor
-        self.preroll_samples = int(sr * 0.2)
+        self.preroll_samples = int(sr * PREROLL_S)
         """Audio kept before detected speech onset. Enough to protect a soft first consonant,
         which the energy gate can miss, without handing the model a long silent runway."""
         self.last_cut = 0
@@ -461,6 +478,7 @@ class UtteranceBuffer:
         # last_end_reason, so a day of closes can say which were early and how sure the model was
         self.last_close = {"asks": self._asks, "trailing_silence_ms": round(1000 * self._trailing_silence / self.sr),
                            "held_for": self._held_for}
+        self._note_voice(buf_start + out.size - trailing)
         self._reset_buffer()
 
         # BOTH TESTS MEASURE THE SPEECH, NOT THE BUFFER (2026-10-28). The buffer also holds the silent
@@ -490,6 +508,12 @@ class UtteranceBuffer:
             t_start = (buf_start + cut) / float(self.sr)
         return out, t_start, t_end
 
+    def _note_voice(self, speech_end: int) -> None:
+        """How long before this close his voice began and stopped. `t_end` can't say: it runs to the close, past the
+        silence the close waited for. Called before the reset, which moves the marks."""
+        self.last_voice = ((self._total_fed - self._utterance_start_sample) / float(self.sr),
+                           (self._total_fed - speech_end) / float(self.sr))
+
     def _reset_buffer(self) -> None:
         self._buf = np.zeros(0, dtype=np.float32)
         self._trailing_silence = 0
@@ -518,6 +542,7 @@ class UtteranceBuffer:
         t_start = self._utterance_start_sample / float(self.sr)
         t_end = self._total_fed / float(self.sr)
         self.last_cut = 0
+        self._note_voice(self._total_fed - self._trailing_silence)
         self._reset_buffer()
         return out, t_start, t_end
 
@@ -838,6 +863,8 @@ class Recognizer:
         """
         if samples is None or samples.size == 0 or is_silent(samples):
             return None
+        if config.cohere_final() and config.preview_asr() == "none":
+            return None         # his pick: no live words while Cohere writes the turn
         if not self._lock.acquire(blocking=False):
             return None
         try:

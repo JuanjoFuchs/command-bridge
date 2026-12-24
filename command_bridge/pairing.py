@@ -137,16 +137,19 @@ def revoke(session: str, device_id: str) -> bool:
     return True
 
 
-def pair_links(base: str | None, code: str, lan: str | None = None) -> dict[str, str]:
+def pair_links(base: str | None, code: str, lan: str | None = None, pin: str | None = None) -> dict[str, str]:
     """The custom-scheme link and Chrome's intent:// form of the same link (Chrome on Android opens
     the intent form more reliably than a bare custom scheme). `base` is the https tunnel, `lan` the
-    home-Wi-Fi address (spec 034 FR4); either may be absent, and the app needs at least one."""
+    home-Wi-Fi address (spec 034 FR4); either may be absent, and the app needs at least one. `pin` is the
+    SHA-256 of the home listener's certificate: the app trusts the home path by it, never by its address,
+    so a home address without its pin is never put in a link."""
     from urllib.parse import quote
     parts = []
     if base:
         parts.append(f"base={quote(base, safe='')}")
-    if lan:
+    if lan and pin:
         parts.append(f"lan={quote(lan, safe='')}")
+        parts.append(f"pin={quote(pin, safe='')}")
     parts.append(f"code={quote(code, safe='')}")
     q = "&".join(parts)
     return {

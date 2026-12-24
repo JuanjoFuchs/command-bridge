@@ -72,23 +72,56 @@ def test_the_hook_runs_it_after_the_who_when_check():
     assert hook.index("who_when_check.py --staged") < hook.index("ruff_staged.py")
 
 
-def test_with_no_venv_it_refuses_never_falling_back_to_the_system_python(repo, monkeypatch, capsys):
-    monkeypatch.delenv(rs.ENV)
-    stage(repo, "command_bridge/a.py", GOOD)
-    assert rs.interpreter(repo[0]) is None          # a temp repo: no venv of its own, and its common dir has none
-    assert rs.main(repo[0]) == 2
-    assert f"ruff=={rs.RUFF_VERSION}" in capsys.readouterr().out
+PYTHON = "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
 
 
-def test_the_checkouts_own_venv_is_the_one_used_and_one_with_no_ruff_refuses(repo, monkeypatch, capsys):
+@pytest.fixture
+def venvs(repo, monkeypatch, tmp_path):
+    """No override and an empty home: `make(folder, version)` puts a venv there whose ruff is that version (or none)."""
     monkeypatch.delenv(rs.ENV)
-    fake = repo[0] / "venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-    fake.parent.mkdir(parents=True)
-    fake.write_bytes(b"")                           # a venv whose python can't run ruff
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    have = {}
+
+    def make(folder, version):
+        py = folder / PYTHON
+        py.parent.mkdir(parents=True)
+        py.write_bytes(b"")
+        have[py] = version
+        return py
+
+    monkeypatch.setattr(rs, "ruff_version", have.get)
     stage(repo, "command_bridge/a.py", GOOD)
-    assert rs.interpreter(repo[0]) == fake
+    return make
+
+
+def test_with_no_venv_it_refuses_never_falling_back_to_the_system_python(repo, venvs, capsys):
+    assert rs.interpreter(repo[0])[0] is None
     assert rs.main(repo[0]) == 2
-    assert "has no ruff" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert f"ruff=={rs.RUFF_VERSION}" in out and f"{repo[0] / 'venv'}: no python there" in out
+
+
+def test_a_venv_without_cis_ruff_is_passed_over_for_one_that_has_it(repo, venvs, tmp_path):
+    """Mutation: stop at the first venv there is, and this goes red."""
+    venvs(repo[0] / "venv", None)
+    old = venvs(tmp_path / "share" / "venvs" / "command-bridge-a", "0.16.3")
+    good = venvs(tmp_path / "share" / "venvs" / "command-bridge-dev", rs.RUFF_VERSION)
+    py, lacks = rs.interpreter(repo[0])
+    assert py == good
+    assert lacks == [f"{repo[0] / 'venv'}: has no ruff", f"{old.parents[1]}: has ruff 0.16.3, CI runs {rs.RUFF_VERSION}"]
+
+
+def test_the_checkouts_own_venv_comes_first(repo, venvs, tmp_path):
+    venvs(tmp_path / "share" / "venvs" / "command-bridge-dev", rs.RUFF_VERSION)
+    own = venvs(repo[0] / "venv", rs.RUFF_VERSION)
+    assert rs.interpreter(repo[0]) == (own, [])
+
+
+def test_the_override_is_the_only_place_looked_at(repo, venvs, monkeypatch, tmp_path, capsys):
+    venvs(repo[0] / "venv", rs.RUFF_VERSION)
+    monkeypatch.setenv(rs.ENV, str(tmp_path / "gone"))
+    assert rs.main(repo[0]) == 2
+    assert f"{rs.ENV}={tmp_path / 'gone'}: no python there" in capsys.readouterr().out
 
 
 def test_this_test_runs_with_the_pinned_ruff():

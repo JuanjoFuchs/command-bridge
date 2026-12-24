@@ -37,6 +37,7 @@ import tempfile
 import time
 
 import browser_low
+import harness_voice
 import psutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -158,7 +159,7 @@ def main() -> int:
         raise SystemExit(f"port {a.port} is already in use: pick a free one with --port (never 8765)")
     base = f"http://127.0.0.1:{a.port}"
     cb_dir = tempfile.mkdtemp(prefix="command-bridge-selfcpu-")
-    env = dict(os.environ, COMMAND_BRIDGE_DIR=cb_dir, COMMAND_BRIDGE_TTS="sapi")
+    env = dict(os.environ, COMMAND_BRIDGE_DIR=cb_dir, **harness_voice.env())
     server = subprocess.Popen([sys.executable, f"{ROOT}/bin/command-bridge-run.py", "serve", "--port", str(a.port),
                                "--token", TOKEN], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
     started: dict[int, psutil.Process] = {p.pid: p for p in tree(server.pid)}

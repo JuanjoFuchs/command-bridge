@@ -26,6 +26,7 @@ import urllib.error
 import urllib.request
 
 import browser_low
+import harness_voice
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -94,7 +95,7 @@ def run(headed: bool, keep: bool) -> int:
     # store (`~/.command-bridge-canvas.json`), so this test neither restores the developer's real
     # canvas nor writes ink into it. (Models still resolve to the source checkout, not HOME.)
     env = dict(os.environ, COMMAND_BRIDGE_DIR=workdir, COMMAND_BRIDGE_TOKEN=token,
-               COMMAND_BRIDGE_TTS="sapi", HOME=workdir, USERPROFILE=workdir)
+               **harness_voice.env(), HOME=workdir, USERPROFILE=workdir)
 
     base = f"http://127.0.0.1:{port}"
     print(f"\n== start the tunnel ==  (port {port}, session {session})")

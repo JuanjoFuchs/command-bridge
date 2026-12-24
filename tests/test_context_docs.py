@@ -194,6 +194,85 @@ def test_the_reader_is_incremental_and_resets_on_compaction(tmp_path):
     assert context_fill.read_docs(str(tmp_path / "missing.jsonl")) == []
 
 
+# --------------------------------------------------------------------------- what a compaction keeps
+
+G = VAULT + "G.md"
+
+
+def _row(lines, *uuids):
+    """The log lines of `_read` and friends, each with a uuid of its own: the call's row, then its result's."""
+    return [json.dumps({**json.loads(ln), "uuid": u}) for ln, u in zip(lines.split("\n"), uuids, strict=True)]
+
+
+def _boundary(*kept):
+    return json.dumps({"type": "system", "subtype": "compact_boundary", "timestamp": "2026-11-13T12:00:00Z",
+                       "compactMetadata": {"preservedMessages": {"uuids": list(kept)}}})
+
+
+def _held(*lines):
+    return [(d["name"], d["partial"]) for d in context_fill.docs_from_lines(lines)]
+
+
+def test_a_document_stays_while_a_row_carrying_it_is_kept():
+    once = _row(_read(G, "2026-11-13T11:00:00Z"), "c1", "r1")
+    again = _row(_read(G, "2026-11-13T11:30:00Z"), "c2", "r2")
+    assert _held(*once, _boundary("c1", "r1")) == [("G.md", False)]
+    assert _held(*once, *again, _boundary("c2", "r2")) == [("G.md", False)], "the second read is kept"
+    assert _held(*once, *again, _boundary("other")) == []
+    assert _held(*once, _boundary("c1")) == [], "the call alone holds no text: the result does"
+    assert _held(*once, _boundary("r1"), _boundary("other")) == [], "and the next compaction may drop it"
+
+
+def test_what_is_left_of_it_is_what_the_kept_rows_hold():
+    whole = _row(_read(G, "2026-11-13T11:00:00Z"), "c1", "r1")
+    part = _row(_read(G, "2026-11-13T11:30:00Z", limit=20), "c2", "r2")
+    assert _held(*whole, *part) == [("G.md", False)]
+    assert _held(*whole, *part, _boundary("c2", "r2")) == [("G.md", True)]
+
+
+def test_a_document_attached_again_after_the_boundary_is_held_whatever_its_stamp_says():
+    attached = _attach(G, "2026-11-13T09:00:00Z")           # stamped before the boundary, written after it
+    assert _held(_boundary(), attached) == [("G.md", False)]
+    name_only = json.loads(attached)
+    name_only["attachment"]["type"] = "compact_file_reference"
+    assert _held(_boundary(), json.dumps(name_only)) == []
+
+
+def test_the_changed_part_of_a_document_the_harness_showed_is_held_as_a_part():
+    shown = {**json.loads(_attach(G, "2026-11-13T09:00:00Z")), "uuid": "a1"}
+    shown["attachment"]["type"] = "edited_text_file"
+    assert _held(json.dumps(shown), _boundary("a1")) == [("G.md", True)]
+    assert _held(json.dumps(shown), _boundary("other")) == []
+
+
+def test_an_edit_or_a_write_is_held_by_the_call_that_carries_its_text():
+    for tool, partial in (("Edit", True), ("Write", False)):
+        ts = "2026-11-13T11:00:00Z"
+        did = _row(_call(tool, {"file_path": G}, ts) + "\n" + _ok(ts), "c1", "r1")
+        assert _held(*did) == [("G.md", partial)]
+        assert _held(*did, _boundary("c1")) == [("G.md", partial)] and _held(*did, _boundary("r1")) == []
+        failed = _row(_call(tool, {"file_path": G}, ts) + "\n" + _err(ts, "not found"), "c1", "r1")
+        assert _held(*failed) == []
+
+
+@pytest.mark.parametrize("whole", [_call("Write", {"file_path": G}, "2026-11-13T11:30:00Z") + "\n" + _ok("2026-11-13T11:30:00Z"),
+                                   _bash(f'cat "{G}"', "2026-11-13T11:30:00Z")], ids=["written", "cat"])
+def test_a_document_held_whole_is_not_partial_for_a_part_read_before_or_after(whole):
+    part = _read(G, "2026-11-13T11:00:00Z", result=False) + "\n" + _result(G, 1, 20, 90, "2026-11-13T11:00:00Z")
+    assert _held(part) == [("G.md", True)]
+    assert _held(part, whole) == [("G.md", False)] and _held(whole, part) == [("G.md", False)]
+
+
+def test_the_instructions_of_the_folders_above_are_loaded_too(tmp_path):
+    work = tmp_path / "repo" / "scripts"
+    work.mkdir(parents=True)
+    (tmp_path / "repo" / "AGENTS.md").write_text("# rules", encoding="utf-8")
+    log = tmp_path / "s.jsonl"
+    log.write_text(_read(VAULT + "A.md", "2026-11-13T12:01:00Z") + "\n", encoding="utf-8")
+    per = context_fill.docs_for_lanes([{"lane": "vela", "harness": "claude-code", "log_path": str(log), "cwd": str(work)}])
+    assert (tmp_path / "repo" / "AGENTS.md").as_posix() in [d["path"] for d in per["vela"]]
+
+
 # --------------------------------------------------------------------------- per lane, and the cross view
 
 def _registry(tmp_path):

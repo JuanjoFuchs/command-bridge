@@ -26,6 +26,7 @@ import urllib.request
 import wave
 
 import browser_low
+import harness_voice
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -77,7 +78,8 @@ def build_fake_mic(path: str) -> str:
 
     from command_bridge import asr as _asr
 
-    pcm, rate = tts.synthesize(SPOKEN, backend="sapi")
+    os.environ.update(harness_voice.env())
+    pcm, rate = tts.synthesize(SPOKEN)
 
     # Resample to 48 kHz before writing. Chrome's fake-capture device wants its native rate;
     # handed a 22.05 kHz file it does not error — it silently delivers SILENCE, which then
@@ -204,11 +206,12 @@ def run(headed: bool, keep: bool) -> int:
     session = "e2e"
     token = security.generate_token()
     port = free_port()
-    env = dict(os.environ, COMMAND_BRIDGE_DIR=workdir, COMMAND_BRIDGE_TOKEN=token, COMMAND_BRIDGE_TTS="sapi")
+    env = dict(os.environ, COMMAND_BRIDGE_DIR=workdir, COMMAND_BRIDGE_TOKEN=token, **harness_voice.env())
 
     wav = os.path.join(workdir, "mic.wav")
     print("\n== build the fake microphone ==")
     build_fake_mic(wav)
+    mic_loop_s = os.path.getsize(wav) / (48000 * 2)     # 48 kHz, 16-bit mono: the page plays it over and over
     check(os.path.getsize(wav) > 1000, "AC-E0 fake mic WAV synthesized",
           f"{os.path.getsize(wav)} bytes, {wav_duration(wav):.1f}s")
 
@@ -425,11 +428,16 @@ def run(headed: bool, keep: bool) -> int:
         frames_during = page.evaluate("() => window.__voiceTunnel.framesSent")
         page.wait_for_timeout(900)
         frames_after = page.evaluate("() => window.__voiceTunnel.framesSent")
-        # The point of mute: the microphone stops SENDING. Enforced client-side, because a mute
-        # that still ships audio to a server promising to ignore it is not a mute.
-        check(frames_after == frames_during,
-              "muted client sends no audio frames",
+        # A muted page KEEPS sending (spec 064 FR6), or "hey <lane>, unmute" could not be heard. What mute promises is
+        # the server's: nothing he says while muted becomes a turn. So the mic says its whole line again, muted.
+        check(frames_after > frames_during,
+              "a muted page keeps sending, so unmute by voice can be heard",
               f"before={frames_before} during={frames_during} after={frames_after}")
+        page.wait_for_timeout(3000)      # what he said before the mute is flushed, and may still be on its way to the log
+        kept = len(store.read_turns(session, base=workdir))
+        page.wait_for_timeout(int(mic_loop_s * 1000) + 3000)
+        heard = store.read_turns(session, base=workdir)[kept:]
+        check(not heard, "a whole line spoken while muted became no turn", json.dumps([t.get("text") for t in heard]))
 
         # Crucially, muting must NOT drop the session — that was the old stop() behaviour.
         check(page.evaluate("() => window.__voiceTunnel.connected") is True,
@@ -515,7 +523,7 @@ def run(headed: bool, keep: bool) -> int:
               "command-bridge status reaches the running server via the runtime file",
               json.dumps(st)[:200])
 
-        w, rc = cli("watch", "--session", session, "--since", "-1", wait_s=5)
+        w, rc = cli("watch", "--json", "--session", session, "--since", "-1", wait_s=5)
         print(f"   watch --since -1: reason={w.get('reason')} turns={len(w.get('turns') or [])}")
         check(rc == 0 and len(w.get("turns") or []) >= 1, "command-bridge watch --since -1 returns the turn")
         check(w.get("cursor") == w["turns"][-1]["id"], "command-bridge watch returns a usable cursor")
@@ -529,7 +537,7 @@ def run(headed: bool, keep: bool) -> int:
         # Use an IDLE session, not the live one. The fake mic loops, so the live session keeps
         # producing real turns and a "nothing new" assertion against it is inherently racy —
         # it would fail for the right reason and read as a bug.
-        empty, rc = cli("watch", "--session", "e2eidle", "--since", "-1", wait_s=2)
+        empty, rc = cli("watch", "--json", "--session", "e2eidle", "--since", "-1", wait_s=2)
         print(f"   idle watch: reason={empty.get('reason')}")
         check(rc == 0 and empty.get("turns") == [] and empty.get("cursor") == -1,
               "command-bridge watch times out to an empty heartbeat, not an error",
@@ -538,7 +546,7 @@ def run(headed: bool, keep: bool) -> int:
         # An empty watch must say whether anyone is actually listening. This is the moment the
         # agent is about to block again, and "a page is open but was never tapped" is invisible
         # from every other signal — clients:1 looks identical to a live microphone.
-        live_watch, rc = cli("watch", "--session", session, "--since", "999999", wait_s=2)
+        live_watch, rc = cli("watch", "--json", "--session", session, "--since", "999999", wait_s=2)
         print(f"   live watch: reason={live_watch.get('reason')}")
         check("listening" not in live_watch,      # absent = true (spec 061 FR7)
               "an empty watch on a live session reports listening=true",

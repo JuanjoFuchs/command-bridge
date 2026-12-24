@@ -24,12 +24,16 @@ from . import liaison as liaison_mod
 _STALL_RE = re.compile(config.STALL_BANNER)   # anchored: Claude Code's banner only, never words that quote it
 
 KINDS = ("worker_idle", "teardown_ready", "worker_blocked", "worker_stalled", "lane_hung", "companion_down",
-         "frame_edited", "engine_degraded", "asr_stalled", "clips_waiting", "fleet_digest", "lane_deaf", "bring_next")
+         "frame_edited", "engine_degraded", "asr_stalled", "clips_waiting", "fleet_digest", "lane_deaf", "bring_next",
+         "heartbeat")
 
 WAKE_KINDS = ("worker_blocked", "worker_stalled", "lane_hung", "companion_down", "frame_edited", "engine_degraded",
-              "asr_stalled", "clips_waiting", "lane_deaf", "bring_next")
+              "asr_stalled", "clips_waiting", "lane_deaf", "bring_next", "heartbeat")
 """`bring_next` is made by a lead's own watch, never queued: he is present and quiet after its clip and something is
 still owed to him, so the lead brings the oldest open item instead of leaving him hanging."""
+
+SNAPSHOT_KINDS = ("fleet_digest", "heartbeat")
+"""A dated picture of the fleet, never stale, and only the newest of each is kept for a lead."""
 
 OWN_LANE_KINDS = ("frame_edited", "clips_waiting")
 """News FOR the lane it names, not about a worker for its lead: his edit of the lane's frame, and the lane's own clips
@@ -117,7 +121,16 @@ def human(seconds: float) -> str:
 
 
 def _iso(epoch: float) -> str:
-    return _dt.datetime.fromtimestamp(epoch).astimezone().isoformat(timespec="seconds")
+    """An epoch as local ISO time, never raising: Windows' local-time conversion refuses an epoch near or before
+    1970 (OSError 22), and an alert's `since` is display text, never worth losing the alert, or the loop, over. Such
+    an epoch is written in UTC instead; one no clock can show (out of range, not a number) as the number itself."""
+    try:
+        return _dt.datetime.fromtimestamp(epoch).astimezone().isoformat(timespec="seconds")
+    except (OSError, OverflowError, ValueError):
+        try:
+            return _dt.datetime.fromtimestamp(epoch, tz=_dt.timezone.utc).isoformat(timespec="seconds")
+        except (OSError, OverflowError, ValueError):
+            return str(epoch)
 
 
 class Tracker:
@@ -166,7 +179,7 @@ class Tracker:
     def current(self, alert: dict) -> bool:
         """Is the episode this alert reports still going on? (FR5: a stale one is dropped at take.)"""
         lane, kind, since = alert.get("lane"), alert.get("kind"), alert.get("_since")
-        if kind in OWN_LANE_KINDS or kind == "fleet_digest":   # a fact, not an episode; a digest is a dated snapshot
+        if kind in OWN_LANE_KINDS or kind in SNAPSHOT_KINDS:   # a fact, not an episode; a digest is a dated snapshot
             return True
         if kind == "companion_down":           # until it answers, or a pause or a restart forgives it
             from . import companion
@@ -505,30 +518,21 @@ def frame_edited(lane: str, fid: str, file: str, path: str, now: float) -> dict:
 def clips_waiting(lane: str, clips: list[dict], why: str, now: float, mark: int) -> dict:
     """THE LANE'S CLIPS WAITING FOR HIM, so it can still change them (JJ: *"I don't want a
     expiration. I want you To you know get a reminder and have the ability to edit the queueed up turns"*). `clips` are
-    `held` rows (id, where, age_s, text); `why` is "back" (he came back and these were held as stale, not played),
-    "restored" (a restart's held file outlived its window, so they came back held, not queued to play) or
-    "reminder" (they have waited a while). Addressed to the lane itself, it wakes any watch. Past `mark` clips the
-    queue is called long: nothing drops them, so the agent is asked to thin it."""
+    `held` rows (id, where, age_s, text); `why` is "reminder" (they have waited a while) or "restored" (a restart kept
+    them longer than its window). Either way they play the moment he is back, so what he hears is only as fresh as the
+    agent keeps it: each row carries the clip's whole text. Addressed to the lane itself, it wakes any watch. Past
+    `mark` clips the queue is called long: nothing drops them, so the agent is asked to thin it."""
     rows = [{"id": c.get("id"), "where": c.get("where"), "age_s": c.get("age_s"),
-             "words": " ".join(str(c.get("text") or "").split()[:8])} for c in clips]
+             "text": str(c.get("text") or "")} for c in clips]
     oldest = max((float(r["age_s"] or 0) for r in rows), default=0.0)
     n = len(rows)
     text = (f"{n} clip{'s' if n != 1 else ''} of yours waiting for him, the oldest {human(oldest)}"
             + (f", more than {mark}" if n > mark else ""))
-    if why == "back":
-        nxt = (f"He is back, and these did not play: they waited too long to start into him unchecked. Read them "
-               f"(`command-bridge held --lane {lane}`), then for each: `edit --lane {lane} <id> \"new words\"`, "
-               f"`retract --lane {lane} <id>`, or `release --lane {lane}` to play what is left now. Left alone, they "
-               f"play after his next turn.")
-    elif why == "restored":
-        nxt = (f"A server restart kept these longer than its restart window, so none will start on its own. Read them "
-               f"(`command-bridge held --lane {lane}`), then for each: `edit --lane {lane} <id> \"new words\"`, "
-               f"`retract --lane {lane} <id>`, or `release --lane {lane}` to play what is left now. Left alone, they "
-               f"play as any held clip does.")
-    else:
-        nxt = (f"Check they still make sense for when he hears them: `command-bridge held --lane {lane}`, then "
-               f"`edit` or `retract` any that don't. Nothing drops them on its own."
-               + (f" {n} is a long queue for him to sit through: thin it." if n > mark else ""))
+    nxt = (("A server restart kept these longer than its restart window. " if why == "restored" else "")
+           + f"They play as soon as he is back and on your lane, so make them true for then, now: "
+             f"`command-bridge edit --lane {lane} <id> \"new words\"` any that changed, `retract --lane {lane} <id>` "
+             f"any he no longer needs. Nothing drops them on its own."
+           + (f" {n} is a long queue for him to sit through: thin it." if n > mark else ""))
     return {"kind": "clips_waiting", "lane": lane, "lead": lane, "state": why, "for_s": int(oldest),
             "since": _iso(now - oldest), "clips": rows, "text": text, "next": nxt, "_since": now}
 

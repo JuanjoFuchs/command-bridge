@@ -10,20 +10,25 @@ import java.net.URI
  * JJ: *"Wi-Fi, and ngrok is the fallback, and then Tailscale ... I just open the app and it
  * works."* Pure, so it is unit-tested on the JVM; storage and probing live in [Paths].
  */
-data class AppPath(val kind: String, val url: String)
+/** `pin` is the SHA-256 of the home listener's certificate, on the `lan` path only ([Net]). */
+data class AppPath(val kind: String, val url: String, val pin: String? = null)
 
 object PathSet {
     /** The order the app tries them. `tunnel` is any other https front (cloudflared, a proxy). */
     val ORDER = listOf("lan", "ngrok", "tunnel", "tailscale")
 
     /**
-     * One path, validated (FR4): `lan` only as `http://<RFC 1918 IPv4>:<port>` (spec 034 FR6, the only
-     * clear text the app sends), every other kind only as an https origin. Null for anything else.
+     * One path, validated (FR4): `lan` only as `https://<RFC 1918 IPv4>:<port>` WITH the pin of the certificate
+     * it answers with (no address is ever built into the app; the pin is how it trusts the PC), every other kind
+     * only as an https origin, without a pin. Null for anything else.
      */
-    fun validate(kind: String, url: String): AppPath? {
+    fun validate(kind: String, url: String, pin: String? = null): AppPath? {
         if (kind !in ORDER) return null
-        val origin = if (kind == "lan") Protocol.lanOrigin(url) else Protocol.httpsOrigin(url)
-        return origin?.let { AppPath(kind, it) }
+        if (kind == "lan") {
+            if (!Net.validPin(pin)) return null
+            return Protocol.lanOrigin(url)?.let { AppPath(kind, it, pin) }
+        }
+        return Protocol.httpsOrigin(url)?.let { AppPath(kind, it) }
     }
 
     /** Which kind an https front is, by its host. */
@@ -52,29 +57,35 @@ object PathSet {
 
     /** What a pairing link carries: its `lan`, and its `base` classified by host. */
     fun fromPairLink(link: Protocol.PairLink): List<AppPath> = ordered(listOfNotNull(
-        link.lan?.let { validate("lan", it) },
+        link.lan?.let { validate("lan", it, link.pin) },
         link.base?.let { validate(classify(it), it) },
     ))
 
-    /** The 0.8.0 prefs (`base` tunnel, `lan` home), read once so an update in place needs no re-pair. */
+    /**
+     * The 0.8.0 prefs (`base` tunnel, `lan` home), read once so an update in place needs no re-pair. A home
+     * address with no pin is dropped: the home path comes back with the next pairing.
+     */
     fun fromLegacy(base: String?, lan: String?): List<AppPath> = ordered(listOfNotNull(
         lan?.let { validate("lan", it) },
         base?.let { validate(classify(it), it) },
     ))
 
-    /** `[{kind, url}, …]` from the server; invalid entries are dropped, never trusted. */
+    /** `[{kind, url, pin?}, …]` from the server; invalid entries are dropped, never trusted. */
     fun parse(arr: JSONArray?): List<AppPath> {
         if (arr == null) return emptyList()
         val out = ArrayList<AppPath>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            validate(o.optString("kind"), o.optString("url"))?.let { out += it }
+            val pin = if (o.has("pin")) o.optString("pin") else null
+            validate(o.optString("kind"), o.optString("url"), pin)?.let { out += it }
         }
         return ordered(out)
     }
 
     fun toJson(paths: List<AppPath>): String =
-        JSONArray(paths.map { JSONObject().put("kind", it.kind).put("url", it.url) }).toString()
+        JSONArray(paths.map { p ->
+            JSONObject().put("kind", p.kind).put("url", p.url).also { o -> p.pin?.let { o.put("pin", it) } }
+        }).toString()
 
     fun fromJson(s: String?): List<AppPath> =
         if (s.isNullOrEmpty()) emptyList() else try { parse(JSONArray(s)) } catch (_: Exception) { emptyList() }

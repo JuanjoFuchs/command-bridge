@@ -96,7 +96,7 @@ def test_a_browser_label_gives_a_route_only_from_the_words_it_contains(label, ro
 
 
 def test_the_network_path_comes_from_where_the_server_accepted_it():
-    assert heard_via.network(True, False, "192.168.1.10:8766") == {"path": "lan", "front": None}
+    assert heard_via.network(True, False, "192.0.2.88:8766") == {"path": "lan", "front": None}
     assert heard_via.network(False, True, "127.0.0.1:8765") == {"path": "this_machine", "front": None}
     assert heard_via.network(False, False, "box.tail1234.ts.net") == {"path": "front", "front": "tailscale"}
     assert heard_via.network(False, False, "abc.ngrok-free.app") == {"path": "front", "front": "ngrok"}

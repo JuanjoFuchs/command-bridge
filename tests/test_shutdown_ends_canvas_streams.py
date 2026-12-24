@@ -33,7 +33,10 @@ class _Resp:
 class _Req:
     def __init__(self, session: str) -> None:
         self.query = {"session": session}
+        self.method = "GET"                  # (the stream is a read: its session must already exist)
         self.app: dict = {}
+        self.remote = "127.0.0.1"            # (what a stream is named by: canvas.tag_stream)
+        self.headers: dict = {"User-Agent": "test"}
 
 
 def _open(st) -> list:

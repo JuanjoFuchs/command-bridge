@@ -37,6 +37,7 @@ import time
 import urllib.request
 
 import browser_low
+import harness_voice
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GOLDEN = os.path.join(ROOT, "tests", "golden", "orb-states.json")
@@ -104,7 +105,7 @@ TIMED = {"transcribing", "thinking", "synthesizing", "waiting"}
 # frames. Isolating HOME makes the run deterministic regardless of the real canvas state.
 _iso_home = tempfile.mkdtemp(prefix="command-bridge-orb-home-")
 env = dict(os.environ, COMMAND_BRIDGE_DIR=tempfile.mkdtemp(prefix="command-bridge-orb-"),
-           COMMAND_BRIDGE_TTS="sapi",
+           **harness_voice.env(),
            USERPROFILE=_iso_home, HOME=_iso_home, HOMEPATH=_iso_home)
 server = subprocess.Popen(
     [sys.executable, f"{ROOT}/bin/command-bridge-run.py", "serve",
@@ -346,7 +347,7 @@ try:
             except Exception:
                 return f"non-json: {(out or '')[:80]!r}"
 
-        r = _sp2.run([sys.executable, "-m", "command_bridge", "watch", "--session", SESSION,
+        r = _sp2.run([sys.executable, "-m", "command_bridge", "watch", "--json", "--session", SESSION,
                       "--since", str(_last_id())],
                      capture_output=True, text=True, cwd=ROOT, env=_watch_env(2))
         print(f"   watch 1 returned: reason={_reason(r.stdout)}")
@@ -373,7 +374,7 @@ try:
 
         def _blocked_watch():
             t0 = time.time()
-            r = _sp.run([sys.executable, "-m", "command_bridge", "watch", "--session", SESSION,
+            r = _sp.run([sys.executable, "-m", "command_bridge", "watch", "--json", "--session", SESSION,
                          "--since", str(cursor_now)],
                         capture_output=True, text=True, cwd=ROOT, env=_watch_env(WAIT_S))
             result["elapsed"] = time.time() - t0
@@ -417,7 +418,7 @@ try:
         time.sleep(0.6)
 
         # No branch of the hint may ever tell the agent to stop watching again.
-        raw = _sp.run([sys.executable, "-m", "command_bridge", "watch", "--session", SESSION,
+        raw = _sp.run([sys.executable, "-m", "command_bridge", "watch", "--json", "--session", SESSION,
                        "--since", str(_last_id())],
                       capture_output=True, text=True, cwd=ROOT, env=_watch_env(2)).stdout
         print(f"   watch 3 returned: reason={_reason(raw)}")
@@ -486,8 +487,9 @@ try:
         # so those rects no longer relate that way; layout.py measures the fleet header and transcript.
         # What still holds anywhere: the toggle says what it opens.
         geo = page.evaluate("""() => ({
-          labelled: document.getElementById('collapse').textContent.trim().toLowerCase().startsWith('transcript') })""")
-        check(geo["labelled"], "the transcript toggle says what it opens rather than being a bare icon")
+          labelled: /transcript/i.test(document.getElementById('collapse').getAttribute('aria-label') || '')
+                    && /transcript/i.test(document.getElementById('collapse').title) })""")
+        check(geo["labelled"], "the transcript toggle names what it opens, to a screen reader and on hover")
 
         # ---------------------------------------------------------------- the FIRST TAP
         # A SECOND browser, with Chrome's own fake capture device and NO getUserMedia stub.
@@ -623,7 +625,16 @@ try:
             d.appendChild(t);
             log.appendChild(d);
           }
+          log.scrollTop = 0;
         }""")
+        time.sleep(0.3)
+        # A read receipt is not a new line: it follows the end only for someone already there.
+        api("/consumed", {"cursor": 20})
+        time.sleep(1.2)
+        check(page.evaluate("() => document.getElementById('log').scrollTop") == 0,
+              "a read receipt leaves him where he had scrolled up to")
+        page.evaluate("() => { const log = document.getElementById('log'); log.scrollTop = log.scrollHeight; }")
+        time.sleep(0.3)
         api("/consumed", {"cursor": 39})
         time.sleep(1.2)
         # 🔴 THE READ BOUNDARY IS A PER-TURN TICK NOW, not a divider (spec 013 FR7).

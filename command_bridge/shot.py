@@ -19,6 +19,8 @@ remedy}` shape every other command uses, and carry on rather than crash mid-sess
 
 from __future__ import annotations
 
+import os
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -29,6 +31,32 @@ from . import browser_low
 # The load's headroom past what the page itself holds it for: the server's answer, the page's scripts and its
 # libraries over a slow link. Was the whole timeout (8 s) before.
 LOAD_MARGIN_MS = 8000
+
+
+def _python() -> str:
+    """This install's Python, ready to paste. Double quotes, and only round a space: they hold in cmd and in a POSIX
+    shell, where single quotes (`shlex.quote`, on every Windows path) would not run in cmd."""
+    return f'"{sys.executable}"' if " " in sys.executable else sys.executable
+
+
+def browser_remedy() -> str:
+    """The command that downloads the headless browser, run by THIS install's Python: an installed copy's `playwright`
+    command is not on PATH, and another environment's may fetch a browser this one's version can't use."""
+    return f"{_python()} -m playwright install chromium"
+
+
+def install_remedy() -> str:
+    """One line that puts Playwright into the environment this command runs from, and its browser beside it.
+
+    `pip install -e .[dev]` was the advice, which only fits a checkout: run anywhere else it leaves the installed command
+    as it was. pipx and uv mark the environments they make, and uv's hold no pip."""
+    if os.path.exists(os.path.join(sys.prefix, "pipx_metadata.json")):
+        add = f"pipx inject {os.path.basename(sys.prefix)} playwright"
+    elif os.path.exists(os.path.join(sys.prefix, "uv-receipt.toml")):
+        add = f"uv pip install --python {_python()} playwright"
+    else:
+        add = f"{_python()} -m pip install playwright"
+    return f"{add} && {browser_remedy()}"
 
 
 def load_timeout_ms(settle_ms: int) -> int:
@@ -121,9 +149,9 @@ def capture(url: str, out: str | Path, viewport: tuple[int, int] = (390, 844),
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        return {"error": "playwright is not installed",
+        return {"error": f"playwright is not installed in the environment this command runs from ({sys.prefix})",
                 "code": "no_playwright",
-                "remedy": "pip install -e .[dev] && playwright install chromium"}
+                "remedy": install_remedy()}
 
     out = Path(out).expanduser().resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -151,7 +179,7 @@ def capture(url: str, out: str | Path, viewport: tuple[int, int] = (390, 844),
             except Exception as exc:                       # noqa: BLE001 — report, don't crash
                 return {"error": "could not launch a headless browser",
                         "code": "no_browser",
-                        "remedy": "playwright install chromium",
+                        "remedy": browser_remedy(),
                         "detail": str(exc)[:200]}
             # A fresh context is the throwaway profile: no cookies, no shared lock, nothing
             # another browser instance is holding open. device_scale_factor 2 matches the repo's

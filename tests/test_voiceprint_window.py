@@ -37,14 +37,63 @@ def _ramp(seconds):
     return np.arange(int(SR * seconds), dtype=np.float32)
 
 
-def test_a_long_utterance_is_cut_to_its_middle_n_seconds(embedder, monkeypatch):
+def test_a_long_utterance_with_nothing_standing_out_is_cut_to_its_middle_n_seconds(embedder, monkeypatch):
     monkeypatch.setenv("COMMAND_BRIDGE_VOICEPRINT_MAX_S", "10")
     e, fed = embedder
-    x = _ramp(30)
+    x = np.full(30 * SR, 0.1, dtype=np.float32)
+    x[1::2] = -0.1                                                       # one level throughout
     e.embed(x)
     assert fed[-1].size == 10 * SR
-    start = (x.size - 10 * SR) // 2
-    assert fed[-1][0] == x[start] and fed[-1][-1] == x[start + 10 * SR - 1]
+    assert voiceprint._loudest_start(x, 10 * SR, int(SR * voiceprint.VOICED_WINDOW_S)) == (x.size - 10 * SR) // 2
+    silent = np.zeros(30 * SR, dtype=np.float32)
+    assert voiceprint._loudest_start(silent, 10 * SR, 480) == (silent.size - 10 * SR) // 2, "digital silence too"
+
+
+def _speech_at(seconds, at, speech_s=5.0):
+    """`seconds` of near-silence (-60 dBFS) with `speech_s` of loud speech-like audio starting at `at`."""
+    rng = np.random.default_rng(1)
+    x = (0.001 * rng.standard_normal(int(SR * seconds))).astype(np.float32)
+    s = int(SR * at)
+    x[s:s + int(SR * speech_s)] += (0.3 * rng.standard_normal(int(SR * speech_s))).astype(np.float32)
+    return x, s, s + int(SR * speech_s)
+
+
+@pytest.mark.parametrize("at", [0.0, 35.0, 5.0])
+def test_a_long_turn_is_scored_on_the_window_that_holds_his_words(embedder, monkeypatch, at):
+    """40 s, 5 s of words at the start, at the end or early, silence around them: the scored 10 s must hold all
+    of the words, not a quiet middle."""
+    monkeypatch.setenv("COMMAND_BRIDGE_VOICEPRINT_MAX_S", "10")
+    e, fed = embedder
+    x, s, end = _speech_at(40.0, at)
+    e.embed(x)
+    scored = fed[-1]
+    assert scored.size == 10 * SR
+    loud = float(np.sum(np.square(x[s:end], dtype=np.float64)))
+    assert float(np.sum(np.square(scored, dtype=np.float64))) >= 0.99 * loud, "the words are in the scored window"
+
+
+@pytest.mark.parametrize("burst_at", [2.0, 36.0])
+def test_a_loud_burst_away_from_his_words_does_not_take_the_window(embedder, monkeypatch, burst_at):
+    """A door or a dropped cup: half a second far louder than his voice, away from his words. By energy it would win
+    the window and leave his words out; by voiced frames his seconds of speech win."""
+    monkeypatch.setenv("COMMAND_BRIDGE_VOICEPRINT_MAX_S", "10")
+    e, fed = embedder
+    x, s, end = _speech_at(40.0, 20.0, speech_s=4.0)
+    x[s:end] *= 0.3                                                   # his words, quieter
+    b = int(SR * burst_at)
+    x[b:b + SR // 2] = 0.95 * np.sign(np.sin(np.arange(SR // 2) * 0.3))   # the burst
+    e.embed(x)
+    start = voiceprint._loudest_start(x, 10 * SR, int(SR * voiceprint.VOICED_WINDOW_S))
+    assert start <= s and start + 10 * SR >= end, "the scored 10 s hold all of his words"
+    assert np.array_equal(fed[-1], x[start:start + 10 * SR])
+
+
+def test_the_capture_facts_describe_the_window_that_was_scored(monkeypatch):
+    monkeypatch.setenv("COMMAND_BRIDGE_VOICEPRINT_MAX_S", "10")
+    x, s, end = _speech_at(40.0, 35.0)
+    facts = voiceprint.capture_facts(voiceprint.scored_slice(x))
+    whole = voiceprint.capture_facts(x)
+    assert facts["rms_dbfs"] > whole["rms_dbfs"] and facts["voiced_frac"] > whole["voiced_frac"]
 
 
 def test_an_utterance_shorter_than_the_cap_is_embedded_whole(embedder, monkeypatch):

@@ -317,6 +317,7 @@ def test_a_clip_without_a_frame_and_a_cue_stamp_no_look(voice):
 
 class _Req:
     remote = "127.0.0.1"
+    method = "POST"          # (the look-outcome route is a POST: a read is held to sessions that exist, a post is not)
     query: dict = {}
 
     def __init__(self, body):

@@ -204,7 +204,7 @@ command-bridge serve --wake claude          # or codex, grok, whatever is drivin
 ```
 
 Your phone needs HTTPS to reach a microphone at all — that is a browser rule, and a plain LAN
-address like `http://192.168.1.20:8765` gives **no microphone**, not a broken one. Front the port
+address like `http://192.0.2.20:8765` gives **no microphone**, not a broken one. Front the port
 with an https tunnel. The smallest is ngrok, which `command-bridge status` detects on its own:
 
 ```bash
@@ -286,7 +286,9 @@ voice can use a graphics card. Measured on a 20-core desktop CPU:
 
 - **Python 3.10+** on PATH — except for the Windows zip, which carries its own.
 - **A phone browser.** Android Chrome is what this is tested on. The tab must stay in the
-  foreground — background recording needs the optional Android app.
+  foreground — background recording needs the optional Android app, built from `android/`. On your home
+  Wi-Fi the app needs no tunnel: install the `lan` extra (`pip install "command-bridge[lan]"`), start with
+  `command-bridge serve --lan`, and pair the app once. That link is https, by a certificate the app learns then.
 - **HTTPS to the phone**, via Tailscale or any tunnel. See [Privacy](#privacy).
 - A slower CPU raises the real-time factor but does not break anything; the recognizer runs
   faster than real time with a lot of headroom.

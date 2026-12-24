@@ -47,8 +47,8 @@ MCP call timeouts with queues, callbacks, and pause semantics. Polling a log has
 
 - **Wake word only, no addressivity.** You say "hey claude". No inference about whether you're
   being addressed mid-sentence — that was the one real research risk and it is out of scope.
-- **Scope is the tunnel.** No agent supervision, steering, or fleet monitoring in this repo;
-  the agent on the far end already has tools for that, and uses them.
+- **The tool reports on the fleet and never runs it.** It gathers facts about the lanes (idle, hung, what each one's
+  asks are: specs 058 and 068) and tells their lead. Deciding and steering stay with the agent.
 - **Session-based, foreground.** Android Chrome cannot record from a background tab; that is a
   platform ceiling, not a bug to fix. The page holds a Screen Wake Lock instead.
 - **Android Chrome is the only target.** No iOS work.

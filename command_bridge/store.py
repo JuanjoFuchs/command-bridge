@@ -369,6 +369,10 @@ def append_turn(
     raw: str = "",
     corrected: Iterable[str] = (),
     readings: dict[str, str] | None = None,
+    held: str = "",
+    parts: int = 1,
+    said: str = "",
+    spoken: Iterable[float] | None = None,
 ) -> dict[str, Any]:
     """Append one turn and return it (with its assigned `id`).
 
@@ -428,6 +432,20 @@ def append_turn(
     # in "[or: ...]". Both readings stay beside it, whole, so either can be read on its own. Only when they differ.
     if readings:
         turn["readings"] = dict(readings)
+    # A turn held for the rest of what he was saying (turn_join.py): `held` is the hold's own id, which a start after a
+    # crash looks for before it logs the turn again; `parts`, how many closed utterances are in it. `said`: it was found
+    # held at a start, so this is when he said it, and it is marked recovered for its agent to know.
+    if held:
+        turn["held"] = held
+    if parts > 1:
+        turn["parts"] = int(parts)
+    # When he began to speak (epoch) and for how many seconds. `wall` is when the turn reached the log, seconds after his
+    # last word. Only for speech: a typed line or a drawing took no time to say.
+    if spoken:
+        began, for_s = spoken
+        turn["spoke_at"], turn["spoke_s"] = round(float(began), 1), round(float(for_s), 1)
+    if said:
+        turn["wall"], turn["recovered"] = said, True
     path = log_path(session, base)
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(turn, ensure_ascii=False) + "\n")
@@ -560,7 +578,7 @@ _MERGE_BY_APPEND = (".commands.jsonl", ".timing.jsonl", ".said.jsonl")
 # 059-B review: files an AGENT's CLI call writes under the new name before `serve` runs (`watch` and
 # `say` keep their backoff streak in `<session>.watch.json`). Bookkeeping, not history: the new one is
 # the current one, and the retired one is dropped rather than letting the rename refuse.
-_KEEP_NEW = (".watch.json",)
+_KEEP_NEW = (".watch.json", ".watch.json.lock")   # the lock file holds nothing (cli._StateLock)
 
 
 def migrate_legacy_sessions(base: str | None = None) -> list[dict[str, str]]:
@@ -796,8 +814,8 @@ def _muted_path(session: str, base: str | None = None) -> str:
 
 
 def read_muted(session: str, base: str | None = None) -> bool:
-    """Was he muted when the server last stopped (2026-10-29)? A restart used to come back unmuted, and
-    on 10-28 22:17 that put someone else's words in the log. A missing file is "never muted"; a file that
+    """Was he muted when the server last stopped? A restart keeps it, so nothing said in a room he had muted is
+    logged. A missing file is "never muted"; a file that
     exists and can't be read is MUTED: when in doubt, he is not heard."""
     path = _muted_path(session, base)
     if not os.path.exists(path):

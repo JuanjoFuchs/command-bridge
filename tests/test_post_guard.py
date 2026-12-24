@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import re
 
 import pytest
 from aiohttp import web
@@ -89,7 +90,7 @@ def test_his_phone_browser_through_the_front_gets_through_even_when_the_host_is_
     from types import SimpleNamespace
     monkeypatch.setenv("COMMAND_BRIDGE_PUBLIC_URL", "https://laptop.tail1234.ts.net")
     state = SimpleNamespace(paths=[{"kind": "tailscale", "url": "https://cb-phone.tail1234.ts.net"},
-                                   {"kind": "lan", "url": "http://192.168.1.20:8766"}], hub=None)
+                                   {"kind": "lan", "url": "http://192.0.2.20:8766"}], hub=None)
 
     async def go():
         app = web.Application(middlewares=[server._post_guard])
@@ -108,3 +109,29 @@ def test_his_phone_browser_through_the_front_gets_through_even_when_the_host_is_
 def test_the_real_app_installs_the_guard():
     src = inspect.getsource(server.build_app)
     assert "_post_guard" in src and "_lan_gate" in src
+
+
+@pytest.mark.parametrize("origin", ["https://other.example", "null"])
+def test_every_route_of_the_real_app_refuses_a_change_from_another_origin(origin, monkeypatch, tmp_path):
+    """The real app's own routes, each of them, so a route added later is held to it too. JSON and an empty body."""
+    monkeypatch.setenv("COMMAND_BRIDGE_DIR", str(tmp_path))
+    app = server.build_app("main", None)
+    app.on_startup.clear()                       # only the routes are asked: nothing of a serve starts
+    app.on_shutdown.clear()
+    app.on_cleanup.clear()
+    routes = sorted({(r.method, r.resource.canonical) for r in app.router.routes()
+                     if r.resource is not None and (r.method in server.GUARDED_METHODS or r.method == "*")})
+    assert len(routes) > 20 and ("POST", "/canvas/{op}") in routes, routes
+
+    async def go():
+        got = {}
+        async with TestClient(TestServer(app)) as c:
+            for method, path in routes:
+                url = re.sub(r"\{[^}]*\}", "x", path) + "?session=made-up"
+                for body in ({"json": {"a": 1}}, {}):
+                    r = await c.request("POST" if method == "*" else method, url, headers={"Origin": origin}, **body)
+                    got[method, path, bool(body)] = (r.status, (await r.json()).get("code"))
+        return got
+    got = asyncio.run(go())
+    assert {k: v for k, v in got.items() if v != (403, "bad_origin")} == {}
+    assert not list(tmp_path.rglob("made-up*")), "a refused change makes no session"

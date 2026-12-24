@@ -26,7 +26,7 @@ The first word is the audio start plus the buffer's leading silence. Scenarios:
 ISOLATED: its own COMMAND_BRIDGE_DIR and port (default 8786, never 8765), token `probe`. Run it from the
 checkout you want to measure; it drives that checkout's `bin/command-bridge-run.py`.
 
-    <venv python> scripts/saymargin.py [--runs 5] [--out FILE] [--tts kokoro|sapi] [--only closed,other]
+    <venv python> scripts/saymargin.py [--runs 5] [--out FILE] [--tts kokoro|sapi|piper] [--only closed,other]
 """
 from __future__ import annotations
 
@@ -42,9 +42,11 @@ import sys
 import tempfile
 import time
 import urllib.request
-from pathlib import Path
 
 import browser_low
+import harness_voice
+
+from command_bridge import config
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN = os.path.join(ROOT, "bin", "command-bridge-run.py")
@@ -116,10 +118,11 @@ class Rig:
     def __init__(self, port: int, tts: str, synth_ms: int | None = None) -> None:
         self.port, self.base = port, f"http://127.0.0.1:{port}"
         self.dir = tempfile.mkdtemp(prefix="cb-saymargin-")
-        self.env = dict(os.environ, COMMAND_BRIDGE_DIR=self.dir, COMMAND_BRIDGE_TTS=tts)
+        self.env = dict(os.environ, COMMAND_BRIDGE_DIR=self.dir, **harness_voice.env())
+        self.env["COMMAND_BRIDGE_TTS"] = tts
         if tts == "kokoro":
             self.env.update(COMMAND_BRIDGE_MODELS_DIR=os.environ.get(
-                "COMMAND_BRIDGE_MODELS_DIR", str(Path(__file__).resolve().parents[1] / "models")),
+                "COMMAND_BRIDGE_MODELS_DIR", config.models_dir()),
                 COMMAND_BRIDGE_TTS_PROVIDER="cpu", COMMAND_BRIDGE_KOKORO_VOICE="bm_daniel")
         cmd = ([sys.executable, os.path.abspath(__file__), "--serve-stub", str(port), str(synth_ms)]
                if synth_ms is not None else
@@ -214,7 +217,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--port", type=int, default=8786)
-    ap.add_argument("--tts", default="kokoro")
+    ap.add_argument("--tts", default="kokoro" if os.name == "nt" else "piper")
     ap.add_argument("--out", default="")
     ap.add_argument("--only", default="")
     ap.add_argument("--synth-ms", type=int, default=None,
@@ -255,7 +258,7 @@ def main() -> int:
             page.goto(f"{rig.base}/?token=probe", wait_until="load")
             page.wait_for_timeout(1500)
             ui = next(f for f in page.frames if "/ui" in f.url)
-            ui.evaluate("() => document.getElementById('orb').click()")   # hidden in the fleet layout's desktop view
+            ui.evaluate("() => document.getElementById('power').click()")   # the orb was retired; this is the session control
             ui.wait_for_function("() => window.__voiceTunnel && window.__voiceTunnel.connected === true", timeout=30000)
             ui.evaluate("() => window.__voiceTunnel.signal('muted', true)")
             page.wait_for_timeout(1000)
@@ -405,7 +408,7 @@ def main() -> int:
                         d.signal('speaking', false); d.signal('muted', true); }""")
                     page.wait_for_timeout(1500)
                     # Whatever the segmenter made of the pump is a turn nobody is answering.
-                    rig.cli("watch", "--lane", LANE, "--since", "0", wait_s=1)
+                    rig.cli("watch", "--json", "--lane", LANE, "--since", "0", wait_s=1)
                 return {"start": start, "lane": lane, "code": out.get("code") or "spoken",
                         "before": before, "after": after, "unchanged": before == after}
 

@@ -158,6 +158,7 @@ def test_the_landing_is_measured_from_both_places_a_look_is_framed():
 
 class _Req:
     remote = "127.0.0.1"
+    method = "POST"          # (the look-outcome route is a POST: a read is held to sessions that exist, a post is not)
     query: dict = {}
 
     def __init__(self, body):

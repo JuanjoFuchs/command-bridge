@@ -52,6 +52,14 @@ class NativeClient:
     unread: dict[str, tuple[int, str]] = field(default_factory=dict)
     # Spec 049: the path list this app was last given.
     paths: list[dict[str, str]] | None = None
+    # Whether any `native_state` has arrived on this socket: until one does, the server knows neither its outputs
+    # nor its route, so its player is not ready (`player_ready`).
+    reported: bool = False
+    # When this app last had to take the call route (its hello, the channel opening), on the monotonic clock: the
+    # start of the wait `server._native_ready_bound` gives up on.
+    warm_since: float = 0.0
+    # Whether that give-up was already stamped for this wait.
+    bound_spent: bool = False
 
     def as_status(self) -> dict[str, Any]:
         return {"protocol": self.protocol, "app": self.app, "ops": sorted(self.ops),
@@ -76,6 +84,7 @@ def from_hello(msg: dict) -> NativeClient | None:
 
 def apply_report(client: NativeClient, msg: dict) -> None:
     """Adopt a `native_state` report. Missing fields keep their last value."""
+    client.reported = True
     if "foreground" in msg:
         client.foreground = bool(msg["foreground"])
     if isinstance(msg.get("devices"), list):
@@ -107,6 +116,23 @@ def wanted_audio(channel_open: bool, client: NativeClient, picked: int | None) -
     return {"mic": hold, "call": hold, "device": choose_route(client.devices, picked) if hold else None}
 
 
+def player_ready(channel_open: bool, client: NativeClient, picked: int | None) -> bool:
+    """Whether a clip sent to this app now would come out where he can hear it.
+
+    The app plays through the call route the server drives: call mode on the output `wanted_audio` picks. Until its
+    report shows that call held on that output, a clip plays to no route, or to the earpiece, and its track still runs
+    to the end and receipts `played`. The app's hello comes before its first report, so a clip waits for the report.
+
+    An app the server does not route (no `audio` op) routes itself, so it is always ready; with the channel closed
+    nothing plays, so nothing waits on it. The mic is not part of it: a mic that failed to open must not silence him."""
+    if "audio" not in client.ops or not channel_open:
+        return True
+    if not client.reported or not client.call:
+        return False
+    want = wanted_audio(channel_open, client, picked)["device"]
+    return want is None or client.device == want
+
+
 def audio_directive(want: dict[str, Any]) -> dict[str, Any]:
     return {"type": "native", "op": "audio", **want}
 
@@ -136,10 +162,15 @@ def _lane_title(name: str) -> str:
     return name[:1].upper() + name[1:] if name else name
 
 
-def _notify(client: NativeClient, key: str, style: str, title: str, text: str) -> list[dict]:
+def _notify(client: NativeClient, key: str, style: str, title: str, text: str, lane: str = "") -> list[dict]:
+    """`lane`: the agent a reply typed into this notification goes to. An app that can take one (the `reply` op) gets
+    a notification per agent, so a newer clip from another never changes who a half-typed reply is for."""
     if "notify" not in client.ops:
         return []
-    return [{"type": "native", "op": "notify", "key": key, "style": style, "title": title, "text": text}]
+    out = {"type": "native", "op": "notify", "key": key, "style": style, "title": title, "text": text}
+    if lane and "reply" in client.ops:
+        out.update(key=f"{key}:{lane}", lane=lane)
+    return [out]
 
 
 def unread_directives(client: NativeClient, held: dict[str, list[dict]], colours: dict[str, str],
@@ -211,8 +242,9 @@ def on_broadcast(payload: dict[str, Any], client: NativeClient, *, channel_open:
         text = str(payload.get("text") or "")
         if client.foreground or payload.get("cue") or not text:
             return []
-        who = _lane_title(str(payload.get("lane") or payload.get("agent") or "Agent"))
-        return _notify(client, "speak", "alert", who, text)
+        lane = str(payload.get("lane") or "")
+        who = _lane_title(lane or str(payload.get("agent") or "Agent"))
+        return _notify(client, "speak", "alert", who, text, lane)
     if kind == "lane_waiting":
         if "unread" in client.ops:
             # Spec 047: the per-lane unread notification replaces "raised a hand" for an app that

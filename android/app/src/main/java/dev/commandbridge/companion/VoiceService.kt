@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.KeyguardManager
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -15,6 +17,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -85,6 +88,12 @@ class VoiceService : Service() {
          * `clip` (start/end with the header). Set by the activity, called on the main thread.
          */
         @Volatile var listener: ((kind: String, json: String) -> Unit)? = null
+        /** His taps in a notification: a reply to the agent it is from, and mute. Absolute, so an old one can't flip. */
+        const val ACTION_REPLY = "dev.commandbridge.companion.REPLY"
+        const val ACTION_MUTE = "dev.commandbridge.companion.MUTE"
+        const val ACTION_UNMUTE = "dev.commandbridge.companion.UNMUTE"
+        private const val EXTRA_REPLY_LANE = "reply_lane"
+        private const val KEY_REPLY = "reply"
         const val ACTION_TOGGLE_CHANNEL = "dev.commandbridge.companion.TOGGLE_CHANNEL"
         /** Re-apply the output route after he picked one on the mic caret (spec 033 FR3). */
         const val ACTION_APPLY_ROUTE = "dev.commandbridge.companion.APPLY_ROUTE"
@@ -98,7 +107,7 @@ class VoiceService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val http = OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
+    private val http = Net.client(OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS))
     // This service's own id, sent on every hello: the server closes this service's older socket when it comes back on
     // a new one after a dropped path, and never the app's WebView page or a laptop tab, which have their own.
     private val serviceId = "a" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
@@ -111,6 +120,13 @@ class VoiceService : Service() {
     private val handCounts = HashMap<String, Int>()
     @Volatile private var stopping = false
     private var backoff = 0L
+
+    private val replies = Replies()
+    /** What each agent's notification shows, so it can be posted again: its last words, and what became of his reply. */
+    private class Spoken(val title: String, val text: String, val reply: String? = null)
+    private val spoken = HashMap<String, Spoken>()          // main thread only
+    /** He tapped Mute with no socket up: it goes out the moment one is. Never kept for an unmute. */
+    @Volatile private var muteOwed = false
 
     private var record: AudioRecord? = null
     private var captureThread: Thread? = null
@@ -141,6 +157,12 @@ class VoiceService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             shutdown()
+            return START_NOT_STICKY
+        }
+        // Before anything that can start the service: a tap on a notification it left behind must never open the mic.
+        if (intent != null && intent.action in listOf(ACTION_REPLY, ACTION_MUTE, ACTION_UNMUTE)) {
+            notificationTap(intent)
+            if (!running) stopSelf()
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_TOGGLE_CHANNEL) {
@@ -305,15 +327,14 @@ class VoiceService : Service() {
                 // first report after the ack goes out whatever was sent on the last socket.
                 driven = false
                 main.post { lastReport = null }
-                send(JSONObject().put("type", "hello").put("sample_rate", Protocol.SAMPLE_RATE)
-                    .put("streams", true).put("instance", serviceId)
-                    .put("mic", JSONObject().put("device", "android-companion").put("echoCancellation", true))
-                    // Spec 044: the primitives this app can carry out.
-                    .put("native", Primitives.hello(appVersion())))
+                // Spec 044: the primitives this app can carry out ride in the hello.
+                send(Protocol.hello(serviceId, Primitives.hello(appVersion())))
                 // Re-assert on every connect, as the page does (FR7) — but never `muted`: the app
                 // adopts the session's mute, it does not undo one (review MUST 2).
                 speaking.reset()
                 for ((type, value) in session.onConnect()) control(type, value)
+                // ...except his own tap on Mute while no socket was up.
+                if (muteOwed) { muteOwed = false; control("muted", true) }
                 setStatus(if (micError != null) "connected — $micError" else "connected")
             }
             override fun onMessage(webSocket: WebSocket, text: String) = onText(text)
@@ -358,8 +379,11 @@ class VoiceService : Service() {
                     }
                     setStatus(if (session.channelOpen) "connected" else "channel off")
                 }
+                // His mute now, so the button says what a tap would do (a server before this sends none).
+                if (msg.has("muted")) adoptMuted(msg.optBoolean("muted"))
                 if (driven) main.post { report() }
             }
+            "typed_ack", "typed_refused" -> replies.answer(msg)?.let { r -> main.post { showReply(r.sent, r.words) } }
             "native" -> {
                 // Spec 044: a directive from the server. Applied on the main thread, in order, with
                 // the taps; an op this build does not know is ignored.
@@ -396,11 +420,10 @@ class VoiceService : Service() {
                     if (!session.channelOpen && speaking.speaking) speaking.reset()
                 }
                 setStatus(if (session.channelOpen) "connected" else "channel off")
+                main.post { refreshSpoken() }
             }
             "muted" -> {
-                session.apply("muted", msg.optBoolean("value", session.muted))
-                if (session.muted && speaking.speaking) { speaking.reset(); control("speaking", false) }
-                setStatus(if (session.muted) "muted" else "connected")
+                adoptMuted(msg.optBoolean("value", session.muted))
             }
             "clip_played" -> {
                 // Heard on another device (spec 032): drop our queued copy so it never plays twice.
@@ -591,10 +614,12 @@ class VoiceService : Service() {
                     currentCut = currentCut ?: "error"
                 } finally {
                     val heard = track.playbackHeadPosition.toDouble() / rate
+                    // Read while the track is still alive: where it went and what the voice-call stream was set to.
+                    val out = try { outputFacts(track) } catch (e: Exception) { Log.w(TAG, "output facts", e); null }
                     try { track.stop() } catch (_: Exception) {}
                     track.release()
                     currentTrack = null
-                    receipt(item.header, currentCut, heard, written / 2.0 / rate)
+                    receipt(item.header, currentCut, heard, written / 2.0 / rate, out)
                     emit("clip", JSONObject().put("kind", "end").put("header", item.header).toString())
                 }
             }
@@ -611,15 +636,38 @@ class VoiceService : Service() {
         return off
     }
 
-    private fun receipt(header: JSONObject, cut: String?, heard: Double, duration: Double) {
+    /** What Android says of this track's output and the voice-call stream it plays on (Audible.Facts). */
+    private fun outputFacts(track: AudioTrack): Audible.Facts {
+        val stream = android.media.AudioManager.STREAM_VOICE_CALL
+        return Audible.Facts(
+            routed = track.routedDevice?.type,
+            volume = audioManager.getStreamVolume(stream),
+            volumeMin = if (Build.VERSION.SDK_INT >= 28) audioManager.getStreamMinVolume(stream) else 0,
+            volumeMax = audioManager.getStreamMaxVolume(stream),
+            streamMuted = audioManager.isStreamMute(stream),
+            mode = audioManager.mode,
+            commDevice = if (Build.VERSION.SDK_INT >= 31) audioManager.communicationDevice?.type else null,
+            wanted = if (driven) drivenDevice else null,
+            underruns = track.underrunCount,
+            screenOn = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive,
+        )
+    }
+
+    private fun receipt(header: JSONObject, cut: String?, heard: Double, duration: Double, out: Audible.Facts? = null) {
         val cue = header.optString("cue", "")
         // A cue gets no receipt except the shutdown notice, as on the page.
         if (cue.isNotEmpty() && cue != "shutdown") return
         val o = JSONObject().put("type", "played").put("id", header.optString("id"))
-        if (cut != null) {
-            o.put("cut", cut).put("heard_s", Math.round(heard * 10) / 10.0)
+        // PLAYED TO ITS END IS NOT HEARD (Audible): a clip the app knows came out nowhere he could hear is a cut, so
+        // its agent is told he did not get it, and what the app saw rides on every receipt for the server's log.
+        val why = out?.let { Audible.inaudible(it) }
+        val reason = cut ?: why?.let { "inaudible" }
+        if (reason != null) {
+            o.put("cut", reason).put("heard_s", Math.round((if (cut != null) heard else 0.0) * 10) / 10.0)
                 .put("duration_s", Math.round(duration * 10) / 10.0)
         }
+        if (why != null) o.put("inaudible", why)
+        if (out != null) o.put("out", Audible.json(out))
         send(o)
     }
 
@@ -673,15 +721,121 @@ class VoiceService : Service() {
     private fun sessionNotification(text: String): Notification {
         val stop = PendingIntent.getService(this, 1,
             Intent(this, VoiceService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CH_SESSION)
+        // The lock screen's copy says nothing but holds the mute button: muting always works.
+        val locked = Notification.Builder(this, CH_SESSION).setSmallIcon(R.drawable.ic_stat_bridge)
+            .setContentTitle("Command Bridge").setOngoing(true)
+        muteAction()?.let { locked.addAction(it) }
+        val b = Notification.Builder(this, CH_SESSION)
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(locked.build())
             .setContentTitle("Command Bridge")
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openAppIntent())
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
-            .build()
+        muteAction()?.let { b.addAction(it) }
+        return b.addAction(Notification.Action.Builder(null, "Stop", stop).build()).build()
+    }
+
+    // --- replying and muting from a notification ----------------------------------------------------
+    /** Its own intent per agent and action (the data Uri), so one agent's reply never carries another's name. */
+    private fun tapIntent(action: String, lane: String) = Intent(this, VoiceService::class.java).setAction(action)
+        .setData(Uri.fromParts("cb", lane, null)).putExtra(EXTRA_REPLY_LANE, lane)
+
+    private fun muteAction(): Notification.Action? {
+        val mute = when (MuteButton.shown(session.channelOpen, session.muted)) {
+            MuteButton.Shown.NONE -> return null
+            MuteButton.Shown.MUTE -> true
+            MuteButton.Shown.UNMUTE -> false
+        }
+        val tap = PendingIntent.getService(this, 0, tapIntent(if (mute) ACTION_MUTE else ACTION_UNMUTE, ""),
+            PendingIntent.FLAG_IMMUTABLE)
+        val b = Notification.Action.Builder(null, if (mute) "Mute" else "Unmute", tap)
+        if (!mute && Build.VERSION.SDK_INT >= 31) b.setAuthenticationRequired(true)
+        return b.build()
+    }
+
+    private fun replyAction(lane: String): Notification.Action {
+        // Mutable: Android writes his words into it. It names this service, so no other app can receive them.
+        val tap = PendingIntent.getService(this, 0, tapIntent(ACTION_REPLY, lane),
+            if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+        val b = Notification.Action.Builder(null, "Reply", tap)
+            .addRemoteInput(RemoteInput.Builder(KEY_REPLY).setLabel("Reply to ${Replies.title(lane)}").build())
+            .setAllowGeneratedReplies(false)
+        if (Build.VERSION.SDK_INT >= 31) b.setAuthenticationRequired(true)
+        return b.build()
+    }
+
+    private fun locked() = (getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked
+
+    /** Main thread. The service may not be running: then nothing is done but saying so. */
+    private fun notificationTap(intent: Intent) {
+        when (intent.action) {
+            ACTION_MUTE -> if (running) {
+                if (connected.get()) control("muted", true) else { muteOwed = true; setStatus("muting when reconnected…") }
+            }
+            ACTION_UNMUTE -> if (running && MuteButton.mayUnmute(session.channelOpen, locked(), connected.get())) {
+                muteOwed = false
+                control("muted", false)
+            }
+            ACTION_REPLY -> {
+                val lane = intent.getStringExtra(EXTRA_REPLY_LANE) ?: return
+                val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_REPLY)?.toString()?.trim() ?: ""
+                if (text.isEmpty()) { showSpoken(lane); return }          // posted again, or Android spins on it
+                val sent = replies.start(lane, text)
+                when {
+                    locked() -> showReply(sent, "Not sent: unlock the phone first")
+                    !running || !connected.get() -> showReply(sent, "Not sent: not connected. Open the app")
+                    else -> {
+                        showReply(sent, "Sending…")
+                        send(Replies.message(sent, System.currentTimeMillis()))
+                        main.postDelayed({ replies.unanswered(sent.ref)?.let { showReply(sent, it.words) } }, Replies.CONFIRM_MS)
+                    }
+                }
+            }
+        }
+    }
+
+    /** His own words stay in the notification with what became of them, so a line that didn't go isn't lost. */
+    private fun showReply(sent: Replies.Sent, words: String) {
+        val was = spoken[sent.lane]
+        spoken[sent.lane] = Spoken(was?.title ?: Replies.title(sent.lane), was?.text ?: "", "${sent.text}  ($words)")
+        createChannels()                                    // a tap can be the first thing a new process does
+        showSpoken(sent.lane)
+    }
+
+    private fun showSpoken(lane: String, alert: Boolean = false) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val s = spoken[lane] ?: Spoken(Replies.title(lane), "")
+        val b = Notification.Builder(this, CH_SPEAK)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentTitle(s.title)
+            .setContentText(s.text)
+            .setStyle(Notification.BigTextStyle().bigText(s.text))
+            .setOnlyAlertOnce(!alert)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent())
+            .addAction(replyAction(lane))
+        muteAction()?.let { b.addAction(it) }
+        s.reply?.let { b.setRemoteInputHistory(arrayOf<CharSequence>(it)) }
+        getSystemService(NotificationManager::class.java).notify(Primitives.spokenTag(lane), Primitives.SPOKEN_ID, b.build())
+    }
+
+    /** The mute button on the ones still on his screen; one he swept away stays away. */
+    private fun refreshSpoken() {
+        val up = getSystemService(NotificationManager::class.java).activeNotifications.mapNotNull { it.tag }
+        for (lane in spoken.keys.toList()) if (Primitives.spokenTag(lane) in up) showSpoken(lane)
+    }
+
+    private fun adoptMuted(value: Boolean) {
+        val was = session.muted
+        session.apply("muted", value)
+        if (session.muted && speaking.speaking) { speaking.reset(); control("speaking", false) }
+        if (session.muted == was) return                    // a connect that changes nothing keeps the status it has
+        setStatus(if (session.muted) "muted" else if (session.channelOpen) "connected" else "channel off")
+        main.post { refreshSpoken() }
     }
 
     private fun notifySpeech(header: JSONObject) {
@@ -854,6 +1008,11 @@ class VoiceService : Service() {
             is Primitives.Directive.Notify -> {
                 if (Build.VERSION.SDK_INT >= 33 &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+                if (d.lane.isNotEmpty()) {
+                    spoken[d.lane] = Spoken(d.title, d.text)
+                    showSpoken(d.lane, alert = !d.quiet)
+                    return
+                }
                 val n = Notification.Builder(this, if (d.quiet) CH_HEARD else CH_SPEAK)
                     .setSmallIcon(R.drawable.ic_stat_bridge)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)

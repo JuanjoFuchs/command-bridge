@@ -1,7 +1,7 @@
 """A frame app's script, the same for every app: generated into `<name>.live/app.py` by `command-bridge frame ship`,
 beside the `spec.json` it reads. Never edited inside one app: a missing behaviour is added here, with its tests.
 
-THE PROTOCOL (`command-bridge describe live`): stdin one JSON object {action, args, data, context, ...}, stdout one JSON
+THE PROTOCOL (`command-bridge describe`, its `live` command): stdin one JSON object {action, args, data, context, ...}, stdout one JSON
 object {data, result} or {error: {code, message, hint}}. Actions:
 - `refresh`: run the spec's data command, keep only the fields the spec names (as text), and shape the board the page
   draws: columns in the spec's order, rows, the cards in each cell, and the flags (a row over its limit, a row with no
@@ -37,7 +37,12 @@ RUNNER = re.compile(
     r"mshta|rundll32|regsvr32|busybox|"
     r"env|npx|npm|pnpm|yarn|uv|uvx|pipx|poetry|conda|sudo|start|call|xargs|nohup|nice|timeout|time)$")
 """framespec.RUNNER, the same list: interpreters and the launchers that start one (this file stands alone)."""
-LITERAL_FILE = re.compile(r"^[^-/{}\s][^{}\s]*\.[A-Za-z0-9]+$")
+TAKES_A_TAP = re.compile(
+    r"^(\{python\}|py|pythonw?|python\d+(\.\d+)?w?|node|nodejs|deno|bun|bash|sh|zsh|dash|ksh|fish|pwsh|"
+    r"perl|ruby|php|lua|osascript|java|rscript)$")
+"""framespec.TAKES_A_TAP, the same list: they hand every word after a literal file to that file. No launcher does."""
+LITERAL_FILE = re.compile(r"^[^-/{}\s][^{}\s]*\.[A-Za-z0-9]+\Z")
+POSIX_FILE = re.compile(r"^/(?:[^/{}\s]+/)+[^-/{}\s][^/{}\s]*\.[A-Za-z0-9]+\Z")
 EXEC_EXT = re.compile(r"\.(exe|cmd|bat|com|ps1|vbs|vbe|js|jse|wsf|wsh|msc|cpl|scr|pif)$")
 
 
@@ -50,11 +55,15 @@ def runner_problem(argv: list) -> str | None:
     if PLACEHOLDER.search(first) and first != "{python}":
         return "a tap's value would be the program"
     name = EXEC_EXT.sub("", re.split(r"[\\/]", first)[-1].lower())
-    script = len(argv) >= 2 and bool(RUNNER.match(name)) and bool(LITERAL_FILE.match(str(argv[1])))
-    if RUNNER.match(name) and not script:
+    second = str(argv[1]) if len(argv) >= 2 else ""
+    # framespec.exe_name and script_file: only `.exe` is taken off, and the script is no runner itself
+    one, two = (re.sub(r"\.exe$", "", re.split(r"[\\/]", w)[-1].lower()) for w in (first, second))
+    takes = bool(TAKES_A_TAP.match(one))
+    literal = bool(LITERAL_FILE.match(second) or (takes and POSIX_FILE.match(second))) and not RUNNER.match(two)
+    if RUNNER.match(name) and not literal:
         return f"{first} runs only a literal script file, named right after it"
     # a placeholder goes only to a script run by its interpreter; any other program may run what it is handed
-    if not script and any(PLACEHOLDER.search(str(w)) for w in argv[1:]):
+    if not (literal and takes) and any(PLACEHOLDER.search(str(w)) for w in argv[1:]):
         return f"{first} is not the frame's own script, so it takes no tap value"
     return None
 
@@ -93,7 +102,13 @@ def _text(v: Any) -> str:
     return "" if v is None else (v if isinstance(v, str) else json.dumps(v, ensure_ascii=False))
 
 
-def shape(spec: dict, items: list, prev: dict | None, now: float, roster: dict | None = None) -> dict:
+def wants(argv: Any) -> list[str]:
+    """The values an action's argv takes from a tap, {python} aside: what the page sends with it, and nothing more."""
+    return sorted({p for w in argv for p in PLACEHOLDER.findall(str(w))} - {"python"}) if isinstance(argv, list) else []
+
+
+def shape(spec: dict, items: list, prev: dict | None, now: float, roster: dict | None = None,
+          running: list | None = None) -> dict:
     """PURE but for `now`: the items -> the board the page draws. Only the spec's fields reach the page, as text."""
     layout, card_spec = spec["layout"], spec["card"]
     keep = (spec.get("data") or {}).get("filter") or {}
@@ -158,9 +173,22 @@ def shape(spec: dict, items: list, prev: dict | None, now: float, roster: dict |
         if layout.get("flag_empty") and not any(c["column"] == layout["flag_empty"] for c in mine):
             flags.setdefault(r, []).append("empty")
     labels = layout.get("column_labels") or {}
-    return {"title": spec.get("title") or spec["name"], "layout": layout.get("kind"),
-            "columns": [{"id": c, "label": labels.get(c, c)} for c in order], "rows": rows, "cards": cards,
-            "flags": flags, "drag": "drag" in (spec.get("actions") or {}), "seen": seen}
+    actions = spec.get("actions") or {}
+    # the board's reorder: the one action naming {position} (frame check holds it to one), run by a drop in a card's
+    # own column; `drag` is run by a drop in another column. Each names the values the page sends with it.
+    reorder = next((n for n, argv in actions.items() if "position" in wants(argv)), None)
+    out = {"title": spec.get("title") or spec["name"], "layout": layout.get("kind"),
+           "columns": [{"id": c, "label": labels.get(c, c)} for c in order], "rows": rows, "cards": cards,
+           "flags": flags, "drag": "drag" in actions, "seen": seen}
+    if out["drag"]:
+        out["drag_args"] = wants(actions["drag"])
+    if reorder:
+        out["reorder"] = {"action": reorder, "args": wants(actions[reorder])}
+    if layout.get("running_toggle"):
+        # which rows are lanes running now (CB's running_lanes); the page's button shows only those
+        live = {_text(x) for x in running or []}
+        out["running"] = [r for r in rows if r in live]
+    return out
 
 
 def fill(spec: dict, action: str, args: dict) -> list[str]:
@@ -199,6 +227,14 @@ def targets(args: dict, board: dict | None) -> None:
     for name, values in known.items():
         if name in args and args[name] not in values:
             raise AppError("stale_target", f"{name} {args[name]!r} is not on the board", "refresh, then try again")
+    if "position" in args:
+        # a place in the cell the card was dropped in, from 1: within the cards that cell holds
+        cell = [c for c in board.get("cards") or [] if isinstance(c, dict)
+                and c.get("column") == args.get("column") and c.get("row") == args.get("row", c.get("row"))]
+        pos = args["position"]
+        if not (isinstance(pos, str) and pos.isdigit() and 1 <= int(pos) <= max(1, len(cell))):
+            raise AppError("stale_target", f"position {pos!r} is not a place in that cell (1 to {max(1, len(cell))})",
+                           "refresh, then try again")
 
 
 def main() -> int:
@@ -209,6 +245,7 @@ def main() -> int:
         action, args = req.get("action"), req.get("args") or {}
         prev = req.get("data") if isinstance(req.get("data"), dict) else None
         roster = ((req.get("context") or {}).get("roster") or {})
+        running = ((req.get("context") or {}).get("running_lanes") or [])
         if action != "refresh":
             argv = fill(spec, str(action), args if isinstance(args, dict) else {})
             targets(args, prev)
@@ -216,7 +253,8 @@ def main() -> int:
                                timeout=ACTION_TIMEOUT_S, check=False)
             if r.returncode != 0:
                 raise AppError("action_failed", f"exit {r.returncode}: {(r.stderr or '').strip()[:200]}", "")
-        data = shape(spec, read_data(spec), prev, time.time(), roster if isinstance(roster, dict) else {})
+        data = shape(spec, read_data(spec), prev, time.time(), roster if isinstance(roster, dict) else {},
+                     running if isinstance(running, list) else [])
         print(json.dumps({"data": data, "result": {"cards": len(data["cards"])}}, ensure_ascii=False))
         return 0
     except AppError as e:

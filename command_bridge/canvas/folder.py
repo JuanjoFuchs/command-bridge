@@ -38,6 +38,7 @@ waits on a disk.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -144,6 +145,15 @@ def bookkeeping(name: str) -> bool:
     return stem not in SHOWN_UNDERSCORE_IDS
 
 
+def sidecar(name: str) -> bool:
+    """True for a picture, video or sound a frame draws that is not a frame of its own: a media file (no frame kind),
+    or a `_` image (bookkeeping, still served). An image without a `_` is an image frame, and its own frame event
+    already tells the page it changed."""
+    if ignored(name) or os.path.splitext(name)[1].lower() not in SERVED_TYPES:
+        return False
+    return bookkeeping(name) or not kind_of(name)
+
+
 def kind_of(name: str) -> tuple[str, str] | None:
     """(kind, id) for a frame file, or None when the extension is not a render kind we know."""
     low = name.lower()
@@ -196,6 +206,42 @@ def needs_script(content: str, kind: str) -> str | None:
     return ("this frame has a <script>, and canvas frames run no scripts: only its static parts show. "
             "Draw it as static SVG or HTML (compute the shapes before you write the file), or make it "
             "an .anim.html frame if it has to move")
+
+
+SERVER_FILE = "/canvas/file/"
+
+
+def server_picture(content: str, kind: str, path: Path | None = None) -> str | None:
+    """Advisory: does this animated or live frame name a file by its address on the server? Its sandboxed page can't
+    count on loading one from another device: a picture goes inside the frame, or beside a live frame's page. `path` is
+    a live frame's folder, whose web files are read too. Returns the nudge, or None."""
+    if kind not in ("anim", "live"):
+        return None
+    if SERVER_FILE not in content and not (kind == "live" and path is not None and _folder_names_server_file(path)):
+        return None
+    where = "inline it as data:" if kind == "anim" else "put the file in the frame's folder and name it relatively"
+    return f"it names a {SERVER_FILE} address, which may not load on another device: {where}"
+
+
+def _folder_names_server_file(folder: Path) -> bool:
+    for p in folder.rglob("*"):
+        if p.suffix.lower() in (".html", ".htm", ".css", ".js", ".mjs", ".svg"):
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if _file_names_server_file(p, st.st_mtime_ns, st.st_size):
+                return True
+    return False
+
+
+@functools.lru_cache(maxsize=512)
+def _file_names_server_file(path: Path, _mtime: int, _size: int) -> bool:
+    """Read once per change: `status` is asked for with every say."""
+    try:
+        return SERVER_FILE.encode() in path.read_bytes()
+    except OSError:
+        return False
 
 
 def wall_of_text(content: str, kind: str) -> str | None:

@@ -56,8 +56,11 @@ def test_a_guest_turn_is_logged_with_its_speaker(tmp_path, monkeypatch):
 def test_the_server_applies_it_after_routing_and_logs_the_speaker():
     i_route = SERVER.index("lane = routing.lane")
     i_guest = SERVER.index("guest.admit(", i_route)
-    assert i_guest < SERVER.index("turn = store.append_turn(", i_route)
-    assert "speaker=guest_speaker" in SERVER[i_guest:SERVER.index("state.turns_logged += 1", i_guest)]
+    # The turn's record is built after the admit and logged whole (a held turn is joined first, turn_join.record_of,
+    # which keeps the first part's speaker; parts of two voices are never joined): the speaker rides in that record.
+    i_hold = SERVER.index("await _log_or_hold(", i_guest)
+    assert '"speaker": guest_speaker,' in SERVER[i_guest:i_hold]
+    assert "turn = store.append_turn(**(parts[0].record if len(parts) == 1 else turn_join.record_of(parts))" in SERVER
     # ...and a guest saying an agent's name never moves his conversation.
     assert "moved = state.lanes.apply(routing) if (addressed and not guest_speaker) else False" in SERVER
 

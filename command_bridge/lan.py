@@ -6,14 +6,16 @@ microphone on every one of them. So the address is FOUND, by a rule narrow enoug
 adapter: up, physical medium native 802.11, and an RFC 1918 address. Anything else is never chosen,
 and no match means no LAN listener rather than a guess.
 
-DUMB like the rest of the tool: one PowerShell query, then a pure function over its rows.
+DUMB like the rest of the tool: one query (PowerShell on Windows, `ip` on Linux), then a pure function over its rows.
 """
 from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import subprocess
 import sys
+from collections.abc import Callable
 from typing import Any
 
 WIFI_MEDIUM = 9
@@ -55,9 +57,28 @@ _PS = (
 )
 
 
+def linux_rows(links: list[dict[str, Any]], is_wifi: Callable[[str], bool]) -> list[dict[str, Any]]:
+    """`ip -j -4 addr` as the rows `choose` reads. Only a kernel wireless device gets the 802.11 medium, so Ethernet,
+    a VPN or Tailscale is never picked."""
+    return [{"ip": a.get("local"), "prefix": a.get("prefixlen"), "alias": link.get("ifname"),
+             "medium": WIFI_MEDIUM if is_wifi(str(link.get("ifname"))) else 0,
+             "status": "Up" if link.get("operstate") == "UP" else str(link.get("operstate"))}
+            for link in links for a in link.get("addr_info") or [] if a.get("family") == "inet"]
+
+
+def _linux_adapters() -> list[dict[str, Any]]:
+    try:
+        out = subprocess.run(["ip", "-j", "-4", "addr"], capture_output=True, text=True, timeout=20).stdout
+        return linux_rows(json.loads(out or "[]"), lambda name: os.path.isdir(f"/sys/class/net/{name}/wireless"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
 def adapters() -> list[dict[str, Any]]:
-    """This machine's IPv4 adapters (Windows). Elsewhere, or on any failure, an empty list: the
+    """This machine's IPv4 adapters (Windows and Linux). Elsewhere, or on any failure, an empty list: the
     caller then finds no Wi-Fi and refuses, which is the safe answer."""
+    if sys.platform.startswith("linux"):
+        return _linux_adapters()
     if sys.platform != "win32":
         return []
     try:

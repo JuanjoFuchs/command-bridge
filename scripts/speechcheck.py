@@ -57,6 +57,7 @@ USAGE
     venv/Scripts/python.exe scripts/speechcheck.py run              # exits non-zero on any failure
     venv/Scripts/python.exe scripts/speechcheck.py run --no-cache   # re-synthesise everything
     venv/Scripts/python.exe scripts/speechcheck.py prove            # show the instrument go RED
+    venv/Scripts/python.exe scripts/speechcheck.py terms            # spoken forms, written vs heard
 
 `prove` is not optional decoration. This repo has shipped a denylist that refused nothing and
 three diagnostics that never populated. A harness nobody has watched fail is indistinguishable
@@ -717,6 +718,92 @@ def prove(env: dict, use_cache: bool) -> int:
     return 1
 
 
+# --------------------------------------------------------------------------------------------
+# `terms` — written vs heard, for the spoken forms (spec 039 and its follow-up rules)
+# --------------------------------------------------------------------------------------------
+
+# Each written term is rendered twice through the same path: RAW (the on-path transform patched
+# out, so the engine reads the symbols itself) and SPOKEN (the transform applied once by the
+# harness). The raw arm is what makes the spoken arm evidence: a term the recognizer gets right
+# both ways needed no rule.
+TERMS = [
+    "It starts at 7 AM.",
+    "It ends at 8 PM.",
+    "The kettle goes on at 4:40 PM.",
+    "The tide turns at 16:00 ET.",
+    "Planted 2026-04-19.",
+    "Since 06-07 the tap drips.",
+    "Ripe Sep 4.",
+    "Maps of the pond take 2-5 GB.",
+    "Rows R1-R5 pass.",
+    "It took 250 ms.",
+    "Simmer 3,000 s more.",
+    "It is ~40 of them.",
+    "A 1/3 share.",
+    "Kokoro vs Piper.",
+    "Units, e.g. seconds.",
+]
+
+# The A-M / P-M question is about the SPELLING handed to the engine, not the rule: the hyphen joins
+# the letters into one phoneme word, which may be said too fast to hear. These are rendered as
+# written, transform off, so each spelling reaches the engine unchanged and the recognizer judges.
+AM_PM_SPELLINGS = [
+    "It starts at seven A-M.",
+    "It starts at seven A M.",
+    "It starts at seven a.m.",
+    "It starts at seven ay em.",
+    "It ends at eight P-M.",
+    "It ends at eight P M.",
+    "It ends at eight p.m.",
+    "It ends at eight pee em.",
+    "The kettle goes on at four forty P-M.",
+    "The kettle goes on at four forty pee em.",
+]
+
+
+def terms(env: dict, normalize, use_cache: bool, as_json: bool) -> int:
+    """Render every term raw and spoken, and every A-M spelling as written; print what came back.
+
+    Reports, never judges: "did it arrive right" for a date or a unit is his ear's call, and a
+    string check here would be a second copy of the unit tests. Exits 2 without the transform."""
+    if normalize is None:
+        print("ERROR: command_bridge.speech.normalize_for_speech is missing; nothing to compare.",
+              file=sys.stderr)
+        return 2
+    rows = []
+    for text in TERMS:
+        spoken = normalize(text)
+        with on_path_transform_disabled():
+            raw = render(text, env, use_cache)
+            said = render(spoken, env, use_cache)
+        rows.append({"written": text, "spoken": spoken,
+                     "heard_raw": raw["transcript"], "heard_spoken": said["transcript"],
+                     "wav_raw": raw["wav"], "wav_spoken": said["wav"]})
+    spellings = []
+    for text in AM_PM_SPELLINGS:
+        with on_path_transform_disabled():
+            rec = render(text, env, use_cache)
+        spellings.append({"sent": text, "heard": rec["transcript"],
+                          "speech_span_s": rec["diag"].get("speech_span_s"), "wav": rec["wav"]})
+
+    print("\nTERMS — written, what the engine is handed, and what the recognizer heard each way")
+    for r in rows:
+        print(f"  written       {r['written']!r}")
+        print(f"  spoken        {r['spoken']!r}")
+        print(f"  heard raw     {r['heard_raw']!r}")
+        print(f"  heard spoken  {r['heard_spoken']!r}\n")
+    print("A-M / P-M SPELLINGS — sent as written, transform off")
+    for s in spellings:
+        print(f"  {s['sent']!r:<44} heard {s['heard']!r}  (speech {s['speech_span_s']}s)")
+    print("-" * 96)
+    print(f"  ({_STATS['synthesized']} clips synthesized, {_STATS['cached']} from cache; "
+          f"every WAV is kept under {cache_dir()} to listen to)")
+    if as_json:
+        print("\nRAW\n" + json.dumps({"engine": env, "terms": rows, "spellings": spellings},
+                                     indent=2, default=str))
+    return 0
+
+
 DESCRIBE = {
     "tool": "scripts/speechcheck.py",
     "one_line": "Spec 008 acceptance: does a dotted term SURVIVE synthesis, and does a comma BREATHE?",
@@ -767,6 +854,8 @@ DESCRIBE = {
         "describe": "python scripts/speechcheck.py describe",
         "run": "python scripts/speechcheck.py run [--no-cache] [--json]",
         "prove": "python scripts/speechcheck.py prove [--no-cache]   # the checks must go RED",
+        "terms": "python scripts/speechcheck.py terms [--no-cache] [--json]   # written vs heard, "
+                 "raw and spoken, plus the A-M / P-M spellings; reports, never judges",
     },
     "exit_codes": {"0": "every check passed", "1": "a check failed or is blocked", "2": "bad setup"},
 }
@@ -784,6 +873,9 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--json", action="store_true", help="also dump the raw measurements as JSON")
     sp = sub.add_parser("prove", help="feed the checks a false claim and watch them go red")
     sp.add_argument("--no-cache", action="store_true", help="re-synthesize every clip")
+    sp = sub.add_parser("terms", help="the spoken forms, written vs heard, raw and spoken")
+    sp.add_argument("--no-cache", action="store_true", help="re-synthesize every clip")
+    sp.add_argument("--json", action="store_true", help="also dump the raw measurements as JSON")
 
     args = p.parse_args(argv)
     cmd = args.cmd or "describe"
@@ -805,6 +897,12 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "prove":
             print_header(env, normalize, why_missing)
             rc = prove(env, use_cache)
+            cache_save()
+            return rc
+
+        if cmd == "terms":
+            print_header(env, normalize, why_missing)
+            rc = terms(env, normalize, use_cache, args.json)
             cache_save()
             return rc
 

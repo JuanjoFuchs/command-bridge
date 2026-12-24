@@ -42,6 +42,8 @@ async def cli(server: Any, *argv: str) -> tuple[dict, float]:
     env = dict(os.environ, COMMAND_BRIDGE_DIR=server.dir,
                COMMAND_BRIDGE_ENV_FILE=os.path.join(server.dir, "no-such.env"))
     env.pop("COMMAND_BRIDGE_VOICE_CORPUS", None)
+    if argv[0] == "watch":
+        argv = (*argv, "--json")        # without it a watch prints plain lines
     t0 = time.monotonic()
     proc = await asyncio.create_subprocess_exec(
         sys.executable, os.path.join(ROOT, "bin", "command-bridge-run.py"), *argv,

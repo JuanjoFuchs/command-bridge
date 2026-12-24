@@ -106,7 +106,8 @@ def test_a_lanes_instruction_files_are_looked_for_once_a_while_not_every_build(t
     real = os.path.isfile
     monkeypatch.setattr(context_fill.os.path, "isfile", lambda p: looked.append(p) or real(p))
     first = context_fill._harness_docs(str(tmp_path), set())
-    assert [d["name"] for d in first] == ["AGENTS.md"] and len(looked) == 2
+    assert [d["name"] for d in first] == ["AGENTS.md"]
+    assert looked.count(str(tmp_path / "AGENTS.md")) == 1 and len(looked) == 2 * (1 + len(tmp_path.parents))
     looked.clear()
     assert context_fill._harness_docs(str(tmp_path), set()) == first and looked == []
     (tmp_path / "CLAUDE.md").write_text("y", encoding="utf-8")

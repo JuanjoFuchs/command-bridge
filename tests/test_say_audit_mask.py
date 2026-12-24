@@ -91,6 +91,7 @@ def test_a_spoken_say_stays_verbatim(monkeypatch, tmp_path):
 def test_the_cli_records_a_refused_say_masked(monkeypatch, tmp_path):
     """End to end through main(): the say is refused and the log line it wrote first holds no number."""
     _isolate(monkeypatch, tmp_path)
+    (tmp_path / "probe.canvas").mkdir()        # a session that exists: the CLI records nothing for one that does not
 
     def no(*a, **k):
         raise AssertionError("reached the server: nothing may be synthesized")

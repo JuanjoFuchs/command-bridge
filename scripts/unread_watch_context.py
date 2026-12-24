@@ -21,6 +21,10 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from command_bridge import watch_text  # noqa: E402
+
 TASK_ID = re.compile(r"<task-id>(\w+)</task-id>")
 ENDED = re.compile(r"<task-id>(\w+)</task-id>.*?<status>(?:completed|failed|killed)</status>", re.S)
 WATCH = re.compile(r"(?:^|[\s/\\\"'])command[-_]bridge(?:\.cmd|\.exe)?[\"']?\s+watch(?:\s|$)")
@@ -84,13 +88,18 @@ def _notices(entries: list[dict[str, Any]]) -> tuple[set[str], set[str]]:
 
 
 def _result(path: Any) -> dict[str, Any] | str:
-    """The printed result, or why it can't be read: `missing`, `empty`, or `not JSON`."""
+    """The printed result, or why it can't be read: `missing`, `empty` (no result printed), or `not JSON`."""
     try:
         text = Path(str(path)).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return "missing"
     lines = text.splitlines()
     if not lines or not lines[0].strip():
+        return "empty"
+    printed = watch_text.read_back(text)          # what `watch` prints since spec 072; before it, or with --json, JSON
+    if printed is not None:
+        return printed
+    if lines[0].startswith(watch_text.RUNNING):
         return "empty"
     try:
         res = json.loads(lines[0])
@@ -118,7 +127,7 @@ def lost_briefs(entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], di
                 unreadable.append({"task": w["task"], "started": w["started"], "why": res, "output": w["output"]})
             continue
         # HIS TURNS TOO, not only briefs: a background watch that took his turn and printed it to a file nobody read
-        # loses the turn the same way, and the next watch finds it already consumed (turn 28389, a quiet foreground
+        # loses the turn the same way, and the next watch finds it already consumed (a quiet foreground
         # watch two seconds after the background one had taken it).
         turns = [t for t in (res.get("turns") or []) if isinstance(t, dict)]
         if not (res.get("context") or turns):

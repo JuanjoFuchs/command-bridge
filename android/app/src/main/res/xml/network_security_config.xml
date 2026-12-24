@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A FIXED FILE: no address is ever written here, by hand or by the build (JJ: "never hard code an address").
+     Plain http/ws only to loopback (an emulator's 10.0.2.2 included); everything else is TLS: the tunnels by the
+     system's trust, the home Wi-Fi by the pin of the PC's own certificate, learnt at pairing (Net.kt). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+</network-security-config>

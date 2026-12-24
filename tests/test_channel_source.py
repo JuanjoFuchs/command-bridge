@@ -56,19 +56,19 @@ def test_a_page_channel_change_names_the_page(state, stamps):
 def test_an_app_reassert_on_connect_names_the_app(state, stamps):
     ws = _WS()
     state.clients.add(ws)
-    server._client_connected(state, ws, peer="100.64.0.7")
+    server._client_connected(state, ws, peer="192.0.2.7")
     _control(state, ws, {"type": "hello", "sample_rate": 16000,
                          "native": {"protocol": 1, "ops": ["awake"], "version": "0.9.0"}})
     _control(state, ws, {"type": "channel", "value": True})
     rec = [s for s in stamps if s["stage"] == "channel"][-1]
-    assert rec["client"] == "native" and rec["peer"] == "100.64.0.7"
+    assert rec["client"] == "native" and rec["peer"] == "192.0.2.7"
     assert rec["since_connect_s"] < 1.0
 
 
 def test_connects_and_drops_are_stamped(state, stamps):
     ws = _WS()
-    server._client_connected(state, ws, peer="10.0.0.5")
-    assert {"stage": "client_connected", "peer": "10.0.0.5"}.items() <= stamps[-1].items()
+    server._client_connected(state, ws, peer="192.0.2.5")
+    assert {"stage": "client_connected", "peer": "192.0.2.5"}.items() <= stamps[-1].items()
 
 
 @pytest.mark.parametrize("open_", [False, True])

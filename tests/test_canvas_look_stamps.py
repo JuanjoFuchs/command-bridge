@@ -30,6 +30,7 @@ PAGE = pathlib.Path(canvas.__file__).with_name("page.py").read_text(encoding="ut
 
 class _Req:
     remote = "127.0.0.1"
+    method = "POST"
     query: dict = {}
 
     def __init__(self, body):
@@ -50,7 +51,7 @@ def _rows(monkeypatch, tmp_path, body) -> tuple[int, list[dict]]:
         return resp.status, []
 
 
-GOOD = {"at": 1794680000.25, "kind": "point", "outcome": "expired", "lane": "magnus", "waited_ms": 5012,
+GOOD = {"at": 1700000000.25, "kind": "point", "outcome": "expired", "lane": "magnus", "waited_ms": 5012,
         "page_age_s": 93600, "visible": True, "shown": True, "found": True, "settled": False}
 
 
@@ -144,7 +145,7 @@ def _block(src: str, marker: str) -> str:
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_the_report_carries_the_request_the_page_age_and_what_was_visible():
     """The page's own reportLook, run under node with the browser globals stood in for."""
-    js = ("let sent = null; const live = 'magnus'; const portReady = () => false;"
+    js = ("let sent = null; const live = 'magnus'; const seenFrame = 'who'; const portReady = () => false;"
           "const withSession = p => p + '?s=main';"
           "const document = { visibilityState: 'hidden' };"
           "let clock = 1000; const performance = { now: () => clock };"
@@ -152,13 +153,13 @@ def test_the_report_carries_the_request_the_page_age_and_what_was_visible():
           "const window = { parent: { cbViewStream: () => 'view=p1&load=l1' } };\n"
           + _block(PAGE, "function pageView(") + "\n"
           + _block(PAGE, "function lookReq(") + "\n" + _block(PAGE, "function reportLook(") +
-          "\nconst req = lookReq({ at: 1794680000.25 }, 'look'); clock = 6200;"
+          "\nconst req = lookReq({ at: 1700000000.25 }, 'look'); clock = 6200;"
           "\nreportLook(req, 'expired', { found: true, settled: false });"
           "\nreportLook(null, 'framed');"           # no request, no report
           "\nconsole.log(JSON.stringify(sent));")
     got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
     assert got["url"] == "/canvas/look-outcome?s=main"
-    assert got["body"] == {"at": 1794680000.25, "kind": "look", "outcome": "expired", "lane": "magnus", "view": "p1",
+    assert got["body"] == {"at": 1700000000.25, "kind": "look", "outcome": "expired", "lane": "magnus", "view": "p1", "seen_frame": "who",
                            "waited_ms": 5200, "page_age_s": 6, "visible": False, "shown": False,
                            "found": True, "settled": False}
 

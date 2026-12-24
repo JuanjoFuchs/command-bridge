@@ -239,6 +239,12 @@ def test_ngrok_detection_matches_the_port_however_the_address_was_typed(addr, mo
     assert REAL_NGROK_FRONTS(8766) is None, "a tunnel to another port is not ours"
 
 
+def test_an_ngrok_target_with_a_path_is_still_this_port(monkeypatch):
+    monkeypatch.setattr(cli.urllib.request, "urlopen", serving({"tunnels": [
+        {"public_url": "https://x.ngrok-free.app", "config": {"addr": "http://localhost:8765/voice"}}]}))
+    assert (REAL_NGROK_FRONTS(8765) or {}).get("public_url") == "https://x.ngrok-free.app"
+
+
 def test_a_plain_http_tunnel_is_not_accepted(monkeypatch):
     """ngrok publishes an http and an https tunnel for the same port. Only the https one gives a
     phone a microphone, so only that one may make `ready` true."""

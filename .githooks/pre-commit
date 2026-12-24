@@ -2,8 +2,16 @@
 # A new line states the rule and its reason, never who ruled or found it, or when; the owner's words may be quoted, never
 # with a date or a time. Only the lines this commit adds are read; nothing already there, and nothing is rewritten.
 # Then ruff on the staged Python files under the paths CI lints, so a commit CI's Lint step would refuse is refused here.
-# Turned on per clone with: git config core.hooksPath .githooks
+# Turned on per clone with: git config core.hooksPath .githooks (tests/test_commit_hooks_on.py is red while it is off)
+# First: a conflict marker left in a file is refused. A script that commits after a merge walks past git's own stop.
+# (LC_ALL=C: git's words are matched, and it speaks the user's language)
+LEFT=$(LC_ALL=C git diff --cached --check | grep "leftover conflict marker")
+if [ -n "$LEFT" ]; then echo "refused: merge markers are still in the staged files"; echo "$LEFT"; exit 1; fi
 # python3 where there is no python (macOS, most Linux)
 PY=python; command -v python >/dev/null 2>&1 || PY=python3
 "$PY" scripts/who_when_check.py --staged || exit 1
+# A real value of the owner's in a new line (a name, an address of this machine, a sentence he said) is refused here.
+"$PY" scripts/private_scan.py --staged || exit 1
+# A page script that uses a name nothing defines throws there, and the rest of it never runs.
+"$PY" scripts/page_names.py --staged || exit 1
 exec "$PY" scripts/ruff_staged.py

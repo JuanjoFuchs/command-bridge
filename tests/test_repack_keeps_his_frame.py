@@ -64,13 +64,13 @@ process.stdout.write(JSON.stringify([placedAt(fresh), placedAt(packed), placedAt
 
 
 def test_layout_follows_only_a_card_that_had_a_place_before_the_pack():
-    start = CANVAS.index("  function layout() {")
+    start = CANVAS.index("  function layout(why) {")
     body = CANVAS[start:CANVAS.index("\n  }\n", start)]
     assert "const anchorAt = placedAt(anchorEl);" in body
 
 
 def test_layout_keeps_the_frame_in_view_across_the_repack():
-    start = CANVAS.index("  function layout() {")
+    start = CANVAS.index("  function layout(why) {")
     body = CANVAS[start:CANVAS.index("\n  }\n", start)]
     assert "frameInView()" in body and "followShift(" in body
     assert body.index("frameInView()") < body.index("packFrames(") < body.index("followShift(")

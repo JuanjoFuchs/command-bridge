@@ -23,8 +23,10 @@
 </head>
 <body>
 <!-- No `allow=microphone`: the UI frame never opens the mic or the socket itself (FR3). A tap in it
-     still counts as his gesture HERE, because user activation propagates to ancestor frames (TC1). -->
-<iframe id="ui" title="command-bridge" allow="camera 'none'; microphone 'none'; display-capture 'none'"></iframe>
+     still counts as his gesture HERE, because user activation propagates to ancestor frames (TC1).
+     `speaker-selection` IS delegated, and passed on to the canvas: a frame's video plays on the speaker he
+     picked (the canvas page's routeMedia), and choosing an output is not hearing him. -->
+<iframe id="ui" title="command-bridge" allow="camera 'none'; microphone 'none'; display-capture 'none'; speaker-selection"></iframe>
 <!-- (the shell's own script, marked as the UI page's is: tests read it by the mark, never by position) -->
 <script data-page-script>
 (() => {
@@ -166,6 +168,32 @@
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "played", id: msg.id, already: true }));
     return true;
   }
+  // 🔴 A CLIP THIS PAGE STILL HAS IS NOT TAKEN A SECOND TIME (rule 3). The queue outlives the socket, and a server
+  // restart, and the server can't know it: after a lost connection it sends again what has no receipt. The copy here
+  // plays, and its one receipt answers for both. A clip that was stopped isn't "still had": it comes back on purpose.
+  function refuseHeld(msg) {
+    if (!msg.id || msg.cue) return false;
+    if (playingClipId !== msg.id && !clipQueue.some((c) => c.header && c.header.id === msg.id)) return false;
+    pendingClip = { already: true };     // its sound is dropped; a stream's later pieces have no header to go to either
+    return true;
+  }
+  // 🔴 A REPLY CUT IN HALF BY A LOST CONNECTION GETS NO MORE PIECES: its `audio_end` went to the socket that died. Left
+  // open, the player waited on it for ever and took the sound of the next clips as its own, with no receipt for any.
+  // It is closed with no receipt (`finishClip`): he didn't hear all of it, and the server sends it again whole.
+  function dropHalfReply() {
+    pendingClip = null;                  // a header whose sound never came
+    const half = streamingClip;
+    streamingClip = null;
+    if (!half || half.cut) return;
+    half.cut = "connection_lost";
+    const i = clipQueue.findIndex((c) => c.stream === half);
+    if (i >= 0) clipQueue.splice(i, 1);
+    else { halfClipId = playingClipId; playingClipId = null; }   // the piece on the speaker ends, and its copy is taken
+    wakeStream(half);
+  }
+  // THE HALF REPLY STILL SOUNDING, by id, until that sound ends (`finishClip`). The server forgot who was speaking when
+  // the connection went, so the hello names what is on the speaker (`openSocket`): his voice can still stop it.
+  let halfClipId = null;
   // 🔴 WHOSE CLIP IS IN THE AIR, so the raised hand can count down instead of vanishing.
   //
   // JJ: *"as soon as I switch to that agent, I only get served one turn... I see the
@@ -604,6 +632,7 @@
     if (playingSource) playingSource.__cut = "channel_off";
     try { if (playingSource) playingSource.stop(); } catch {}
     playingSource = null;
+    playingClipId = null;                // stopped, so not held: it is taken when it comes again (`refuseHeld`)
     clipQueue.length = 0;
     cutStream("channel_off");
   }
@@ -753,7 +782,7 @@
       // canceller Chrome really used (`status.client_mic`) instead of asking him to check.
       const s = diag.settings || {};
       ws.send(JSON.stringify({ type: "hello", sample_rate: ctx.sampleRate, streams: true,
-        camera: HAS_CAMERA, in_app: NATIVE, instance: INSTANCE,
+        camera: HAS_CAMERA, in_app: NATIVE, instance: INSTANCE, sound: true,
         mic: { device: diag.deviceLabel || null, echoCancellation: s.echoCancellation ?? null,
                echoCancellationType: s.echoCancellationType ?? null,
                noiseSuppression: s.noiseSuppression ?? null, autoGainControl: s.autoGainControl ?? null } }));
@@ -815,6 +844,9 @@
     `;
     const onChunk = (ch) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      // A CLOSED CHANNEL SENDS NOTHING, MUTED OR NOT, so this is asked first. The graph keeps running so reopening costs
+      // no permission prompt (the conversation can be closed from another device), but no audio leaves the page.
+      if (!channelOpen) { levelTarget = 0; return; }
       // MUTED STILL SENDS, SO "HEY MAGNUS, UNMUTE" CAN BE HEARD (spec 064; JJ: "the only
       // thing you have to listen for while muted is hey Magnus unmute"). This used to be the mute itself,
       // on the principle that a mute still shipping audio to something promising to ignore it is not one
@@ -828,9 +860,6 @@
         if (chunkIsSpeech(rmsOf(ch), false, speech)) audioUpAt = Date.now();
         return;
       }
-      // A closed channel sends nothing. The graph keeps running so reopening costs no permission
-      // prompt, but no audio leaves the page.
-      if (!channelOpen) { levelTarget = 0; return; }
       // CUE GATE (JJ, echo guard on): the page's own cue sounds were transcribed as
       // "cool", "good", "sure" — and each blip triggered the next cue, *"a vicious circle."* While a
       // cue is playing (plus a short tail) the chunk goes out as SILENCE: zeros, not a gap, so the
@@ -958,6 +987,7 @@
     if (playingSource && !playingSource.__cut) playingSource.__cut = "stopped";
     try { if (playingSource) playingSource.stop(); } catch {}
     playingSource = null;
+    playingClipId = null;
     try { if (ctx) await ctx.close(); } catch {}
     ctx = null;
     // 🔴 THE TTS-WAVEFORM ANALYSER BELONGS TO THE CONTEXT WE JUST CLOSED (JJ: no sound
@@ -1045,20 +1075,25 @@
   }
 
   function openSocket(sampleRate) {
+    dropHalfReply();                             // whatever the last socket left half said
     return new Promise((resolve) => {
+      let opened = false;
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       ws = new WebSocket(`${proto}//${location.host}/ws?token=${encodeURIComponent(token)}`);
       readySeen = false;                         // this socket's ready is still to come
       ws.binaryType = "arraybuffer";
       ws.onopen = () => {
-        diag.connected = true;
+        diag.connected = opened = true;
         // `streams`: this page plays a streamed reply (`playStream`), so the server may send one.
         // `camera`: a phone's shell can answer a camera_still (vision slice 2); `in_app`: it is the app's WebView,
         // asked first. Every hello says both: the server forgets a page's camera on a hello without it.
         // `reconnect_why`: why this socket was opened again (closed / resume), so the log says the page came back
         // and how (vela 2026-11-18 21:33: his app's page went silent after a minimize and nothing said so).
+        // `playing`: the clip still on the speaker, so the server lets his voice stop it (`_still_playing`).
+        // `sound`: whether this page can play at all yet. One he never started is sent every clip and plays none.
         ws.send(JSON.stringify({ type:"hello", sample_rate: sampleRate, streams: true,
-                                 camera: HAS_CAMERA, in_app: NATIVE, instance: INSTANCE, reconnect_why: reconnectWhy }));
+                                 camera: HAS_CAMERA, in_app: NATIVE, instance: INSTANCE, reconnect_why: reconnectWhy,
+                                 sound: Boolean(ctx), playing: playingClipId || halfClipId || null }));
         heardAt = Date.now();
         pingSentAt = 0; pingsMissed = 0;
         reconnectWhy = null;
@@ -1105,6 +1140,7 @@
         // whenever the orb is off; Android cuts a minimized app's socket, and the gate meant it was never opened
         // again: the page kept its last canvas, deaf to every look. Only stop()'s own close is meant.
         if (!closedOnPurpose) { reconnectWhy = reconnectWhy || "closed"; scheduleReconnect(); }
+        if (!opened) checkKey();
       };
       ws.onerror = () => { diag.errors.push("websocket error"); resolve(); };
       ws.onmessage = onServerMessage;
@@ -1120,6 +1156,25 @@
   let reconnectTimer = null, reconnectDelay = 0, reconnecting = false;
   let closedOnPurpose = false, reconnectWhy = null;   // stop() closed it; why the next socket opens (its hello says)
   const RECONNECT_MIN = 500, RECONNECT_MAX = 8000;
+  // A KEY THAT NO LONGER WORKS ENDS THE RETRIES. A refused socket looks to a page just like a server that is down, so a
+  // page left open over a key change said "still retrying" for ever. After a socket that never opened, a plain request
+  // with the same key asks why; only the server's own word on the key counts, and no answer means it is down: go on.
+  let askingKey = false;
+  const BAD_KEY = "invalid or missing token";      // security.BAD_KEY
+  async function checkKey() {
+    if (askingKey || closedOnPurpose) return;
+    askingKey = true;
+    try {
+      const r = await fetch("/page/view?token=" + encodeURIComponent(token), { cache: "no-store" });
+      const d = r.status === 403 ? await r.json() : null;
+      if (!d || d.error !== BAD_KEY || closedOnPurpose) return;
+      clearTimeout(reconnectTimer);                  // nothing else tries again but his return to the page, or a tap
+      restartingSince = 0;
+      setError(NATIVE ? "this phone is no longer paired — pair it again from the computer"
+                      : "this page's key has changed — open the page again from its new address");
+      applyOrb();
+    } catch (e) {} finally { askingKey = false; }
+  }
   // BACK IN FRONT, A DEAD SOCKET IS REOPENED AT ONCE, whatever `running` says (the minimize bug, 2026-11-18): the
   // visibility change, a page restored from the back/forward cache (pageshow) and a frozen page resumed (resume)
   // are each the moment a reconnect can succeed, so none waits out a backoff that grew while it was away.
@@ -1340,6 +1395,13 @@
     diag.played.push(header.id);
     if (!cut) rememberHeard(header.id);
     if (cut) diag.cutClips = (diag.cutClips || []).concat([{ id: header.id, cut, heard_s: heard }]);
+    if (halfClipId === header.id) halfClipId = null;
+    if (cut === "connection_lost") {
+      // No receipt: it would retire the whole copy the server sends (`dropHalfReply`). But nothing sounds any more, so
+      // his next words interrupt nobody, and the whole copy can come.
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "half_ended", id: header.id }));
+      return;
+    }
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type:"played", id: header.id,
         ...(cut ? { cut, heard_s: Math.round(heard * 10) / 10,
@@ -1504,9 +1566,52 @@
     } catch (_) { return null; }
   }
 
+  // A FRAME'S VIDEO OR AUDIO PLAYS THROUGH THIS DOCUMENT. The canvas, two iframes down and denied the microphone, is
+  // refused a named speaker by the browser (setSinkId: SecurityError, or the id unknown there), so its media played on
+  // the system default, not on his pick. This document holds the grant: the canvas hands each element here
+  // (window.cbRouteFrameMedia, same origin) and it plays through `mediaCtx`, a context of its own that follows his
+  // pick. Not the clip context `ctx`: that one closes on orb off and on every mic change, and an element can be taken
+  // by one MediaElementAudioSourceNode ever, silent for good if that node's context closes. Orb on and off are one
+  // case here. A cross-origin element is never taken (it would play silence): it stays on the default and is said.
+  function makeFrameMedia(deps) {
+    const routed = new WeakSet();
+    let mctx = null;
+    function crossOrigin(el) {
+      const src = el.currentSrc || el.src || "";
+      if (!src || /^(blob|data):/i.test(src)) return false;
+      try { return new URL(src, el.baseURI || deps.origin).origin !== deps.origin && !el.crossOrigin; }
+      catch (_) { return true; }
+    }
+    function route(el) {
+      if (!el || !deps.AC) return { ok: false, why: "NotSupportedError" };
+      if (routed.has(el)) return { ok: true, again: true };
+      if (crossOrigin(el)) return { ok: false, why: "CrossOrigin" };
+      try {
+        // (made once, then put on his pick through `applySink`, the one door to setSinkId)
+        if (!mctx) { mctx = new deps.AC(); deps.apply("frame media"); }
+        mctx.createMediaElementSource(el).connect(mctx.destination);
+        routed.add(el);
+        // (made outside a gesture it starts suspended: the play tap in the frame is an activation this page shares)
+        const wake = () => { if (mctx.state === "suspended") mctx.resume().catch(() => {}); };
+        wake();
+        el.addEventListener("play", wake);
+        return { ok: true };
+      } catch (e) { return { ok: false, why: (e && e.name) || "Error" }; }
+    }
+    return { route, context: () => mctx };
+  }
+  const frameMedia = makeFrameMedia({
+    AC: window.AudioContext || window.webkitAudioContext, origin: location.origin,
+    apply: (reason) => { applySink(reason); },
+  });
+  window.cbRouteFrameMedia = frameMedia.route;
+
+  // HIS PICK MOVES BOTH CONTEXTS, here and nowhere else: the clip context while the orb is on (the `clip` block, which
+  // ends early when there is nothing to move), then the frame media context always.
   async function applySink(reason) {
-    if (!ctx || !sinkSupported) return;
-    if (normSink(currentSink()) === normSink(sinkWanted)) return;
+    clip: {
+    if (!ctx || !sinkSupported) break clip;
+    if (normSink(currentSink()) === normSink(sinkWanted)) break clip;
     try {
       await ctx.setSinkId(sinkWanted);        // "" means the browser's own default
       diag.sink.applied++;
@@ -1553,6 +1658,19 @@
     // grouped pickers (the UI's `devicesChanged` keeps that order and says why).
     devicesChanged();
     reportClientInfo("output");
+    }
+    // THE FRAME MEDIA CONTEXT, orb on or off, onto the pick as it now stands (the clip half above may have just found
+    // it under a new id); with the orb off nothing above ran, so a re-salted id is looked up by name here.
+    const mctx = frameMedia.context();
+    if (mctx && typeof mctx.setSinkId === "function" && normSink(mctx.sinkId) !== normSink(sinkWanted)) {
+      try { await mctx.setSinkId(sinkWanted); diag.sink.media = "routed"; } catch (e) {
+        const renamed = await sinkByLabel();
+        let moved = false;
+        if (renamed) { try { await mctx.setSinkId(renamed); moved = true; } catch (_) { moved = false; } }
+        diag.sink.media = moved ? "found by name" : "unavailable: " + ((e && e.name) || "Error");
+        if (!moved) { try { await mctx.setSinkId(""); } catch (_) {} }
+      }
+    }
   }
 
   // --- vision slice 2: ONE photo from this phone's back camera, when the server asks (vela 2026-11-18 14:04) -------
@@ -1663,7 +1781,7 @@
         return;
       }
       if (msg.type === "audio_header") {
-        if (refuseHeard(msg)) return;
+        if (refuseHeard(msg) || refuseHeld(msg)) return;
         if (msg.streamed) {
           // Queued NOW, before any audio: its pieces follow as binary frames, then `audio_end`.
           const s = { parts: [], done: false, cut: null, wake: null };
@@ -1720,6 +1838,7 @@
           diag.barges = (diag.barges || 0) + 1;
         }
         playingSource = null;
+        playingClipId = null;          // stopped, so not held: it is taken when it comes again (`refuseHeld`)
         clipQueue.length = 0;          // anything still waiting was part of the same interruption
         cutStream(why);                // and so is the rest of a reply still streaming in
       } else if (msg.type === "channel") {
@@ -2023,9 +2142,8 @@
   });
   if (!MOCK) {
     try {
-      const es = new EventSource("/events");
       let reloadT;
-      es.addEventListener("reload", (e) => {
+      const onReload = (e) => {
         let d = {}; try { d = JSON.parse(e.data || "{}"); } catch (_) {}
         if (!d.shell_sig || d.shell_sig === SHELL_SIG) return;   // the shell did not change
         clearTimeout(reloadT);
@@ -2033,7 +2151,14 @@
           if (canReloadNow()) { hardReload("pushed"); return; }
           holdShellUpdate();
         }, 250);
-      });
+      };
+      // A refused feed is closed for good, and only the page can ask again: the voice socket brings its key meanwhile.
+      const openFeed = () => {
+        const es = new EventSource("/events");
+        es.addEventListener("reload", onReload);
+        es.onerror = () => { if (es.readyState === 2) setTimeout(openFeed, 3000); };
+      };
+      openFeed();
     } catch (_) {}
   }
 

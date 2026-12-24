@@ -27,7 +27,10 @@ LAYOUTS: dict[str, tuple[str, ...]] = {
     # -> the column it falls in), column_labels; limit {column, max} flags a row over it; flag_empty: a column every
     # row must have a card in (an idle agent)
     # recent {column: {field, days}}: that column keeps only cards whose date field is within days (0 = today)
-    "board": ("columns", "rows", "column_order", "column_map", "column_labels", "limit", "flag_empty", "recent"),
+    # running_toggle: true puts a button on the board that shows only the rows whose name is a lane running now (CB's
+    # running_lanes)
+    "board": ("columns", "rows", "column_order", "column_map", "column_labels", "limit", "flag_empty", "recent",
+              "running_toggle"),
     "list": ("sort",),                # one column of cards, in the order of a field
     "grid": ("group",),               # tiles, optionally grouped by a field
 }
@@ -36,8 +39,10 @@ LAYOUTS: dict[str, tuple[str, ...]] = {
 FIELD_KEYS = ("columns", "rows", "sort", "group")
 """The layout keys whose value names a field of the data (checked against the data)."""
 
-LAYOUT_SLOTS: dict[str, tuple[str, ...]] = {"board": ("column", "row"), "list": (), "grid": ("group",)}
-"""What a tap on a layout knows besides the card: a board's drop target column and row, a grid's group."""
+LAYOUT_SLOTS: dict[str, tuple[str, ...]] = {"board": ("column", "row", "position"), "list": (), "grid": ("group",)}
+"""What a tap on a layout knows besides the card: a board's drop target column and row, and the place in that cell it
+was dropped at (`position`, from 1, the first card's place); a grid's group. An action naming `position` is the
+board's REORDER: a card dropped in its own column runs it, a card dropped in another column runs `drag`."""
 
 FIELD_KINDS = ("text", "lane", "age", "count", "link", "tag", "since_column")
 """How a card field is drawn: text as text; lane as his roster colour; age warming as it grows (from a date); count as a
@@ -69,8 +74,15 @@ RUNNER = re.compile(
     r"mshta|rundll32|regsvr32|busybox|"
     r"env|npx|npm|pnpm|yarn|uv|uvx|pipx|poetry|conda|sudo|start|call|xargs|nohup|nice|timeout|time)$")
 """Interpreters (any version or w suffix) and the launchers that start one: programs that run code they are handed."""
-LITERAL_FILE = re.compile(r"^[^-/{}\s][^{}\s]*\.[A-Za-z0-9]+$")
+TAKES_A_TAP = re.compile(
+    r"^(\{python\}|py|pythonw?|python\d+(\.\d+)?w?|node|nodejs|deno|bun|bash|sh|zsh|dash|ksh|fish|pwsh|"
+    r"perl|ruby|php|lua|osascript|java|rscript)$")
+"""The only programs that may take a tap's value: they hand every word after a literal file to that file. Launchers, Windows
+shells, script hosts and batch files are not among them. Matched on `exe_name`."""
+LITERAL_FILE = re.compile(r"^[^-/{}\s][^{}\s]*\.[A-Za-z0-9]+\Z")
 """A script file named as it is: has an extension, starts with no dash or slash, holds no placeholder."""
+POSIX_FILE = re.compile(r"^/(?:[^/{}\s]+/)+[^-/{}\s][^/{}\s]*\.[A-Za-z0-9]+\Z")
+"""The same by its absolute path on Linux or macOS, one folder at least: `/opt/frames/move.py`."""
 
 
 EXEC_EXT = re.compile(r"\.(exe|cmd|bat|com|ps1|vbs|vbe|js|jse|wsf|wsh|msc|cpl|scr|pif)$")
@@ -80,6 +92,22 @@ EXEC_EXT = re.compile(r"\.(exe|cmd|bat|com|ps1|vbs|vbe|js|jse|wsf|wsh|msc|cpl|sc
 def program(word: str) -> str:
     """A command word's program name: its file name, lower-case, without an executable extension."""
     return EXEC_EXT.sub("", re.split(r"[\\/]", word)[-1].lower())
+
+
+def exe_name(word: str) -> str:
+    """The file name, lower-case, with only `.exe` taken off."""
+    return re.sub(r"\.exe$", "", re.split(r"[\\/]", word)[-1].lower())
+
+
+def takes_a_tap(word: str) -> bool:
+    return bool(TAKES_A_TAP.match(exe_name(word)))
+
+
+def script_file(runner: str, word: str) -> bool:
+    """`word` is a literal script file for this runner, and no runner itself. A POSIX path counts only for a program that
+    may take a tap's value."""
+    literal = LITERAL_FILE.match(word) or (takes_a_tap(runner) and POSIX_FILE.match(word))
+    return bool(literal) and not RUNNER.match(exe_name(word))
 
 
 def runner_problem(argv: list[str]) -> str | None:
@@ -93,14 +121,14 @@ def runner_problem(argv: list[str]) -> str | None:
         return f"`{argv[0]}` makes a tap's value the program"
     if not RUNNER.match(program(argv[0])):
         return None
-    if len(argv) < 2 or not LITERAL_FILE.match(argv[1]):
+    if len(argv) < 2 or not script_file(argv[0], argv[1]):
         return f"`{argv[0]}` runs only a literal script file, named right after it"
     return None
 
 
 def runs_a_script(argv: list[str]) -> bool:
     """[interpreter, literal file, ...]: the frame's own script, which checks whatever a tap sends it."""
-    return len(argv) >= 2 and bool(RUNNER.match(program(argv[0]))) and bool(LITERAL_FILE.match(argv[1]))
+    return len(argv) >= 2 and takes_a_tap(argv[0]) and runner_problem(argv) is None
 
 
 def placeholder_outside_script(argv: list[str]) -> list[int]:
@@ -281,6 +309,12 @@ def _actions(spec: dict) -> list[dict]:
                 out.append(_p("placeholder_in_word", f"actions.{name}[{i}]",
                               f"`{word}` puts a tap's value inside a word",
                               "make each placeholder a whole argument: [\"--key\", \"{key}\"], not \"--key={key}\""))
+    # the reorder: one action at most names {position}, so a drop in a card's own column has one action to run
+    reorders = sorted(n for n, argv in actions.items()
+                      if isinstance(argv, list) and any(w == "{position}" for w in argv if isinstance(w, str)))
+    if len(reorders) > 1:
+        out.append(_p("bad_spec", f"actions.{reorders[1]}", f"{len(reorders)} actions name {{position}}: "
+                      f"{', '.join(reorders)}", "one action is the board's reorder; drop {position} from the others"))
     return out
 
 

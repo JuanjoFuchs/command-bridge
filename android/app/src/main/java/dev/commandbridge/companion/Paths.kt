@@ -22,11 +22,10 @@ object Paths {
     private const val TUNNEL_TIMEOUT_MS = 3000L
     private const val PREF_PATHS = "paths"
 
-    private fun client(ms: Long) = OkHttpClient.Builder()
+    private fun client(ms: Long) = Net.client(OkHttpClient.Builder()
         .connectTimeout(ms, TimeUnit.MILLISECONDS)
         .readTimeout(ms, TimeUnit.MILLISECONDS)
-        .callTimeout(ms * 2, TimeUnit.MILLISECONDS)
-        .build()
+        .callTimeout(ms * 2, TimeUnit.MILLISECONDS))
     private val lanProbe = client(LAN_TIMEOUT_MS)
     private val tunnelProbe = client(TUNNEL_TIMEOUT_MS)
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "cb-probe").apply { isDaemon = true } }
@@ -54,16 +53,22 @@ object Paths {
     /** Every stored path, in order. The 0.8.0 `base`/`lan` are read once as the initial set (FR3). */
     @Synchronized fun load(prefs: SharedPreferences): List<AppPath> {
         val stored = prefs.getString(PREF_PATHS, null)
-        if (stored != null) return PathSet.fromJson(stored)
+        if (stored != null) return trusted(PathSet.fromJson(stored))
         val legacy = PathSet.fromLegacy(prefs.getString("base", null), prefs.getString("lan", null))
         if (legacy.isNotEmpty()) prefs.edit().putString(PREF_PATHS, PathSet.toJson(legacy)).apply()
-        return legacy
+        return trusted(legacy)
     }
 
     /** Learn paths from the server or a pairing link: merged by kind, then stored. */
     @Synchronized fun learn(prefs: SharedPreferences, incoming: List<AppPath>): List<AppPath> {
         val merged = PathSet.merge(load(prefs), incoming)
         prefs.edit().putString(PREF_PATHS, PathSet.toJson(merged)).apply()
-        return merged
+        return trusted(merged)
+    }
+
+    /** The home path's pin is what [Net] trusts, so it follows every load and every learn. */
+    private fun trusted(paths: List<AppPath>): List<AppPath> {
+        Net.pins = paths.mapNotNull { it.pin }.toSet()
+        return paths
     }
 }

@@ -14,9 +14,12 @@ from __future__ import annotations
 import asyncio
 
 
-async def _cancel_all() -> None:
+async def _cancel_all(left: set[asyncio.Task] | None = None) -> None:
+    """`left`: for a loop that has moved to another thread, its tasks, asked for from outside it
+    (`asyncio.all_tasks(loop)`). From Python 3.14 a loop run on a second thread does not see, from inside, the tasks
+    the first one started."""
     me = asyncio.current_task()
-    tasks = [t for t in asyncio.all_tasks() if t is not me and not t.done()]
+    tasks = [t for t in (asyncio.all_tasks() if left is None else left) if t is not me and not t.done()]
     for t in tasks:
         t.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)

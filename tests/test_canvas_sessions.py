@@ -35,10 +35,10 @@ def serving(monkeypatch, tmp_path):
     default = canvas._unstarted(canvas.default_session())
     for attr in ("store", "watcher", "started"):          # starting it here must not outlive the test
         monkeypatch.setattr(default, attr, getattr(default, attr))
-    for name in ("tinkerers", "demo"):
+    for name in ("kept-canvas", "demo"):
         canvas._states.pop(name, None)
     yield tmp_path / "sessions"
-    for name in ("tinkerers", "demo"):
+    for name in ("kept-canvas", "demo"):
         canvas._states.pop(name, None)
 
 
@@ -59,7 +59,10 @@ async def _events(client, query: str, n: int) -> list[tuple[str, dict]]:
     event = None
     try:
         while len(out) < n:
-            line = (await asyncio.wait_for(resp.content.readline(), 2.0)).decode().rstrip("\n")
+            raw = await asyncio.wait_for(resp.content.readline(), 2.0)
+            if not raw:                    # the end of the body (a 404, a closed stream): no more events, never a spin
+                break
+            line = raw.decode().rstrip("\n")
             if line.startswith("event: "):
                 event = line[7:]
             elif line.startswith("data: ") and event:
@@ -71,15 +74,15 @@ async def _events(client, query: str, n: int) -> list[tuple[str, dict]]:
 
 
 def test_a_frame_file_in_one_session_renders_only_in_that_session(serving):        # AC8
-    """A frame written to `sessions/tinkerers.canvas/magnus/` reaches a page on `tinkerers` and is
+    """A frame written to `sessions/kept-canvas.canvas/magnus/` reaches a page on `kept-canvas` and is
     absent from the default session's page — with no restart: the session's canvas starts the first
     time a request names it."""
-    d = serving / "tinkerers.canvas" / "magnus"
+    d = serving / "kept-canvas.canvas" / "magnus"
     d.mkdir(parents=True)
-    (d / "plan.md").write_text("# tinkerers plan", encoding="utf-8")
+    (d / "plan.md").write_text("# kept-canvas plan", encoding="utf-8")
 
     async def go(client):
-        tk = await _events(client, "?session=tinkerers", 3)
+        tk = await _events(client, "?session=kept-canvas", 3)
         main = await _events(client, "", 2)
         return tk, main
 
@@ -158,7 +161,10 @@ def test_inspect_gets_the_pages_answer_on_the_one_server(serving):
             resp = await client.get("/events")
             event = None
             while True:
-                line = (await resp.content.readline()).decode().rstrip("\n")
+                raw = await resp.content.readline()
+                if not raw:                # the end of the body: a spin here would block the loop the server needs
+                    return
+                line = raw.decode().rstrip("\n")
                 if line.startswith("event: "):
                     event = line[7:]
                 elif line.startswith("data: ") and event == "inspect":
@@ -191,7 +197,10 @@ def test_inspect_answers_with_many_pages_open(serving):
             resp = await client.get("/events")
             event = None
             while True:
-                line = (await resp.content.readline()).decode().rstrip("\n")
+                raw = await resp.content.readline()
+                if not raw:                # the end of the body: a spin here would block the loop the server needs
+                    return
+                line = raw.decode().rstrip("\n")
                 if line.startswith("event: "):
                     event = line[7:]
                 elif line.startswith("data: ") and event == "inspect":
@@ -224,6 +233,76 @@ def test_a_page_that_never_answers_is_named_as_asleep_with_a_remedy(serving):
         canvas.state("demo").subscribers.remove(asleep)
     assert code == 504 and body["code"] == "page_silent" and body["asked"] == 1
     assert "shot" in body["remedy"]
+
+
+@pytest.mark.parametrize("path", ["/canvas/status", "/events", "/canvas/last-look", "/canvas/file/magnus/a.png",
+                                  "/canvas/live/magnus/chart/layout.js"])
+def test_reading_a_session_that_does_not_exist_makes_no_canvas(serving, monkeypatch, path):
+    """A READ that names a session nobody made (no folder, no log, never used) is a 404 before any
+    canvas exists."""
+    started = []
+    monkeypatch.setattr(watcher_mod.Watcher, "start", lambda self: started.append(self))
+
+    async def go(client):
+        r = await client.get(path, params={"session": "nobody-made-this"})
+        if r.status != 404:                  # (a stream is never read to the end)
+            r.close()
+            return r.status, {}
+        return r.status, await r.json()
+
+    status, body = _run(go)
+    assert status == 404 and body["code"] == "unknown_session", body
+    assert "nobody-made-this" not in canvas._states
+    assert started == []                                       # no watcher for it
+    assert not (serving / "nobody-made-this.canvas").exists()
+
+
+def test_a_live_file_path_naming_a_session_nobody_made_makes_no_canvas(serving, monkeypatch):
+    """The live frame's own files name their session in the path (`@<session>/`): a made-up one there
+    is a 404 too, and leaves no canvas and no folder behind."""
+    started = []
+    monkeypatch.setattr(watcher_mod.Watcher, "start", lambda self: started.append(self))
+
+    async def go(client):
+        return (await client.get("/canvas/live/magnus/chart/@nobody-made-this/layout.js")).status
+
+    assert _run(go) == 404
+    assert "nobody-made-this" not in canvas._states
+    # (the default session's canvas may start here, as any request without ?session= starts it)
+    assert [w for w in started if "nobody-made-this" in str(w.store.root)] == []
+    assert not (serving / "nobody-made-this.canvas").exists()
+
+
+def test_a_session_that_exists_on_disk_or_was_used_is_still_read(serving):
+    """The refusal is only for a name nothing made: a session with a canvas folder, one with a turn
+    log, one an op already started, and the default all answer."""
+    (serving / "kept-canvas.canvas").mkdir(parents=True)
+    (serving / "logged.jsonl").write_text("", encoding="utf-8")
+
+    async def go(client):
+        await client.post("/canvas/switch?session=demo", json={"to": "atlas"})
+        return [(await client.get("/canvas/status", params=({"session": s} if s else {}))).status
+                for s in ("kept-canvas", "logged", "demo", None)]
+
+    try:
+        assert _run(go) == [200, 200, 200, 200]
+    finally:
+        canvas._states.pop("logged", None)
+
+
+@pytest.mark.parametrize("name", ["DEMO", "Demo", "demo.x"])
+def test_a_session_name_is_lowercase_so_a_case_variant_never_opens_a_second_canvas(serving, name):
+    """The canvas takes only the session names the server does, lowercase letters, digits
+    and dashes: anything else is a 400 on a read, and a 404 in a live file's path, and no canvas."""
+    (serving / "demo.canvas").mkdir(parents=True)
+
+    async def go(client):
+        status = await client.get("/canvas/status", params={"session": name})
+        live = await client.get(f"/canvas/live/magnus/chart/@{name}/layout.js")
+        return status.status, (await status.json()).get("code"), live.status
+
+    assert _run(go) == (400, "invalid_session", 404)
+    assert name not in canvas._states
 
 
 @pytest.mark.parametrize("bad", ["..", "../x", "a/b", "-x", "a\\b"])

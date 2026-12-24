@@ -735,9 +735,14 @@ PAGE = """<!doctype html>
       return new URLSearchParams(s).get("view");
     } catch (_) { return null; }
   }
+  function reportRepack(body) {
+    fetch(withSession("/canvas/repack"), { method: "POST", headers: { "Content-Type": "application/json" },
+                                           body: JSON.stringify(body) }).catch(() => {});
+  }
   function reportLook(req, outcome, extra) {
     if (!req) return;
-    const body = Object.assign({ at: req.at, kind: req.kind, outcome, lane: live, view: pageView(),
+    // seen_frame: the frame the page last settled on, which a re-pack keeps under him (see layout)
+    const body = Object.assign({ at: req.at, kind: req.kind, outcome, lane: live, view: pageView(), seen_frame: seenFrame,
       waited_ms: Math.round(performance.now() - req.t0), page_age_s: Math.round(performance.now() / 1000),
       visible: document.visibilityState === "visible", shown: portReady() }, extra || {});
     fetch(withSession("/canvas/look-outcome"), { method: "POST", headers: { "Content-Type": "application/json" },
@@ -823,7 +828,7 @@ PAGE = """<!doctype html>
   function repackNow(lane) {
     const canvas = canvasFor(lane);
     for (const c of canvas.cards.values()) if (c.el.dataset.kind !== "ink") c.at = null;
-    if (lane === live) layout();
+    if (lane === live) layout("repack");
   }
   function repackSeen(lane) {
     return lane === live && portReady() && !document.hidden;
@@ -854,6 +859,8 @@ PAGE = """<!doctype html>
     const c = canvasFor(lane);
     for (const [name, other] of canvases) other.el.style.display = name === lane ? "" : "none";
     wakeImages(c.el);   // pictures painted while this lane was hidden (see holdImages)
+    // the sound word is the lane he is on now (soundTrouble); before the sink code below has run there is no word yet
+    try { tellSound(); } catch (_) { /* not initialised yet: routeAllMedia tells it once it runs */ }
     endHold("superseded");   // a look belongs to the lane it was made on
     seenFrame = null;   // so does the frame he was looking at (see layout)
     cards = c.cards; order = c.order;
@@ -861,7 +868,7 @@ PAGE = """<!doctype html>
     apply(false);
     hands.delete(lane);
     paintLanes();
-    layout();
+    layout("lane");
     repaintPending();   // diagrams this lane received while hidden (see place())
     landIfLeftBlank();  // the frame he left it on went away while he was elsewhere
     // spec 022: a lane he has never framed opens on its latest edited frame (a held off-lane
@@ -2028,7 +2035,7 @@ PAGE = """<!doctype html>
   }
 
   let migrating = false;   // a re-pack into reading order is running inside layout(): don't start another
-  function layout() {
+  function layout(why) {
     // A halo is drawn over WHERE some elements were, in stage coordinates. Any
     // re-layout — a frame replaced, added, removed — moves or destroys those
     // elements and leaves the box floating over nothing. JJ saw exactly that:
@@ -2057,14 +2064,18 @@ PAGE = """<!doctype html>
                    ink: c.el.dataset.kind === "ink" });
     }
     const spots = packFrames(items, aspect, GAP);
+    let shifted = 0, camMoved = false;
     items.forEach(({ c, w, h }, i) => {
       const s = spots[i];
       if (s.pin && w > 0 && h > 0) c.at = s.at;
-      c.el.style.left = s.at[0] + "px";
-      c.el.style.top = s.at[1] + "px";
+      const left = s.at[0] + "px", top = s.at[1] + "px";
+      if (c.el.style.left && (c.el.style.left !== left || c.el.style.top !== top)) shifted++;
+      c.el.style.left = left;
+      c.el.style.top = top;
     });
     if (anchorEl && anchorAt && anchorEl.isConnected) {
       const moved = followShift(cam, anchorAt, { x: anchorEl.offsetLeft, y: anchorEl.offsetTop });
+      camMoved = Boolean(moved);
       if (moved) {
         // A drag or a pinch in progress sets the camera from an origin it took when it began, so its next move would
         // undo this shift and the frame would jump (mizar on 7515fe9, 1933 px): move that origin with the camera.
@@ -2074,6 +2085,10 @@ PAGE = """<!doctype html>
         cam = moved; apply(false);
       }
     }
+    // A RE-PACK THAT MOVED FRAMES IS LOGGED: which lane, why it ran, the frame it kept under him and the one last settled on, and
+    // whether the tab was hidden, so a frame that left his screen can be read from the timing log, not guessed.
+    if (shifted) reportRepack({ lane: live, why: why || "other", anchor: anchorId || null, seen_frame: seenFrame,
+                                in_view: frameInView(), moved: shifted, cam_moved: camMoved, hidden: document.hidden });
     // A lane still on the skyline's spots is re-packed into reading order once, the way an automatic
     // re-pack is: at once if he can't see it, else when he next can't (repackLater). The camera stays.
     if (!migrating && outOfReadingOrder(items, spots)) {
@@ -2457,7 +2472,7 @@ PAGE = """<!doctype html>
   // "the latest edit" (JJ: "you were showing me an old frame"). Consumed by one open.
   let openByAgent = false;
   function focusLatestOnOpen() {
-    layout();
+    layout("open");
     const byAgent = openByAgent;
     openByAgent = false;
     const ex = explicitTarget;
@@ -2529,6 +2544,7 @@ PAGE = """<!doctype html>
     if (!portReady()) repackUnseen();    // the canvas just closed: a re-pack that waited can happen now
     if (portReady()) repaintPending();   // the canvas was just shown: draw what arrived while hidden
     if (portReady()) report();           // a hidden canvas reports nothing, so a shown one says so at once
+    if (portReady()) liveResend();       // a live frame told 0x0 while hidden, or the old size, learns the real one
     viewMoved();                         // shown or hidden: what he is looking at just changed
     landIfLeftBlank();                   // the frame it was left on went away while it was closed
     if (lookWhenShown && portReady()) {   // an explicit target wins over "the latest edit" (spec 037)
@@ -2553,7 +2569,7 @@ PAGE = """<!doctype html>
   function relayoutSoon() {
     clearTimeout(_relayoutTimer);
     _relayoutTimer = setTimeout(() => {
-      layout();
+      layout("resize");
       if (holdLook()) return;   // the latest look's card changed size or place: frame it again
       if (pendingFocus) {
         if (Date.now() < pendingFocus.until && liveCardEl(pendingFocus.id)) {
@@ -2766,6 +2782,126 @@ PAGE = """<!doctype html>
     if (!s || !/^[^/\\\\:?#]+$/.test(s)) return null;
     return "/canvas/file/" + encodeURIComponent(lane) + "/" + encodeURIComponent(s);
   }
+  // A FRAME'S SOUND PLAYS ON THE SPEAKER HE PICKED, not on the computer's default. The voice goes where the page's
+  // output drop-down says (the shell's applySink, on its AudioContext), but a <video> or <audio> in a frame is an
+  // element of this document and plays on the system default unless it is told otherwise: he heard nothing from a
+  // frame's videos while his clips came through fine. So every audio and video here, painted now or added later,
+  // follows the pick the shell keeps in localStorage, and follows it again when he changes it (a `storage` event
+  // reaches every other same-origin window). The shell stays the one place a pick is made; this only follows it.
+  // What it cannot reach: a live or animated frame runs in a sandboxed, opaque-origin iframe, so its media stays on
+  // the default. A refusal is never thrown: it goes to the agents as `canvas_view.sound` on every say and watch
+  // (the parent page's report), because a count nobody reads would leave him pressing play on silence:
+  // `speaker_gone` (the picked speaker is unplugged or off), `not_allowed` (the browser wants a gesture first, so his
+  // next tap or key on this page tries again) or `refused`. `cbMediaSink()` reads the same, with counts.
+  const SINK_KEY = "command-bridge.sinkId";
+  // `via`: "shell" (played through the page above, his pick), "sinkid" (this document's own setSinkId: no shell),
+  // "default" (the page refused it: a cross-origin file plays on the system default).
+  const mediaSink = { applied: 0, refused: 0, why: "", via: "" };
+  const SOUND_WORST = ["refused", "not_allowed", "speaker_gone"];   // the order a page's one word is chosen in
+  const plainSink = (v) => (!v || v === "default" ? "" : v);   // "" and "default" are one device, as in the shell
+  let soundSaid = null, retryArmed = false;
+  function sinkPick() {
+    try { return plainSink(localStorage.getItem(SINK_KEY)); } catch (_) { return ""; }
+  }
+  // The browser's names for a refused setSinkId, sent as they are; any other name goes as "Error", so a page can't
+  // park text in what every watch carries.
+  const SINK_ERRORS = ["AbortError", "InvalidStateError", "NotFoundError", "NotAllowedError", "SecurityError",
+                       "NotSupportedError", "TypeError", "CrossOrigin"];
+  let soundErr = null;
+  function soundTrouble() {
+    // ONLY THE LANE HE IS ON: a player in another lane's card is out of sight and plays nothing he could miss,
+    // so it never marks this page's sound refused.
+    const root = live && canvases.has(live) ? canvases.get(live).el : document;
+    let worst = null, err = null;
+    for (const m of root.querySelectorAll("video[data-cbsink], audio[data-cbsink]")) {
+      const t = m.dataset.cbsink;
+      if (SOUND_WORST.includes(t) && (worst === null || SOUND_WORST.indexOf(t) > SOUND_WORST.indexOf(worst))) {
+        worst = t; err = m.dataset.cbsinkerr || null;
+      }
+    }
+    return [worst, err];
+  }
+  function tellSound() {
+    const [now, err] = soundTrouble();
+    if (now === soundSaid && err === soundErr) return;
+    soundSaid = now; soundErr = err;
+    if (window.parent !== window) {
+      try { window.parent.postMessage({ type: "cb-sound", sound: now, error: err }, location.origin); } catch (_) {}
+    }
+  }
+  function retryOnHisNextGesture() {
+    if (retryArmed) return;
+    retryArmed = true;
+    const again = () => {
+      retryArmed = false;
+      removeEventListener("pointerdown", again, true);
+      removeEventListener("keydown", again, true);
+      for (const m of document.querySelectorAll('video[data-cbsink="not_allowed"], audio[data-cbsink="not_allowed"]')) routeMedia(m);
+    };
+    addEventListener("pointerdown", again, true);
+    addEventListener("keydown", again, true);
+  }
+  // THE SHELL PLAYS IT when there is one: this document, two frames below the page and denied the microphone, is
+  // refused a named speaker by the browser, while the shell holds the grant (shell.html makeFrameMedia). Same origin, so
+  // the element itself is handed up. No shell (the canvas opened on its own, an older shell): setSinkId below, as before.
+  function shellRoute() {
+    try { return window.top !== window && typeof window.top.cbRouteFrameMedia === "function" ? window.top.cbRouteFrameMedia : null; }
+    catch (_) { return null; }
+  }
+  function routeMedia(m) {
+    const viaShell = shellRoute();
+    if (viaShell) {
+      const r = viaShell(m) || {};
+      if (r.ok) {
+        mediaSink.via = "shell";
+        if (!r.again) { mediaSink.applied++; mediaSink.why = "routed through the page"; }
+        if (m.dataset.cbsink) { delete m.dataset.cbsink; delete m.dataset.cbsinkerr; tellSound(); }
+        return;
+      }
+      // (refused there, a cross-origin file the shell can't take without silencing it: it plays on the default, said)
+      mediaSink.via = "default";
+      mediaSink.refused++; mediaSink.why = "page refused: " + (r.why || "Error");
+      m.dataset.cbsink = "refused";
+      m.dataset.cbsinkerr = SINK_ERRORS.includes(r.why) ? r.why : "Error";
+      tellSound();
+      return;
+    }
+    mediaSink.via = "sinkid";
+    if (typeof m.setSinkId !== "function") { mediaSink.why = "no setSinkId on this platform"; return; }
+    const want = sinkPick();
+    if (plainSink(m.sinkId) === want) {
+      if (m.dataset.cbsink) { delete m.dataset.cbsink; tellSound(); }
+      return;
+    }
+    m.setSinkId(want).then(() => {
+      mediaSink.applied++; mediaSink.why = "routed";
+      if (m.dataset.cbsink) { delete m.dataset.cbsink; tellSound(); }
+    }, (e) => {
+      const name = e && e.name || "error";
+      mediaSink.refused++; mediaSink.why = name + ": " + (e && e.message || "");
+      m.dataset.cbsink = name === "NotFoundError" ? "speaker_gone" : name === "NotAllowedError" ? "not_allowed" : "refused";
+      m.dataset.cbsinkerr = SINK_ERRORS.includes(name) ? name : "Error";
+      if (m.dataset.cbsink === "not_allowed") retryOnHisNextGesture();
+      tellSound();
+    });
+  }
+  function routeAllMedia(root) {
+    for (const m of root.querySelectorAll("video, audio")) routeMedia(m);
+  }
+  new MutationObserver((records) => {
+    let removed = false;
+    for (const r of records) {
+      if (r.removedNodes.length) removed = true;    // a refused player taken away takes its word with it
+      for (const n of r.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.matches("video, audio")) routeMedia(n); else routeAllMedia(n);
+      }
+    }
+    if (removed && soundSaid !== null) tellSound();
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  addEventListener("storage", (e) => { if (e.key === SINK_KEY || e.key === null) routeAllMedia(document); });
+  routeAllMedia(document);
+  window.cbMediaSink = () => ({ wanted: sinkPick(), sound: soundSaid, error: soundErr, ...mediaSink });
   // A VIDEO OR A SONG WRITTEN AS A PICTURE PLAYS (vela). In a markdown frame `![](clip.mp4)` is the
   // natural way to write it, and marked makes it an <img> of an mp4, which shows nothing: on JJ, "the
   // frame that you focused ... doesn't have any pictures", until magnus rewrote it by hand as a <video>. So an image
@@ -2848,10 +2984,34 @@ PAGE = """<!doctype html>
   function refreshEmbeds(msg, lane) {
     if (!msg || msg.kind !== "image" || typeof msg.content !== "string") return;
     const fresh = new URL(msg.content, location.href);
-    const path = decodeURIComponent(fresh.pathname), v = fresh.searchParams.get("v");
-    if (!v) return;
+    const v = fresh.searchParams.get("v");
+    if (v) pointEmbedsAt(decodeURIComponent(fresh.pathname), v, lane, msg.id);
+  }
+  // A PICTURE OR VIDEO THAT IS NOT A FRAME WAS WRITTEN: a `_` picture was overwritten in place and the html frame drawing it, shown again,
+  // still drew the old pixels, because a `_` image or a video is no frame and no frame event said so. The server's
+  // `file` event names it with its new version, and every element naming it follows, as for an image frame.
+  // Kept per lane, because a page that (re)connects is sent every version before the frames, and a frame placed later
+  // (a redraw, a frame shown again) draws the file by its plain name: each frame takes them as it lands.
+  const fileVersions = new Map();   // lane -> Map(path -> v)
+  function refreshFile(msg) {
+    if (!msg || typeof msg.name !== "string" || typeof msg.v !== "string" || !msg.v) return;
+    const lane = msg.lane || "main";
+    const src = laneSrc(msg.name, lane);
+    if (!src) return;
+    const path = decodeURIComponent(src);
+    if (!fileVersions.has(lane)) fileVersions.set(lane, new Map());
+    fileVersions.get(lane).set(path, msg.v);
+    pointEmbedsAt(path, msg.v, lane, null);
+  }
+  function applyFileVersions(lane, id) {
+    const known = fileVersions.get(lane);
+    if (!known) return;
+    for (const [path, v] of known) pointEmbedsAt(path, v, lane, null, id);
+  }
+  function pointEmbedsAt(path, v, lane, skipId, onlyId) {
+    if (!path || !v) return;
     for (const [id, card] of canvasFor(lane).cards) {
-      if (id === msg.id || !card || !card.el) continue;
+      if (id === skipId || (onlyId != null && id !== onlyId) || !card || !card.el) continue;
       for (const m of card.el.querySelectorAll("img, video, audio, source")) {
         for (const attr of ["src", "data-cbsrc", "poster", "data-cbposter"]) {
           const cur = m.getAttribute(attr);
@@ -3076,7 +3236,7 @@ PAGE = """<!doctype html>
       // Vega does not always resize for new data; the camera measures the card,
       // so a chart that silently outgrew its box would be cropped.
       view.resize();
-      if ((msg.lane || "main") === live) requestAnimationFrame(() => layout());
+      if ((msg.lane || "main") === live) requestAnimationFrame(() => layout("chart"));
     } catch (_) { /* a bad row set must not take the surface down */ }
   }
 
@@ -3345,10 +3505,20 @@ PAGE = """<!doctype html>
     const s = frame._live;
     if (!s || !frame.contentWindow) return;
     const r = view.getBoundingClientRect();
+    const viewport = { width: Math.round(r.width), height: Math.round(r.height) };
+    frame.dataset.viewportSent = viewport.width + "x" + viewport.height;
     try {
-      frame.contentWindow.postMessage({ type: "cb-live-data", data: s.data, version: s.version,
-                                        viewport: { width: Math.round(r.width), height: Math.round(r.height) } }, "*");
+      frame.contentWindow.postMessage({ type: "cb-live-data", data: s.data, version: s.version, viewport }, "*");
     } catch (_) {}
+  }
+  // A frame that loaded while the canvas was hidden was told a 0x0 viewport, and a frame told one size keeps sizing
+  // itself to it: when the canvas opens or its viewport changes, each live frame told another size hears the real one.
+  function liveResend() {
+    const r = view.getBoundingClientRect();
+    const now = Math.round(r.width) + "x" + Math.round(r.height);
+    for (const frame of document.querySelectorAll("iframe.live")) {
+      if (frame._live && frame.dataset.viewportSent !== now) liveSend(frame);
+    }
   }
   // Pure, so the test runs it: what a message from a frame means, or null.
   // `focus`: {active: document.activeElement, now: performance.now(), has: document.hasFocus()}, for the step keys.
@@ -3764,7 +3934,7 @@ PAGE = """<!doctype html>
     if (lane === live) {
       title.textContent = msg.title || id;
       paintEmpty();   // not left to layout: a closed canvas's iframe runs no animation frame
-      requestAnimationFrame(() => layout());
+      requestAnimationFrame(() => layout("frame"));
     }
     // A DIAGRAM IS NOT DRAWN WHILE IT CANNOT BE SEEN (JJ: "after opening the canvas … the
     // mermaid inside the markdown frame is not rendering"). mermaid lays text out with real
@@ -3815,7 +3985,7 @@ PAGE = """<!doctype html>
       // error was returned by paint() and then dropped here (2026-10-06).
       reportRendered(lane, id, renderError, lacking.length > 0, msg.kind === "anim" ? c.body._anim : null);
     }
-    if (lane === live) requestAnimationFrame(() => layout());
+    if (lane === live) requestAnimationFrame(() => layout("drawn"));
     paintLanes();
   }
 
@@ -3868,7 +4038,7 @@ PAGE = """<!doctype html>
     rowsWaiting.delete(chartKey(lane || live, id));
     const i = canvas.order.indexOf(id);
     if (i >= 0) canvas.order.splice(i, 1);
-    if (name === live) layout();
+    if (name === live) layout("remove");
     // THE FRAME HE WAS LOOKING AT WENT AWAY (deleted, or the 24-hour filter): the view it left is empty, with
     // other frames on the lane (the verifier, s6-expired.png), and nothing would ever move it. So it lands on
     // what is left, when that was the frame the camera was brought to, or it was on screen and nothing else now
@@ -3915,7 +4085,7 @@ PAGE = """<!doctype html>
     if (name === live) {
       cam = { x: 0, y: 0, k: 1 };
       apply(true);
-      layout();
+      layout("clear");
       title.textContent = "waiting for the agent…";
     }
     paintLanes();
@@ -4471,6 +4641,11 @@ PAGE = """<!doctype html>
       const mine = ctrl = new AbortController();
       openedAt = lastByteAt = performance.now();
       let url = withSession("/events");
+      // ITS PAGE'S VIEW, so the page's answer to a camera move clears this stream too (canvas.silent_streams): the
+      // shell's own stream carries it, and without it here every live page showed as silent. The view alone, never
+      // the load: the server counts a view's streams by view and load to tell when a page has gone.
+      const pv = typeof pageView === "function" ? pageView() : null;   // (the stream's code also runs alone in tests)
+      if (pv) url += (url.indexOf("?") < 0 ? "?" : "&") + "view=" + encodeURIComponent(pv);
       if (reconnectWhy) url += (url.indexOf("?") < 0 ? "?" : "&") + "reconnect=" + reconnectWhy
                                + "&down_ms=" + Math.round(performance.now() - downSince);
       try {
@@ -4690,11 +4865,15 @@ PAGE = """<!doctype html>
     }
     await place(msg);
     refreshEmbeds(msg, lane);
+    applyFileVersions(lane, msg.id);
     // AN EDIT NEVER MOVES THE CAMERA (JJ: "remove the feature … that makes the
     // camera move whenever there are edits on a frame. I think the way to move the camera is through
     // pointing"). Spec 022 flew here on every edit, and a lone frame was re-fitted on every save; now
     // only `point --look`, `say --show` and a click on a frame link move it. A lane he has never
     // framed still lands on its frames once they size (relayoutSoon's untouched-camera rule).
+  });
+  es.addEventListener("file", e => {
+    try { refreshFile(JSON.parse(e.data)); } catch (_) {}
   });
   es.addEventListener("relayout", e => onRelayout(JSON.parse(e.data)));
   es.addEventListener("sync", e => {
@@ -4752,7 +4931,7 @@ PAGE = """<!doctype html>
   es.addEventListener("hidden", e => {            // how many this lane holds back: see `layout`
     const m = JSON.parse(e.data);
     canvasFor(m.lane).hidden = m.count;
-    if (m.lane === live) layout();
+    if (m.lane === live) layout("hidden");
   });
   es.addEventListener("clear", e => clearAll(JSON.parse(e.data).lane));
   es.addEventListener("raise", e => {

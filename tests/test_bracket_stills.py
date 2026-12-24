@@ -30,7 +30,8 @@ def test_a_port_another_listener_holds_is_refused_not_shared():
 
 def test_the_canvas_route_answers_an_empty_page_and_any_other_missing_path_is_recorded():
     """The mock page's canvas pane loads /canvas from the voice server; a static rig answers it, so no 404 panel is
-    drawn into a still. Any other missing path is recorded and fails the run."""
+    drawn into a still, and the page is transparent with a color-scheme, or a dark still gets a white panel. The
+    server feeds the mock draws nothing from stay 404 uncounted; any other missing path is recorded and fails the run."""
     import urllib.error
     import urllib.request
     bs.MISSING.clear()
@@ -38,10 +39,13 @@ def test_the_canvas_route_answers_an_empty_page_and_any_other_missing_path_is_re
     try:
         port = srv.server_address[1]
         r = urllib.request.urlopen(f"http://127.0.0.1:{port}/canvas?embed=1&session=main", timeout=10)
-        assert r.status == 200 and b"canvas" in r.read()
+        body = r.read()
+        assert r.status == 200 and b"canvas" in body
+        assert b'name="color-scheme"' in body and b"background:transparent" in body
         assert urllib.request.urlopen(f"http://127.0.0.1:{port}/index.html", timeout=10).status == 200
-        with pytest.raises(urllib.error.HTTPError):
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/nope.js", timeout=10)
+        for path in ("/events?session=main", "/history?mock=brackets", "/nope.js"):
+            with pytest.raises(urllib.error.HTTPError):
+                urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=10)
         assert bs.MISSING == ["/nope.js"]
     finally:
         srv.shutdown()

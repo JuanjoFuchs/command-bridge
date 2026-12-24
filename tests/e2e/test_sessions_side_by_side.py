@@ -121,7 +121,7 @@ def test_sessions_side_by_side_through_the_cli(bridge, page):
     turn = _speak_into(page, bridge, "hey claude this is the demo", "tinkerers")
     assert turn["text"] == "hey claude this is the demo"
     assert [t["text"] for t in _turns(bridge, MAIN)] == []
-    main_watch = _cli(bridge, "watch", "--since", "-1", "--reply")
+    main_watch = _cli(bridge, "watch", "--json", "--since", "-1", "--reply")
     assert main_watch["turns"] == [] and main_watch["session"] == MAIN, main_watch
 
     # AC3 — a main agent speaks with no flag while he is in tinkerers: held, hand up on main,
@@ -145,9 +145,9 @@ def test_sessions_side_by_side_through_the_cli(bridge, page):
     main_since = _cli(bridge, "status")["last_turn_id"]
     tink_since = _cli(bridge, "status", "--session", "tinkerers")["last_turn_id"]
     third_since = _cli(bridge, "status", "--session", "third")["last_turn_id"]
-    w_main = _cli_bg(bridge, "watch", "--since", str(main_since))
-    w_tink = _cli_bg(bridge, "watch", "--session", "tinkerers", "--since", str(tink_since))
-    w_third = _cli_bg(bridge, "watch", "--session", "third", "--since", str(third_since))
+    w_main = _cli_bg(bridge, "watch", "--json", "--since", str(main_since))
+    w_tink = _cli_bg(bridge, "watch", "--json", "--session", "tinkerers", "--since", str(tink_since))
+    w_third = _cli_bg(bridge, "watch", "--json", "--session", "third", "--since", str(third_since))
     for s in (MAIN, "tinkerers", "third"):
         _watching(bridge, s)
 

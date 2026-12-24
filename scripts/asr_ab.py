@@ -5,6 +5,24 @@
                                      [--ref FILE] [--out-dir DIR] [--limit N]
     python scripts/asr_ab.py score --ref FILE HYP.jsonl [HYP.jsonl ...]
     python scripts/asr_ab.py ref --set DIR [--out FILE] [--device cuda]       reference transcripts, Whisper turbo
+    python scripts/asr_ab.py versus --set <sessions>/<session>.turn-audio [--base parakeet-int8]
+                                    [--new parakeet-v3-int8] [--provider cpu] [--since-turn ID] [--limit N]
+    python scripts/asr_ab.py replay --set <sessions>/<session>.turn-audio --turns ID,ID [--lead-s 0.5] [--beam]
+                                    [--prec fp32] [--provider cpu] [--out FILE]
+
+REPLAY, WHY A WORD WAS MISHEARD: the named kept turns decoded as they were kept, with a longer run of silence in front
+(`lead`, to --lead-s), and with --beam the server's biased beam search on the live hotword list; one row per turn in
+`<session>.asr-ab/replay.jsonl`. Built for the short commands whose first sound is misread right after silence.
+
+VERSUS, v2 AGAINST v3 ON HIS KEPT TURNS: both builds decode the same kept turn audio, one model loaded at a time, and
+each turn gets one line in `<sessions>/parakeet-v3-shadow.jsonl`, beside the Cohere shadow log: both texts, what the
+server heard live, Cohere's text when it had the turn, the word changes from base to new, which of them change meaning
+(not a filler or a second spelling of one word), and a Spanish score for each side, since v2 is English only and v3
+covers Spanish. A rerun adds only turns not yet in the file, and `--limit` picks the turns before any audio is read.
+Both builds run at int8 on the CPU: v3 ships only as int8, the GPU holds the live voice, and equal precision keeps the
+difference about the model. The live server runs v2 at fp32 on the GPU with hotwords, so THE LIVE TEXT IS THE
+YARDSTICK: the summary gives each build's change against what he actually saw, then the model-to-model change, turns
+whose meaning changed, turns that look Spanish (with the heuristic's limits), and decode latency for each build.
 
 HIS EVERYDAY TURNS: `--set <sessions>/<session>.turn-audio` reads the kept turn WAVs in place (each a regular clip by
 turn id). Its references and results default to `<sessions>/<session>.asr-ab/`, and the tool refuses any output path
@@ -199,8 +217,8 @@ def build_ref(audio: dict, out: str, decode: Decode) -> dict[str, int]:
     return {"written": wrote, "skipped": len(done & set(audio))}
 
 
-def run(manifest: dict, audio: dict, decode: Decode) -> dict[str, dict]:
-    """Decode every clip after one unscored warm-up; {id: {text, latency_s, dur}}."""
+def run(manifest: dict, audio: dict, decode: Decode, keep: Callable[[str, dict], Any] | None = None) -> dict[str, dict]:
+    """Decode every clip after one unscored warm-up; {id: {text, latency_s, dur}}. `keep` is handed each as it lands."""
     if not audio:
         return {}
     decode(next(iter(audio.values())))
@@ -210,6 +228,8 @@ def run(manifest: dict, audio: dict, decode: Decode) -> dict[str, dict]:
         text = decode(x)
         out[i] = {"text": " ".join((text or "").split()), "latency_s": round(time.perf_counter() - t0, 4),
                   "dur": manifest[i].get("dur")}
+        if keep:
+            keep(i, out[i])
     return out
 
 
@@ -217,33 +237,341 @@ def models_dir() -> str:
     return os.environ.get("COMMAND_BRIDGE_MODELS_DIR") or os.path.join(LIVE, "models")
 
 
-def parakeet(prec: str, provider: str) -> Decode:
-    """parakeet-tdt-0.6b-v2 at a precision, loaded as command_bridge.asr loads it."""
+SHERPA_RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models"
+"""Where sherpa-onnx publishes its converted models, each as `<model dir name>.tar.bz2`."""
+
+
+def parakeet_dir_name(prec: str, version: str = "v2") -> str:
+    return f"sherpa-onnx-nemo-parakeet-tdt-0.6b-{version}-{prec}"
+
+
+def parakeet(prec: str, provider: str, version: str = "v2", hotwords: str | None = None) -> Decode:
+    """parakeet-tdt-0.6b at a version and a precision, loaded as command_bridge.asr loads it.
+
+    v2 is the English-only model the server runs; v3 is the same architecture trained on 25 European languages,
+    Spanish among them, and takes the same sherpa-onnx loader, greedy, with no language hint. With `hotwords` (the
+    newline-joined phrases, as config.hotword_phrases gives them) it is the server's BIASED build instead:
+    modified_beam_search with the model's bpe.vocab, the phrases on each stream at config.hotwords_score(), which is
+    what the server runs when greedy is not forced."""
     import sherpa_onnx
     if provider == "cuda":
         for b in glob.glob(os.path.join(sys.prefix, "Lib", "site-packages", "nvidia", "*", "bin")):
             os.add_dll_directory(b)
             os.environ["PATH"] = b + os.pathsep + os.environ["PATH"]
-    d = os.path.join(models_dir(), f"sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-{prec}")
+    name = parakeet_dir_name(prec, version)
+    d = os.path.join(models_dir(), name)
     enc, dec, join = (os.path.join(d, f"{k}.{prec}.onnx") for k in ("encoder", "decoder", "joiner"))
     tokens = os.path.join(d, "tokens.txt")
     missing = [p for p in (enc, dec, join, tokens) if not os.path.exists(p)]
     if missing:
-        raise SystemExit(f"parakeet-{prec}: missing {missing[0]} (not downloaded)")
-    rec = sherpa_onnx.OfflineRecognizer.from_transducer(encoder=enc, decoder=dec, joiner=join, tokens=tokens,
-                                                        num_threads=THREADS, model_type="nemo_transducer",
-                                                        provider=provider)
+        raise SystemExit(f"parakeet-{version}-{prec}: missing {missing[0]} (not downloaded; "
+                         f"{SHERPA_RELEASES}/{name}.tar.bz2 unpacked into {models_dir()})")
+    if hotwords is not None:
+        from command_bridge import config as cb_config
+        bpe = os.path.join(d, "bpe.vocab")
+        if not os.path.exists(bpe):
+            raise SystemExit(f"parakeet-{version}-{prec}: no bpe.vocab in {d}, so no hotword biasing")
+        rec = sherpa_onnx.OfflineRecognizer.from_transducer(
+            encoder=enc, decoder=dec, joiner=join, tokens=tokens, num_threads=THREADS, model_type="nemo_transducer",
+            decoding_method="modified_beam_search", hotwords_score=cb_config.hotwords_score(),
+            modeling_unit="bpe", bpe_vocab=bpe, provider=provider)
+    else:
+        rec = sherpa_onnx.OfflineRecognizer.from_transducer(encoder=enc, decoder=dec, joiner=join, tokens=tokens,
+                                                            num_threads=THREADS, model_type="nemo_transducer",
+                                                            provider=provider)
 
     def decode(x) -> str:
-        s = rec.create_stream()
+        s = rec.create_stream(hotwords) if hotwords else rec.create_stream()
         s.accept_waveform(SR, x)
         rec.decode_stream(s)
         return s.result.text
     return decode
 
 
+COHERE_MODELS = {"nano": "CohereLabs/cohere-transcribe-2.0-nano", "2b": "CohereLabs/cohere-transcribe-2.0"}
+COHERE_LANGUAGES = ("en", "es", "zh", "auto")
+
+
+def cohere(size: str, provider: str, language: str) -> Decode:
+    """Cohere Transcribe 2 (Nano, 450M; or the 2B) loaded as the second pass's worker loads it (transformers, from the
+    local cache only), float32 on the CPU or bfloat16 on CUDA, greedy. `language` is one of its codes, or `auto`: the
+    model detects it per clip, which its card says matches a set language from 4 s up and helps on mixed speech.
+    Needs a Python with torch and transformers (config.second_pass_python())."""
+    os.environ["HF_HUB_OFFLINE"] = "1"                 # local only: never fetch a model for his audio
+    import torch  # type: ignore[import-not-found]
+    from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor  # type: ignore[import-not-found]
+    torch.set_num_threads(THREADS)
+    device = "cuda" if provider == "cuda" else "cpu"
+    proc = AutoProcessor.from_pretrained(COHERE_MODELS[size])
+    model = AutoModelForSpeechSeq2Seq.from_pretrained(
+        COHERE_MODELS[size], dtype=torch.bfloat16 if device == "cuda" else torch.float32).to(device).eval()
+    lang = None if language == "auto" else language
+
+    def decode(x) -> str:
+        inputs = proc.apply_transcription_request(x, language=lang).to(device, dtype=model.dtype)
+        with torch.inference_mode():
+            out = model.generate(**inputs)
+        return proc.decode(out, skip_special_tokens=True, audio_chunk_index=inputs.get("audio_chunk_index"))[0]
+    return decode
+
+
 ENGINES: dict[str, Callable[[str], Decode]] = {
     f"parakeet-{p}": (lambda prov, p=p: parakeet(p, prov)) for p in ("fp32", "fp16", "int8")}
+ENGINES["parakeet-v3-int8"] = lambda prov: parakeet("int8", prov, "v3")
+for _size in COHERE_MODELS:
+    for _lang in COHERE_LANGUAGES:
+        ENGINES[f"cohere-{_size}-{_lang}"] = lambda prov, s=_size, la=_lang: cohere(s, prov, la)
+
+
+# ---- versus: one build against another on his kept turns, with no reference --------------------------------------
+#
+# The question this answers is not "which is closer to the truth" (that is `compare`, against Whisper turbo) but
+# "what would change if the server ran the new build": every word the new build hears differently from the one he
+# talks to today, whether the change touches meaning or only fillers and spelling, and whether a turn looks Spanish,
+# which v2 cannot transcribe at all. A second pass over the same kept audio, beside the Cohere shadow log.
+
+FILLERS = frozenset({"um", "uh", "er", "erm", "ah", "eh", "hmm", "mm", "mhm", "uhm", "huh"})
+SAME_WORD = {"okay": "ok", "alright": "allright", "yep": "yeah", "gonna": "goingto", "wanna": "wantto"}
+"""Spellings of one word a recognizer is free to pick between. A change only between these is not a meaning change.
+Applied after the words on each side of a change are joined, so "all right" and "alright" also compare equal."""
+
+
+def word_changes(base: str, new: str, norm: Callable[[str], str]) -> list[dict[str, str]]:
+    """Every run of words the two builds heard differently, as {op, base, new}; runs both heard alike are left out."""
+    import difflib
+    a, b = norm(base or "").split(), norm(new or "").split()
+    return [{"op": op, "base": " ".join(a[i1:i2]), "new": " ".join(b[j1:j2])}
+            for op, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
+            if op != "equal"]
+
+
+def _canon(words: str) -> str:
+    kept = [w for w in words.replace("-", " ").replace("'", "").split() if w not in FILLERS]
+    joined = "".join(kept)
+    return SAME_WORD.get(joined, joined)
+
+
+def meaning_changes(changes: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The changes that are more than a filler added or dropped, or a second spelling of the same word."""
+    return [c for c in changes if _canon(c["base"]) != _canon(c["new"])]
+
+
+SPANISH_WORDS = frozenset({
+    "de", "la", "que", "el", "en", "y", "los", "se", "del", "las", "un", "por", "con", "una", "su", "para", "es",
+    "al", "lo", "como", "pero", "sus", "le", "ya", "porque", "muy", "sobre", "hay", "donde", "quiero", "puedo",
+    "hablar", "estoy", "eso", "esto", "bueno", "gracias", "si", "sí", "más", "también", "qué", "cómo", "está",
+    "español", "ahora", "vamos", "tengo", "puedes", "hacer", "necesito", "entonces", "pues", "oye", "mira",
+})
+"""Common Spanish words that are not also common English ones ("no", "me", "a" and "o" are left out on purpose)."""
+SPANISH_LETTERS = re.compile(r"[áéíóúñ¿¡]")
+
+
+def spanish_score(text: str) -> float:
+    """The share of a transcript's words that are common Spanish words, 0.0 to 1.0. Raw text, not normalized:
+    Whisper's English normalizer strips the accents this also looks for."""
+    words = re.findall(r"[\wáéíóúñü]+", (text or "").lower())
+    return round(sum(w in SPANISH_WORDS for w in words) / len(words), 3) if words else 0.0
+
+
+def looks_spanish(text: str) -> bool:
+    """A turn reads as Spanish when a third of its words (and at least three) are, or it carries a Spanish letter."""
+    words = re.findall(r"[\wáéíóúñü]+", (text or "").lower())
+    return bool(SPANISH_LETTERS.search(text or "")) or (len(words) >= 3 and spanish_score(text) >= 1 / 3)
+
+
+def read_jsonl_by(path: str | None, key: str) -> dict:
+    """{row[key]: row} for every line of a JSONL file that has `key`; {} when the file is absent."""
+    out: dict = {}
+    if not path or not os.path.exists(path):
+        return out
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if key in r:
+                out[r[key]] = r
+    return out
+
+
+def versus_row(turn: int, base: dict, new: dict, live: dict | None, cohere: dict | None,
+               norm: Callable[[str], str]) -> dict[str, Any]:
+    """PURE. One turn's line: both builds' text, what the server heard live, Cohere's text when it had the turn,
+    the word changes from base to new, which of them change meaning, and how Spanish each side reads."""
+    changes = word_changes(base["text"], new["text"], norm)
+    ref_words = len(norm(base["text"] or "").split())
+    live_text = (live or {}).get("text")
+    live_words = norm(live_text).split() if live_text is not None else None
+    return {
+        "turn": turn, "wall": (live or {}).get("wall"), "dur": base.get("dur"),
+        "live": live_text, "base": base["text"], "new": new["text"],
+        "cohere": (cohere or {}).get("cohere"),
+        "changes": changes, "meaning_changes": meaning_changes(changes),
+        "edits_vs_base": edits(norm(base["text"] or "").split(), norm(new["text"] or "").split()),
+        "base_words": ref_words,
+        # Against what the server actually heard: the live build is fp32 on the GPU with hotwords, so the int8
+        # replay of v2 is not the same text, and only the live text is what he saw.
+        "live_words": len(live_words) if live_words is not None else None,
+        "base_edits_vs_live": edits(live_words, norm(base["text"] or "").split()) if live_words is not None else None,
+        "new_edits_vs_live": edits(live_words, norm(new["text"] or "").split()) if live_words is not None else None,
+        "spanish": {"base": spanish_score(base["text"]), "new": spanish_score(new["text"]),
+                    "likely": looks_spanish(new["text"])},
+        "base_latency_s": base.get("latency_s"), "new_latency_s": new.get("latency_s"),
+    }
+
+
+YARDSTICK = ("Both builds run at int8 on the CPU, because v3 ships only as int8 and the GPU holds the live voice; "
+             "that keeps the comparison about the model, not the precision. The live server runs v2 at fp32 on the "
+             "GPU with hotwords, so its text differs from the int8 replay: judge v3 by new_change_vs_live_pct "
+             "against base_change_vs_live_pct, and change_vs_base_pct only as the model-to-model difference.")
+SPANISH_LIMIT = ("Spanish is guessed from common Spanish words and Spanish letters in v3's text, a first pass: it "
+                 "misses a short Spanish turn (under three words, no accent) and a turn mixing languages, and it says "
+                 "nothing about whether v3 transcribed the Spanish correctly. Listen to the listed turns to know.")
+
+
+def versus_summary(rows: list[dict[str, Any]], base_name: str, new_name: str) -> dict[str, Any]:
+    """PURE. Corpus-level: how far the new build moves from the base (edits over base words), how many turns change
+    meaning, which turns look Spanish, and both builds' decode latency."""
+    edits_n = sum(r["edits_vs_base"] for r in rows)
+    words_n = sum(r["base_words"] for r in rows)
+    lat = {k: [r[f"{k}_latency_s"] for r in rows if r.get(f"{k}_latency_s") is not None] for k in ("base", "new")}
+    meaning = [r for r in rows if r["meaning_changes"]]
+    with_live = [r for r in rows if r.get("live_words")]
+    live_n = sum(r["live_words"] for r in with_live)
+    return {
+        "base": base_name, "new": new_name, "turns": len(rows),
+        "yardstick": YARDSTICK,
+        "base_change_vs_live_pct": round(100 * sum(r["base_edits_vs_live"] for r in with_live) / live_n, 2)
+        if live_n else None,
+        "new_change_vs_live_pct": round(100 * sum(r["new_edits_vs_live"] for r in with_live) / live_n, 2)
+        if live_n else None,
+        "live_words": live_n, "turns_with_live_text": len(with_live),
+        "change_vs_base_pct": round(100 * edits_n / words_n, 2) if words_n else None, "base_words": words_n,
+        "turns_changed": sum(1 for r in rows if r["changes"]),
+        "turns_meaning_changed": len(meaning),
+        "meaning_changed_turns": [r["turn"] for r in meaning][:50],
+        "spanish_turns": [r["turn"] for r in rows if r["spanish"]["likely"]],
+        "spanish_limit": SPANISH_LIMIT,
+        **{f"{k}_latency_ms_p50": round((pct(v, .5) or 0) * 1000) if v else None for k, v in lat.items()},
+        **{f"{k}_latency_ms_p90": round((pct(v, .9) or 0) * 1000) if v else None for k, v in lat.items()},
+    }
+
+
+def heard_by(engine: str, provider: str, folder: str, manifest: dict, audio: dict,
+             load: Callable[[str], Decode], said: dict[str, str]) -> dict[str, dict]:
+    """What one build hears in each clip: what an earlier run saved in `folder`, then the rest, saved as it lands with
+    when he said it (`said`), by which the server expires it. The model is loaded only when a clip is left to hear."""
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"versus.{engine}.{provider}.jsonl")
+    had = {i: r for i, r in read_jsonl_by(path, "id").items() if i in audio}
+    left = {i: x for i, x in audio.items() if i not in had}
+    if left:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\n")                  # ends a line a stopped run cut short, or the next would be lost in it
+
+            def keep(i: str, row: dict) -> None:
+                f.write(json.dumps({"id": i, "wall": said[i], **row}, ensure_ascii=False) + "\n")
+                f.flush()
+            had.update(run(manifest, left, load(provider), keep))
+    return had
+
+
+def versus(set_dir: str, base_name: str, new_name: str, out_path: str, provider: str, since_turn: int, limit: int,
+           log_path: str | None, cohere_path: str | None,
+           make: dict[str, Callable[[str], Decode]] | None = None) -> dict[str, Any]:
+    """Both builds over the same kept turns, one loaded at a time, one line per turn appended to `out_path`.
+
+    Turns already in `out_path` are skipped, so a later run adds only new turns; and each build's text is saved clip by
+    clip (`heard_by`), so a run stopped anywhere loses the one clip it was on. Nothing is
+    written outside the session folder that holds the audio (check_inside), and nothing is sent anywhere."""
+    make = make or ENGINES
+    for e in (base_name, new_name):
+        if e not in make:
+            raise SystemExit(f"unknown engine {e}: one of {', '.join(make)}")
+    check_inside(set_dir, out_path)
+    done = read_jsonl_by(out_path, "turn")
+    # Pick the turns by file name first and read only those: a smoke run of 5 must not load all of his kept audio.
+    ids = sorted((f[:-4] for f in os.listdir(set_dir) if f.endswith(".wav") and f[:-4].isdigit()), key=int)
+    ids = [i for i in ids if int(i) > since_turn and int(i) not in done]
+    ids = ids[:limit] if limit else ids
+    audio = {i: read_wav(os.path.join(set_dir, f"{i}.wav")) for i in ids}
+    manifest = {i: {"id": i, "set": "regular", "dur": round(x.size / SR, 2)} for i, x in audio.items()}
+    said = {i: time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(os.path.getmtime(os.path.join(set_dir, f"{i}.wav"))))
+            for i in ids}
+    norm, norm_name = normalizer()
+    heard = {}
+    for e in (base_name, new_name):        # one model in memory at a time
+        heard[e] = heard_by(e, provider, work_dir(set_dir), manifest, audio, make[e], said)
+    live, cohere = read_jsonl_by(log_path, "id"), read_jsonl_by(cohere_path, "turn")
+    rows = [versus_row(int(i), heard[base_name][i], heard[new_name][i], live.get(int(i)), cohere.get(int(i)), norm)
+            for i in ids]
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with open(out_path, "a", encoding="utf-8") as f:
+        for i, r in zip(ids, rows, strict=True):
+            r["wall"] = r["wall"] or said[i]           # a turn the log no longer has: when its audio was kept
+            f.write(json.dumps({"base_engine": base_name, "new_engine": new_name, "provider": provider, **r},
+                               ensure_ascii=False) + "\n")
+    every = rows + [r for r in done.values() if r.get("base_engine") == base_name and r.get("new_engine") == new_name]
+    return {"out": out_path, "normalizer": norm_name, "new_this_run": len(rows), "skipped_done": len(done),
+            **versus_summary(every, base_name, new_name)}
+
+
+# ---- replay: chosen kept turns, decoded several ways, to find why a word was misheard ------------------------------
+#
+# A short command is often misheard at its first sound, right after silence, and
+# has to be said again. The kept audio holds that sound (it starts in near-silence), so the question is the decode. Each chosen
+# turn is decoded as it was kept, with a longer run of silence in front, and with the server's biased beam search, so
+# the fix is picked from numbers on his own turns. Nothing is written outside the session folder.
+
+PREROLL_S = 0.2
+"""The silence the server already keeps before detected speech (asr.UtteranceBuffer.preroll_samples)."""
+
+
+def lead_in(x, lead_s: float):
+    """`x` with silence added in front so its lead-in comes to `lead_s` (the kept audio already carries PREROLL_S).
+    A lead at or under PREROLL_S returns `x` unchanged."""
+    import numpy as np
+    extra = int(round(max(0.0, lead_s - PREROLL_S) * SR))
+    return x if extra <= 0 else np.concatenate([np.zeros(extra, dtype=np.float32), x])
+
+
+def replay_rows(turns: list[str], audio: dict, variants: dict[str, Callable[[Any], str]]) -> list[dict[str, Any]]:
+    """One row per turn: its text under each variant ({variant: text}), in the order the turns were named.
+    A turn with no kept audio is named in the row as missing, never skipped silently."""
+    rows = []
+    for t in turns:
+        if t not in audio:
+            rows.append({"turn": t, "missing": True})
+            continue
+        rows.append({"turn": t, **{name: " ".join((dec(audio[t]) or "").split()) for name, dec in variants.items()}})
+    return rows
+
+
+def replay(set_dir: str, turns: list[str], lead_s: float, prec: str, provider: str, out_path: str,
+           with_beam: bool) -> dict[str, Any]:
+    """Decode the named kept turns: `as_is`, `lead` (lead-in to `lead_s`), and with `with_beam` `beam` (the
+    server's biased build on the live hotword list). One model loaded per build, the turns read in place."""
+    check_inside(set_dir, out_path)
+    audio = {}
+    for t in turns:
+        p = os.path.join(set_dir, f"{t}.wav")
+        if os.path.exists(p):
+            audio[t] = read_wav(p)
+    greedy = parakeet(prec, provider)
+    variants: dict[str, Callable[[Any], str]] = {"as_is": greedy, "lead": lambda x: greedy(lead_in(x, lead_s))}
+    rows = replay_rows(turns, audio, variants)
+    if with_beam:
+        from command_bridge import config as cb_config
+        beam = parakeet(prec, provider, hotwords=cb_config.hotword_phrases())
+        by = {r["turn"]: r for r in replay_rows(turns, audio, {"beam": beam})}
+        rows = [{**r, **({"beam": by[r["turn"]]["beam"]} if "beam" in by.get(r["turn"], {}) else {})} for r in rows]
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    return {"out": out_path, "turns": len(turns), "missing": sum(1 for r in rows if r.get("missing")),
+            "lead_s": lead_s, "engine": f"parakeet-{prec}", "provider": provider, "rows": rows}
 
 
 def gpu_used_mib() -> int | None:
@@ -307,14 +635,48 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--ref", required=True)
     s.add_argument("--set", default=DEFAULT_SET)
     s.add_argument("hyps", nargs="+")
+    v = sub.add_parser("versus", help="one build against another on his kept turns: what would change, turn by turn")
+    v.add_argument("--set", required=True, help="<sessions>/<session>.turn-audio, read in place")
+    v.add_argument("--base", default="parakeet-int8",
+                   help="v2 at int8, so precision matches v3; the live server runs fp32, so the summary also scores "
+                        "both builds against the live text, which is the real yardstick")
+    v.add_argument("--new", default="parakeet-v3-int8")
+    v.add_argument("--provider", default="cpu", choices=("cpu", "cuda"),
+                   help="cpu by default: the GPU holds the live voice")
+    v.add_argument("--since-turn", type=int, default=0, help="only turns with a higher id")
+    v.add_argument("--limit", type=int, default=0, help="at most N new turns this run (a smoke run)")
+    rp = sub.add_parser("replay", help="named kept turns decoded as kept, with a longer lead-in, and biased beam")
+    rp.add_argument("--set", required=True, help="<sessions>/<session>.turn-audio, read in place")
+    rp.add_argument("--turns", required=True, help="comma-separated turn ids")
+    rp.add_argument("--lead-s", type=float, default=0.5, help="the lead-in the `lead` variant brings each turn to")
+    rp.add_argument("--prec", default="fp32", choices=("fp32", "fp16", "int8"),
+                    help="fp32: the weights the server runs (on the CPU here, so the live GPU is left alone)")
+    rp.add_argument("--provider", default="cpu", choices=("cpu", "cuda"))
+    rp.add_argument("--beam", action="store_true", help="also the server's biased beam search on the live hotwords")
+    rp.add_argument("--out", default=None, help="default <session>.asr-ab/replay.jsonl, never outside the session")
     args = ap.parse_args(argv)
     turns = is_turn_audio(args.set)
+    if args.cmd == "replay":
+        if not turns:
+            raise SystemExit("replay reads his kept turns: --set must be <sessions>/<session>.turn-audio")
+        out = replay(args.set, [t.strip() for t in args.turns.split(",") if t.strip()], args.lead_s, args.prec,
+                     args.provider, args.out or os.path.join(work_dir(args.set), "replay.jsonl"), args.beam)
+        print(json.dumps(out, indent=1, ensure_ascii=False))
+        return 0
     default_ref = os.path.join(work_dir(args.set) if turns else args.set, "ref_turbo.jsonl")
     if args.cmd == "ref":
         out_path = args.out or default_ref
         check_inside(args.set, out_path)
         _, audio = load_set(args.set)
         out = {"ref": out_path, **build_ref(audio, out_path, whisper(args.model, args.device))}
+    elif args.cmd == "versus":
+        if not turns:
+            raise SystemExit("versus reads his kept turns: --set must be <sessions>/<session>.turn-audio")
+        sessions = os.path.dirname(os.path.normpath(args.set))
+        session = os.path.basename(os.path.normpath(args.set))[: -len(".turn-audio")]
+        out = versus(args.set, args.base, args.new, os.path.join(sessions, "parakeet-v3-shadow.jsonl"),
+                     args.provider, args.since_turn, args.limit, os.path.join(sessions, f"{session}.jsonl"),
+                     os.path.join(sessions, "cohere-shadow.jsonl"))
     elif args.cmd == "compare":
         out_dir = args.out_dir or (work_dir(args.set) if turns else None)
         out = compare([e.strip() for e in args.engines.split(",") if e.strip()], args.set,

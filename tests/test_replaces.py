@@ -175,8 +175,8 @@ def test_the_hurried_path_drops_too(state):
     async def scenario():
         resp = await server.handle_say(_Req(state, {"text": "new", "lane": "kepler", "async": True,
                                                     "replaces": a["id"]}))
-        for _ in range(50):
-            await asyncio.sleep(0)
+        for _ in range(1000):
+            await asyncio.sleep(0.005)   # real time: it renders on another thread
             if "new" in held_texts(state, "kepler"):
                 break
         return json.loads(resp.body.decode("utf-8"))

@@ -35,7 +35,7 @@ import types
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..config import CANVAS_POINT_FILE_WAIT_S, CANVAS_READABLE_PX, canvas_frame_max_age_s
 from . import folder as canvas_folder
@@ -90,7 +90,7 @@ class CanvasState:
         # lane -> page view id -> {frames, viewport, at}: each page's own last reading. `geometry` is whichever
         # open canvas reported last, which is right for pinning the layout and wrong for judging a frame: his
         # portrait phone and his laptop measure the same frame differently, and the say gate must not turn on
-        # which screen spoke last. The gate judges from the pages showing the lane (`strictest_reading`).
+        # which screen spoke last. The gate judges from the pages server.pages_showing names (`strictest_reading`).
         self.readings: dict[str, dict[str, dict]] = {}
         # lane -> when the page's last /placed (what `geometry` holds) arrived. A reading counts for a frame only if
         # it arrived after the frame's last write (`current_reading`), the same test each page's own reading takes
@@ -121,6 +121,10 @@ class CanvasState:
         # a replay only when it is newer than the last look it landed or his own hand since, so a reconnect never
         # re-runs a move he panned away from (2026-10-22). In-memory like `point`.
         self.last_look: dict[str, tuple[str, dict]] = {}
+        # (lane, sidecar name) -> its version since it last changed (`_on_sidecar`), sent to every page that connects:
+        # a page away while a `_` picture was rewritten never got its `file` event. In-memory: a restart's pages load
+        # every picture fresh, since a plain file URL is never cached.
+        self.files: dict[tuple[str, str], str] = {}
         # page view id -> the newest look `at` that page answered, for `not_landed`.
         self.answered: dict[str, float] = {}
         # look `at` -> {"reached": pages it was sent to, "pages": {page: {"outcome", "visible", "in_view"}}}: what each
@@ -171,9 +175,24 @@ def resolve_session(session: str | None) -> str:
     `store.resolve_session`, the one resolver every surface shares."""
     from .. import store
     try:
-        return store.resolve_session(str(session or "").strip() or None)
+        name = store.resolve_session(str(session or "").strip() or None)
     except ValueError:
         raise InvalidSession(str(session)) from None
+    # (lowercase only, the server's own rule: one folder has one name, whatever the disk makes of capitals)
+    if not store.SESSION_NAME_RE.match(name):
+        raise InvalidSession(str(session))
+    return name
+
+
+def exists(session: str | None) -> bool:
+    """Is `session` one that something made: the default, one this process already holds, or one with
+    a canvas folder or a turn log on disk. A read never makes a session (`aio._st`). Raises
+    `InvalidSession` for a name that cannot be a session, like `state`."""
+    name = resolve_session(session)
+    if name == default_session() or name in _states:
+        return True
+    root = canvas_root(name)
+    return root.is_dir() or root.with_name(name + ".jsonl").is_file()
 
 
 def state(session: str | None = None) -> CanvasState:
@@ -346,6 +365,7 @@ def _is_frame(lane: str, fid: str, st: CanvasState, revive: bool = True) -> bool
         with _lock:
             return fid in st.lanes.get(lane, {})
     if known():
+        _take_newer(st, lane, fid)
         return True
     path = _frame_file(st, lane, fid)
     if path is None:
@@ -361,6 +381,27 @@ def _is_frame(lane: str, fid: str, st: CanvasState, revive: bool = True) -> bool
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
+
+
+def _take_newer(st: CanvasState, lane: str, fid: str) -> None:
+    """A shown frame whose file was written after what is on screen renders the file first, as a new one does. A copy
+    taken again just before a show (cli `_follow_source`) would otherwise go up as the old version until the watcher's
+    next settled pass. Only a newer mtime is read, so a show of an unchanged frame costs one stat."""
+    with _lock:
+        f = st.lanes.get(lane, {}).get(fid)
+        shown = f.get("mtime") if f else None
+    path = _frame_file(st, lane, fid)
+    if path is None or not isinstance(shown, (int, float)):
+        return
+    try:
+        if path.stat().st_mtime <= shown:
+            return
+    except OSError:
+        return
+    from .watcher import claim
+    frame = claim(st.store, lane, path)
+    if frame is not None:
+        _ops.apply("/frame", {**frame, "lane": lane}, st)
 
 
 def _keep_cue_fresh(cue: dict, lane: str, st: CanvasState) -> None:
@@ -825,6 +866,24 @@ def replay(st: CanvasState | None = None) -> tuple[list[tuple[str, dict]], dict[
         return _replay(st)
 
 
+def _on_sidecar(lane: str, name: str, v: str, session: str | None = None) -> None:
+    """A picture or video a frame draws was written (`folder.sidecar`): tell the pages its new URL. An html frame was shown again after
+    the `_` picture it draws was overwritten in place, and his page still held the old pixels: a `_` image is not a
+    frame, so nothing told the page the frame drawing it had changed. The page points every element that names the
+    file at `?v=<version>`, as it already does for an image frame (`refreshEmbeds`)."""
+    st = state(session)
+    with _lock:
+        st.files[(lane, name)] = v
+    _publish(st, "file", {"lane": lane, "name": name, "v": v})
+
+
+def _file_versions(st: CanvasState) -> list[dict]:
+    """Every sidecar version this server has seen change, as `file` events for a page that connects. Caller holds
+    `_lock`. The page keeps them and applies them to each frame as it places it, so their order against the frames
+    does not matter."""
+    return [{"lane": ln, "name": n, "v": v} for (ln, n), v in getattr(st, "files", {}).items()]
+
+
 def _on_file_touched(lane: str, fid: str, mtime: float, session: str | None = None) -> None:
     """A frame's file settled with the bytes already on screen, and its mtime is what it is now. A running
     server has to agree with a restarted one, which reads only the mtime: a backdated file drops off, and
@@ -947,7 +1006,8 @@ def start_folder(session: str, fresh: bool = False, st: CanvasState | None = Non
                          partial(_on_file_delete, session=st.name),
                          partial(_on_lane_shrunk, session=st.name),
                          on_touched=partial(_on_file_touched, session=st.name),
-                         on_tick=partial(sweep_expired, st))
+                         on_tick=partial(sweep_expired, st),
+                         on_sidecar=partial(_on_sidecar, session=st.name))
     st.watcher.start()
     return restored
 
@@ -1093,6 +1153,53 @@ def subscriber_count(session: str | None = None) -> int:
         return len(_live_subscribers(st))
 
 
+SILENT_AFTER_S = 5.0
+"""How long a page may go without answering a camera move sent to it before its stream counts as silent. A live page
+answers at once (framed, waiting, parked); a page that took looks and said nothing for this long is a stream still
+open on a page that is gone, frozen or asleep, which counted as delivered and was not."""
+
+
+def tag_stream(q: Any, view: str | None, peer: str | None, agent: str) -> None:
+    """Name a page's stream queue: its view id, where it connects from, a coarse client and when it opened."""
+    q.view = view if view else None
+    q.peer = peer
+    q.client = "android" if "Android" in agent else "iphone" if "iPhone" in agent else "desktop" if agent else "unknown"
+    q.opened = time.time()
+    q.looks = []                       # the looks sent to it not yet answered, newest last, at most a few
+    q.answered = 0.0
+
+
+def _silent(q: Any, now: float) -> bool:
+    """A stream sent a look SILENT_AFTER_S ago or more that its page has not answered since."""
+    return any(at <= now - SILENT_AFTER_S and at > getattr(q, "answered", 0.0) for at in getattr(q, "looks", ()))
+
+
+def _heard(st: CanvasState, view: str | None, peer: str | None, at: float) -> None:
+    """A page answered the look `at`: its streams are not silent for it, or for anything sent before. Under _lock.
+
+    Its streams are the ones carrying its view (the shell's and its canvas frame's); when none does (a canvas frame
+    from before streams carried the view, a page reloaded mid-move), the view-less streams from where it posts."""
+    subs = _live_subscribers(st)
+    by_view = bool(view) and any(getattr(q, "view", None) == view for q in subs)
+    for q in subs:
+        if (by_view and getattr(q, "view", None) == view) or (not by_view and getattr(q, "view", None) is None
+                                                              and getattr(q, "peer", None) == peer):
+            q.answered = max(getattr(q, "answered", 0.0), at)
+            q.looks = [a for a in getattr(q, "looks", []) if a > at]
+
+
+def silent_streams(session: str | None = None, now: float | None = None) -> list[dict]:
+    """The open streams whose page took a camera move and never answered it: `status` lists them, so a dead page is
+    seen, not counted as one that got the look. Numbers and ids only."""
+    st, now = state(session), time.time() if now is None else now
+    with _lock:
+        qs = [q for q in _live_subscribers(st) if _silent(q, now)]
+        return [{"view": getattr(q, "view", None), "peer": getattr(q, "peer", None),
+                 "client": getattr(q, "client", "unknown"), "open_s": int(now - getattr(q, "opened", now)),
+                 "unanswered": len(getattr(q, "looks", [])),
+                 "oldest_unanswered_s": int(now - min(getattr(q, "looks", [now])))} for q in qs]
+
+
 def _fanout(st: CanvasState, event: str, payload: dict) -> int:
     with _lock:
         targets = list(_live_subscribers(st))
@@ -1115,7 +1222,14 @@ def _publish_look(st: CanvasState, event: str, payload: dict) -> int:
     msg = {**payload, "at": time.time()}
     with _lock:
         st.last_look[_lane_of(msg)] = (event, msg)
-    n = _publish(st, event, msg)
+        # DELIVERED IS TO A PAGE THAT ANSWERS: a stream that took an earlier move and never answered it (`_silent`, a
+        # page gone, frozen or asleep) is sent this one too, in case it wakes, but is not counted as having got it.
+        targets = list(_live_subscribers(st))
+        silent = sum(1 for q in targets if _silent(q, msg["at"]))
+        for q in targets:
+            q.looks = (list(getattr(q, "looks", [])) + [msg["at"]])[-8:]
+    sent = _publish(st, event, msg)
+    n = max(0, sent - silent)
     look_reached(st, msg["at"], n)
     # SENT, AND TO HOW MANY PAGES (backlog 10-02, focus misses on a long-open page; vela, 2026-11-14). The
     # page stamps what it did with it as `canvas_look_outcome`, keyed by the same `at`: a look sent to a page
@@ -1126,7 +1240,8 @@ def _publish_look(st: CanvasState, event: str, payload: dict) -> int:
         try:
             from .. import timing
             timing.stamp(name, "canvas_look_sent", event=event, lane=_lane_of(msg), at=msg["at"],
-                         target=str(msg.get("id") or msg.get("selector") or "")[:80], delivered_to=n)
+                         target=str(msg.get("id") or msg.get("selector") or "")[:80], delivered_to=n,
+                         **({"silent": silent} if silent else {}))
         except Exception:  # noqa: BLE001
             pass
     return n
@@ -1170,6 +1285,7 @@ def look_answered(st: CanvasState, at: float, view: str | None, outcome: str | N
     share the key, so a landing in view on a visible page is the strongest a key holds: a later weaker word (the
     other tab's other_lane) never replaces it, or yes would flip to no (mizar)."""
     with _lock:
+        _heard(st, view, peer, at)                      # its streams answered: not silent
         if outcome is not None:
             pages = _look_entry(st, at)["pages"]
             page = view or f"peer:{peer or '?'}"
@@ -1355,8 +1471,8 @@ def page_label(viewport: dict | None) -> str:
 def strictest_reading(readings: dict[str, dict], fid: str, showing: list[str]) -> dict | None:
     """One frame's reading, judged by the pages SHOWING its lane, the strictest of them on each measure: the
     smallest text, the tallest shape (with that page's picture share), the worst contrast. `on` names the page
-    each came from, so a warning measured on his phone is not read as a laptop problem. None when no page showing
-    the lane has measured the frame: the caller falls back to the last open canvas's reading. PURE."""
+    each came from, so a warning measured on his phone is not read as a laptop problem. None when none of
+    them has measured the frame. PURE."""
     cand = [(r["frames"][fid], page_label(r.get("viewport"))) for v in showing
             if isinstance(r := readings.get(v), dict) and isinstance((r.get("frames") or {}).get(fid), dict)]
     if not cand:
@@ -1413,8 +1529,9 @@ def _of_version(g: object, ver: str | None, arrived: float, since: float) -> boo
 
 def current_reading(readings: dict[str, dict], geometry: dict, geometry_at: float | None, fid: str,
                     showing: list[str], updated: float | None, ver: str | None = None) -> dict | None:
-    """The reading a frame is judged by: the strictest of the pages showing its lane, else the last open canvas's,
-    counting only readings that arrived AFTER the frame's last write. PURE.
+    """The reading a frame is judged by: the strictest of the pages named (`pages_showing`), counting only readings
+    that arrived AFTER the frame's last write. With no page named, the last open canvas's. A named page that has not
+    measured the frame leaves it unmeasured: another page's screen says nothing of his. PURE.
 
     A page measures a frame only when it lays it out, so after a rewrite the last reading can still be of the old
     version: a frame trimmed to fit was refused as too tall on the shape it had before the trim. A reading from before
@@ -1424,7 +1541,7 @@ def current_reading(readings: dict[str, dict], geometry: dict, geometry_at: floa
     fresh = {v: r for v, r in (readings or {}).items() if isinstance(r, dict)
              and _of_version(((r.get("frames") or {}).get(fid)), ver, r.get("at") or 0.0, since)}
     got = strictest_reading(fresh, fid, showing)
-    if got is not None:
+    if got is not None or showing:
         return got
     g = (geometry or {}).get(fid)
     return g if _of_version(g, ver, geometry_at or 0.0, since) else None
@@ -1574,6 +1691,7 @@ class Handler(BaseHTTPRequestHandler):
             backlog, lane_ids, hidden = _replay(st)
             live, hands = st.live, dict(st.hands)
             armed = list(st.armed.values())
+            files = _file_versions(st)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -1595,6 +1713,8 @@ class Handler(BaseHTTPRequestHandler):
             # highlights are lost to a reload.
             for a in armed:
                 self._event("cue", a)
+            for f in files:
+                self._event("file", f)
             for lane, frame in backlog:
                 self._event("frame", {**frame, "lane": lane})
                 # A chart's accumulated rows follow its spec, or a late browser

@@ -193,8 +193,8 @@ def test_the_hurried_path_is_refused_once_its_clip_is_actually_held(state):
                                                      "async": True}))
         assert first.status == 200
         # Let the fire-and-forget task it spawned actually reach the hold.
-        for _ in range(50):
-            await asyncio.sleep(0)
+        for _ in range(1000):
+            await asyncio.sleep(0.005)   # real time: it renders on another thread
             if state.lane_held.get("kepler"):
                 break
         assert state.lane_held.get("kepler"), "the clip must be held before this proves anything"

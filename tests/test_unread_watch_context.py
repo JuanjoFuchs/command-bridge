@@ -49,12 +49,12 @@ def test_a_result_with_context_nobody_read_is_lost(tmp_path):
                       "carried_turns": 0, "lost_turns": []}
 
 
-TURN = {"id": 28389, "lane": "lead", "text": "I want you to increase your effort to high."}
-TURNS = {"finished": False, "reason": "turns", "cursor": 28389, "turns": [TURN]}
+TURN = {"id": 12, "lane": "lead", "text": "The soup needs salt."}
+TURNS = {"finished": False, "reason": "turns", "cursor": 12, "turns": [TURN]}
 
 
 def test_a_turn_printed_to_an_output_nobody_read_is_lost(tmp_path):
-    """Turn 28389: a background watch took it and printed it to a file; the next watch, two seconds later in the
+    """Turn 12: a background watch took it and printed it to a file; the next watch, soon after in the
     foreground, found it already consumed and came back quiet, and he was never answered."""
     taken = _write(tmp_path / "bbg.output", TURNS)
     quiet = _write(tmp_path / "bfg.output", QUIET)
@@ -62,7 +62,7 @@ def test_a_turn_printed_to_an_output_nobody_read_is_lost(tmp_path):
            _notice("bbg", True),
            *_start("u2", "command-bridge watch --lane lead --context", "bfg", quiet, "t2"), _cat("u3", quiet)]
     _lost, counts = u.lost_briefs(log)
-    assert [(t["turn"], t["text"]) for t in counts["lost_turns"]] == [(28389, TURN["text"])]
+    assert [(t["turn"], t["text"]) for t in counts["lost_turns"]] == [(12, TURN["text"])]
     assert counts["carried_turns"] == 1
 
 
@@ -78,7 +78,7 @@ def test_main_exits_red_on_a_lost_turn(tmp_path, capsys):
     red.write_text("\n".join(json.dumps(e) for e in _start("u1", "command-bridge watch --lane lead", "bbg", out, "t1")),
                    encoding="utf-8")
     assert u.main([str(red)]) == 1
-    assert "LOST TURN  28389" in capsys.readouterr().out
+    assert "LOST TURN  12" in capsys.readouterr().out
 
 
 def test_a_result_read_later_is_not_lost(tmp_path):

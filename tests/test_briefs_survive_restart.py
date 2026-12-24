@@ -47,7 +47,7 @@ def test_a_brief_queued_before_a_restart_reaches_the_watch_exactly_once(real):
     real.restart_stop()
     real.up()
     watch = subprocess.run(
-        [sys.executable, "-m", "command_bridge", "watch", "--lane", lane, "--context", "--background",
+        [sys.executable, "-m", "command_bridge", "watch", "--json", "--lane", lane, "--context", "--background",
          "--since", str(store.last_turn_id(SESSION))],
         cwd=REPO, capture_output=True, text=True, timeout=60)
     result = json.loads(watch.stdout)

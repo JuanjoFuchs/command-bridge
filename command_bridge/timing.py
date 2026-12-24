@@ -45,7 +45,9 @@ STAGES = (
     "turn_logged",     # the turn hit the JSONL and the client was told
     "consumed",        # the agent reported it had read that far  <- agent think time starts
     "say_requested",   # the agent called /say                    <- agent think time ends
-    "synthesized",     # TTS produced audio
+    "synthesized",     # TTS produced audio (a streamed clip: its FIRST piece)
+    "clip_started",    # the clip's header and first audio went out to his page: when it begins
+    "clip_sent",       # the whole clip is on the wire (a streamed clip: after its LAST piece, so not its start)
     "spoken",          # audio was pushed to the client
     "played",          # the client reported playback finished
 )

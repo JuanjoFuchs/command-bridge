@@ -457,12 +457,13 @@ def main() -> int:
     from playwright.sync_api import sync_playwright
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import browser_low  # noqa: E402
+    import harness_voice
     import heapsummary  # noqa: E402
     import soakmeasure  # noqa: E402
 
     out = a.out or sdir
     os.makedirs(out, exist_ok=True)
-    env = dict(os.environ, COMMAND_BRIDGE_DIR=sdir, COMMAND_BRIDGE_TTS="sapi",
+    env = dict(os.environ, COMMAND_BRIDGE_DIR=sdir, **harness_voice.env(),
                COMMAND_BRIDGE_ENV_FILE=os.path.join(sdir, "no-such.env"), COMMAND_BRIDGE_CANVAS_FRAME_MAX_AGE_H="0")
     base = f"http://127.0.0.1:{a.port}"
     started: list[int] = []

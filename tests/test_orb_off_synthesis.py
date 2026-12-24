@@ -90,5 +90,5 @@ def test_it_plays_when_he_turns_the_orb_back_on(state):
     state.channel_open = True
     delivered = asyncio.run(server._flush_undelivered(state))
 
-    assert delivered == 1 and sock.blobs == [b"ab" * 8]
+    assert delivered == 1 and sock.blobs == [b"ab" * 4 + b"cd" * 4], "whole, in one send"
     assert state.undelivered == []

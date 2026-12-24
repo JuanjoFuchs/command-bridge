@@ -37,7 +37,7 @@ def no_checks_here(monkeypatch):
 
 
 def test_a_front_the_server_saw_answer_is_ready_and_public(asserted, no_checks_here):
-    v = cli._phone_reachability("127.0.0.1", 8765, front_check=_seen(True))
+    v = cli._phone_reachability("127.0.0.1", 8765, front_check={**_seen(True), "audience": "public"})
     assert v["ready"] is True and v["reach"] == "public" and v["url"] == TS and "answered" in v["why"]
 
 
@@ -109,6 +109,28 @@ def test_the_probe_sends_no_query_or_fragment_and_reads_a_5xx_as_down(monkeypatc
         monkeypatch.setattr(cli.urllib.request, "urlopen", opener(status))
         assert REAL_CHECK(url) is up, status
     assert set(asked) == {"https://box.tail1234.ts.net/health"}      # the token never leaves for the front
+
+
+def test_a_tailnet_front_this_machine_cannot_resolve_is_up_when_tailscale_reaches_it(monkeypatch):
+    # With Tailscale DNS off the system resolver doesn't know the ts.net name, while a phone does: the front is up.
+    import urllib.error
+
+    def no_dns(req, timeout=None):
+        raise urllib.error.URLError("getaddrinfo failed")
+    monkeypatch.setattr(cli.urllib.request, "urlopen", no_dns)
+    asked = []
+    monkeypatch.setattr(cli, "_tailscale_ips", lambda host: ["192.0.2.9"] if host == "box.tail1234.ts.net" else [])
+    monkeypatch.setattr(cli, "_pinned_health", lambda host, ip, port: asked.append((host, ip, port)) or True)
+    assert REAL_CHECK(TS + "/?token=SECRET") is True
+    assert asked == [("box.tail1234.ts.net", "192.0.2.9", 443)]     # the real name as SNI, the tailnet IP dialled
+    # Tailscale reaching nothing, or not asked (None), leaves it to the system resolver: still down here
+    monkeypatch.setattr(cli, "_pinned_health", lambda host, ip, port: False)
+    assert REAL_CHECK(TS) is False
+    monkeypatch.setattr(cli, "_tailscale_ips", lambda host: None)
+    assert REAL_CHECK(TS) is False
+    # A front that is not on the tailnet never asks Tailscale
+    monkeypatch.setattr(cli, "_tailscale_ips", lambda host: pytest.fail("asked Tailscale about a non-tailnet name"))
+    assert REAL_CHECK("https://x.ngrok-free.app") is False
 
 
 # ---- the server's side: a timer, failures cached too
